@@ -48,5 +48,5 @@ describe('library fonts', () => {
     let maxX = -Infinity
     for (const c of g.contours) for (const p of c.pts) (minX = Math.min(minX, p.x)), (maxX = Math.max(maxX, p.x))
     expect(maxX - minX).toBeGreaterThan(60)
-  })
+  }, 30_000) // big fonts (Vibur) can take >5 s on a shared CI runner
 })
