@@ -28,7 +28,10 @@ export function lidFoamGeometry(w: number, d: number, opts: LidFoamOptions = {})
   const cells = opts.cells ?? 8
   const tile = opts.tile ?? 48
   // Whole half waves along each side, so every edge cuts the field on a crest/trough line and the
-  // sides show the full wave.
+  // sides show the full wave. The fixed pad sizes give even wave counts along x and y, so an
+  // unshifted field would land a full-height peak on each corner — the pattern is offset half a
+  // tile left instead, which flips the x phase and puts a valley (just the flat base) on every
+  // corner. The pad outline itself stays put; only the dimples move.
   const hx = Math.max(1, Math.round((2 * w) / period))
   const hy = Math.max(1, Math.round((2 * d) / period))
   const nx = hx * cells
@@ -37,7 +40,9 @@ export function lidFoamGeometry(w: number, d: number, opts: LidFoamOptions = {})
   const ky = (hy * Math.PI) / d
   const X = (i: number) => -w / 2 + (w * i) / nx
   const Y = (j: number) => -d / 2 + (d * j) / ny
-  const depth = (i: number, j: number) => base + amp * (1 + Math.cos(kx * (X(i) + w / 2)) * Math.cos(ky * (Y(j) + d / 2)))
+  const TILE = Math.PI // pattern offset, half a tile left: valleys land on the corners
+  const depth = (i: number, j: number) =>
+    base + amp * (1 + Math.cos(kx * (X(i) + w / 2) + TILE) * Math.cos(ky * (Y(j) + d / 2)))
 
   const pos: number[] = []
   const uv: number[] = []

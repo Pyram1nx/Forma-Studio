@@ -301,6 +301,7 @@ export const IconTraceEditScan = I(<><path d="M21.3 13V17.85A3 3 0 0 1 18.3 20.8
 export const IconTraceModify = I(<><path d="M15 4.4H6.2a2.2 2.2 0 0 0 0 4.4H15" /><circle cx="18" cy="6.6" r="3.1" /><path d="M9.1 15.4h9.3a2.2 2.2 0 0 1 0 4.4H9.1" /><circle cx="6" cy="17.6" r="3.1" /></>)
 export const IconTracePick = I(<><path d="M10.5 20.5H6a3 3 0 0 1-3-3V5.8a3 3 0 0 1 3-3H18.5a3 3 0 0 1 3 3V11" /><path d="M11.5 11 22.3 14.7 14.8 21.8Z" fill="currentColor" fillOpacity=".12" /></>)
 export const IconTraceLasso = I(<><rect x="3" y="3" width="18" height="18" rx="3.5" /><path d="M5.9 20.5C5.9 15 6.5 13 10 12C13 11.3 14.5 11 16 9.5C17.5 8 17.5 6.5 20 4.5" /></>)
+export const IconTraceSimplify = I(<><rect x="3" y="3" width="18" height="18" rx="3.5" /><circle cx="9" cy="9" r="2.6" /><path d="M13.5 17.5H18V13" /><path d="M6 18 12 12" /></>)
 export const IconTraceDetail = I(<><rect x="3" y="3" width="18" height="18" rx="3.5" /><path d="M17.5 3.9V20.1" strokeWidth="0" /><path d="M18 4H17.5a3 3 0 0 0-.5 0V20H18A3 3 0 0 0 21 17V7A3 3 0 0 0 18 4Z" fill="currentColor" stroke="none" /><g fill="currentColor" stroke="none"><circle cx="12.5" cy="12" r=".9" /><circle cx="14.5" cy="9.5" r=".9" /><circle cx="14.5" cy="14.5" r=".9" /><circle cx="15.5" cy="7" r=".8" /><circle cx="15.5" cy="12" r=".8" /><circle cx="15.5" cy="17" r=".8" /></g></>)
 // Trace glyph: Studio's own Trace icon (original in brand/original-icons/trace.svg).
 export const IconTrace = F(

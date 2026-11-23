@@ -56,7 +56,13 @@ export const LONG_HEX_HANDLE = pairs([-2.84,58.97,-3.21,59.02,-3.68,59.28,-3.95,
 /** Short 4 mm T-handle hex key: the handle, in the key's frame. 8 mm deep pocket. */
 export const SHORT_HEX_HANDLE = pairs([3.20,-14.12,4.15,-14.27,4.78,-14.50,5.53,-14.98,6.06,-15.55,6.40,-16.07,6.57,-16.56,6.95,-19.02,7.21,-19.91,7.65,-20.62,8.38,-21.00,8.97,-21.11,10.44,-21.10,19.94,-20.22,24.68,-20.03,25.82,-20.16,27.02,-20.51,28.12,-21.01,29.14,-21.65,30.37,-22.77,31.41,-24.17,32.18,-25.80,32.69,-27.73,32.73,-29.04,32.39,-31.03,31.75,-32.74,30.90,-34.14,30.08,-35.11,29.27,-35.84,28.37,-36.47,27.42,-36.98,25.55,-37.79,23.18,-38.66,18.39,-39.99,14.28,-40.95,9.33,-41.82,4.22,-42.28,-1.69,-42.38,-6.12,-42.15,-10.00,-41.72,-15.85,-40.62,-22.27,-38.95,-25.55,-37.79,-27.24,-37.07,-28.37,-36.47,-29.41,-35.72,-30.33,-34.84,-31.01,-33.99,-31.58,-33.07,-32.32,-31.27,-32.69,-29.47,-32.72,-28.00,-32.41,-26.51,-31.65,-24.61,-30.78,-23.25,-29.56,-21.99,-28.11,-21.01,-27.14,-20.56,-26.10,-20.23,-25.16,-20.06,-24.23,-20.03,-19.94,-20.22,-10.44,-21.10,-8.58,-21.06,-7.74,-20.70,-7.39,-20.28,-6.99,-19.18,-6.63,-16.86,-6.42,-16.13,-5.85,-15.29,-4.98,-14.60,-4.15,-14.27,-3.20,-14.12])
 
-/** The long key's shaft runs down the y axis from inside the handle to its tip. */
-export const LONG_HEX_SHAFT = { x: 0, top: 64.97, tip: -108.72 }
+/**
+ * The long key's shaft slot runs down the y axis from inside the neck to its tip, 4 mm wide. As John259's
+ * "My Systainer" cuts it (hub.shapertools.com, share 61f45a9164fb78001c4831a4), measured on its 4000 px
+ * thumbnail at 6.566 px/mm (the insert outline gives the scale on both axes; the handle above matches it
+ * to 0.1 mm): 3.96 wide, from inside the neck to 219.2 mm from the handle's far edge. A reference drawing
+ * only: the catalogue cuts this key's pockets from the owner's model (catalog.ts `hexKeyFlat`).
+ */
+export const LONG_HEX_SHAFT = { x: 0, top: 60.75, tip: -110.44 }
 /** The short key's shaft runs up the y axis from inside the handle to its tip. */
 export const SHORT_HEX_SHAFT = { x: 0, base: -17.6, tip: 42.4 }

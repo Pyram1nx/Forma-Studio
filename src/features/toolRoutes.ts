@@ -28,7 +28,12 @@ export interface StudioHandoff {
   dirty?: boolean
   /** Shapes a tool made, to import into the studio's design. */
   payload?: ImportPayload
+  /** A studio dialog to open on arrival (a tool page's menu item that only the studio has). */
+  dialog?: StudioDialog
 }
+
+/** The studio dialogs a tool page's menu can send you to. */
+export type StudioDialog = 'trace' | 'bits' | 'shortcuts' | 'account'
 
 export function readHandoff(): StudioHandoff {
   try {
@@ -79,6 +84,20 @@ export function goToTool(tool: ToolId, state: { docId: string; dirty: boolean },
 
 export function goToStudio() {
   window.location.assign(STUDIO_PATH)
+}
+
+/** From a tool page: to the studio, opening one of its dialogs there. */
+export function goToStudioDialog(dialog: StudioDialog) {
+  writeHandoff({ ...readHandoff(), dialog })
+  goToStudio()
+}
+
+/**
+ * From one tool page to another. What the studio handed over (its design, unsaved changes) and
+ * where Close goes stay as they are.
+ */
+export function switchTool(tool: ToolId) {
+  window.location.assign(TOOL_PATHS[tool])
 }
 
 // A tool opened from the account home (its Systainers or Joints page) goes back there on

@@ -44,9 +44,11 @@ export interface NumFieldProps {
   step?: number
   onFocus?: () => void
   onBlur?: () => void
+  /** Shown inside the box just before the units, e.g. a mode tag such as "Auto". */
+  tag?: ReactNode
 }
 
-export function NumField({ adorn, suffix, value, kind = 'length', units, placeholder, label, onCommit, className, step, onFocus, onBlur }: NumFieldProps) {
+export function NumField({ adorn, suffix, value, kind = 'length', units, placeholder, label, onCommit, className, step, onFocus, onBlur, tag }: NumFieldProps) {
   const fmt = (v: number | null) => {
     if (v == null || !Number.isFinite(v)) return ''
     if (kind === 'length') return fmtLenValue(v, units)
@@ -119,6 +121,7 @@ export function NumField({ adorn, suffix, value, kind = 'length', units, placeho
           e.stopPropagation()
         }}
       />
+      {tag}
       <span className="ss-input__adorn">{suffix ?? (kind === 'length' ? units : kind === 'angle' ? 'º' : '')}</span>
     </div>
   )

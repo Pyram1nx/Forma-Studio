@@ -30,7 +30,9 @@ const MAT_DEFS: Record<MatName, THREE.MeshStandardMaterialParameters | THREE.Mes
   hidden: { visible: false },
   gloss: { color: 0x151618, metalness: 0.1, roughness: 0.3 },
   custom: { color: 0xa9b0bd, metalness: 0, roughness: 0.7 },
-  ghost: { color: 0x2c65ff, metalness: 0, roughness: 1, transparent: true, opacity: 0.18, depthWrite: false },
+  // Pushed back in depth: a notch or slot column often shares a face with the item it serves (a flush
+  // item's top at the foam top, a pocket floor), and the solid face should win there, not flicker.
+  ghost: { color: 0x2c65ff, metalness: 0, roughness: 1, transparent: true, opacity: 0.18, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 },
 }
 
 const mats = new Map<MatName, THREE.MeshStandardMaterial>()

@@ -29,6 +29,10 @@ ZERO_Y = -62.0  # mm, where the jaws meet
 # Part classes (must match caliperMesh.ts / catalog.ts).
 STEEL, SCALE, HOUSING, DISPLAY, RUBBER, ROLLER = 0, 1, 2, 3, 4, 5
 BEAM_TOP = 3.5  # mm, the beam's printed face
+# The slider's span along the beam (blend y, mm: output X −0.4 … 63.2). Below the beam's back face
+# (z < 0) everything in it is the slider's plastic back: the back plate (z −1.89), its walls, the
+# recess by the moving jaw and the slab under the beam (z −2.04). The jaws stop at z = 0.
+SLIDER_Y = (ZERO_Y - 0.4, ZERO_Y + 63.2)
 ROLLER_C = (13.66, 9.25)  # mm, thumb roller axis (blend x, y)
 ROLLER_R = 5.8
 
@@ -88,15 +92,17 @@ def fix_upper_jaw_bevels(bm):
     print('CALIPER_FLIPPED', len(flip))
 
 
-def classify_body(c, n):
+def classify_body(c, n, vs):
     if c.z > BEAM_TOP + 0.05:
         return HOUSING
     if n.z > 0.99 and abs(c.z - BEAM_TOP) < 0.02:
         return SCALE
+    if all(SLIDER_Y[0] <= v.y <= SLIDER_Y[1] for v in vs) and min(v.z for v in vs) < -0.1:
+        return HOUSING
     return STEEL
 
 
-def classify_roller(c, n):
+def classify_roller(c, n, vs):
     d = ((c.x - ROLLER_C[0]) ** 2 + (c.y - ROLLER_C[1]) ** 2) ** 0.5
     return ROLLER if d <= ROLLER_R else STEEL
 
@@ -106,9 +112,9 @@ def classify_roller(c, n):
 # would guess wrong, so it keeps the .blend's own normals.
 parts = [
     (body_mesh(), classify_body, False),
-    (world_bmesh('Circle'), lambda c, n: RUBBER, False),
+    (world_bmesh('Circle'), lambda c, n, vs: RUBBER, False),
     (world_bmesh('Circle.001'), classify_roller, False),
-    (world_bmesh('Plane.004'), lambda c, n: DISPLAY, True),
+    (world_bmesh('Plane.004'), lambda c, n, vs: DISPLAY, True),
 ]
 
 pos, idx, cls = [], [], []
@@ -126,7 +132,7 @@ for bm, classify, recalc in parts:
     for f in bm.faces:
         c = f.calc_center_median() * 1000.0
         idx += [base + v.index for v in f.verts]
-        cls.append(classify(c, f.normal))
+        cls.append(classify(c, f.normal, [v.co * 1000.0 for v in f.verts]))
     bm.free()
 
 q = [round(v * 100) for v in pos]

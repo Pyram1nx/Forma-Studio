@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { confirmDiscard, openTool } from './fileActions'
 import { groupAction, selectionHasReference, useStore } from '../state/store'
 import * as Ic from '../ui/icons'
+import { HoverButton } from '../ui/HoverButton'
+import { LogoMenuButton } from '../ui/LogoMenuButton'
 import { MM_PER_IN, SNAP_KINDS, type DocSettings, type Mode, type SnapKind, type Units } from '../model/types'
 import { importSVGFile } from '../io/svgImport'
 import { parseDoc, pickFile } from '../io/projectFile'
@@ -19,6 +21,7 @@ export function TopLeft() {
   const dirty = useStore((s) => s.dirty)
   const canUndo = useStore((s) => s.past.length > 0)
   const canRedo = useStore((s) => s.future.length > 0)
+  const menuOpen = useStore((s) => s.menuOpen)
   const [editing, setEditing] = useState(false)
   const [val, setVal] = useState(name)
   const cancel = useRef(false)
@@ -27,9 +30,7 @@ export function TopLeft() {
   return (
     <>
       <div className="app-launcher">
-        <button className="app-launcher__logo" onClick={() => useStore.getState().setMenuOpen(true)} aria-label="Open menu">
-          <Ic.FormaLogo size={40} />
-        </button>
+        <LogoMenuButton open={menuOpen} onOpen={() => useStore.getState().setMenuOpen(true)} />
         {editing ? (
           <input
             className="app-launcher__name-input"
@@ -70,34 +71,6 @@ export function TopLeft() {
         )}
       </div>
     </>
-  )
-}
-
-function HoverButton(props: {
-  label: string
-  onClick: () => void
-  children: ReactNode
-  className?: string
-  active?: boolean
-  labelSide?: 'right' | 'top'
-  pressed?: boolean
-  style?: CSSProperties
-  collapsed?: boolean
-}) {
-  const side = props.labelSide ?? 'right'
-  return (
-    <div
-      className={'hover-btn hover-btn--' + side + (props.active ? ' is-active' : '') + (props.collapsed ? ' is-collapsed' : '')}
-      style={props.style}
-      inert={props.collapsed || undefined}
-    >
-      <button className={props.className ?? 'ui-round'} onClick={props.onClick} aria-label={props.label} aria-pressed={props.pressed}>
-        {props.children}
-      </button>
-      <span className="hover-btn__label" aria-hidden="true">
-        {props.label}
-      </span>
-    </div>
   )
 }
 

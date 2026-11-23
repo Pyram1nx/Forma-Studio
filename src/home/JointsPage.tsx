@@ -1,10 +1,11 @@
 // Account home: the Joints page. The Joinery tool cuts dovetails (with a dovetail bit, or fine-pin
-// with straight bits only) and Knapp joints; the cards are the layouts it can start from. Picking one opens /joinery with that layout set
+// with straight bits only), Knapp joints and finger joints; the cards are the layouts it can start from. Picking one opens /joinery with that layout set
 // (features/dovetail/joineryStart.ts); Close in the tool comes back here.
 import { useId } from 'react'
 import type { Units } from '../model/types'
 import { openToolFromAccount } from '../features/toolRoutes'
 import { setJoineryStart, type JointLayout } from '../features/dovetail/joineryStart'
+import { requestNewToolDesign } from '../features/toolDesigns'
 import * as Ic from '../ui/icons'
 import './jointsPage.css'
 
@@ -17,6 +18,8 @@ interface Sketch {
   flare?: number
   /** Draw a Knapp joint instead: `tails` dowels across `width`. */
   knapp?: boolean
+  /** Draw a finger joint instead: relative finger widths across `width`, board A's first. */
+  fingers?: number[]
 }
 
 interface Joint {
@@ -62,6 +65,18 @@ const JOINTS: Joint[] = [
     name: 'Knapp joint',
     description: 'The pin-and-cove drawer joint: dowels on the front, coves on the side.',
     sketch: { width: 140, tails: 5, pin: 0, knapp: true },
+  },
+  {
+    id: 'finger',
+    name: 'Finger joint',
+    description: 'Square interlocking fingers, as wide as the boards are thick. A box joint.',
+    sketch: { width: 140, tails: 0, pin: 0, fingers: [1, 1, 1, 1, 1, 1, 1, 1, 1] },
+  },
+  {
+    id: 'finger-graduated',
+    name: 'Graduated fingers',
+    description: 'Fingers that widen toward the middle, for a decorative box corner.',
+    sketch: { width: 140, tails: 0, pin: 0, fingers: [0.5, 0.75, 1, 1.25, 1.5, 1.25, 1, 0.75, 0.5] },
   },
 ]
 
@@ -123,6 +138,66 @@ function KnappSketch({ sketch }: { sketch: Sketch }) {
       <path d={side} className="home-joints-sketch__edge" />
       {centres.map((c) => (
         <circle key={`e${c}`} cx={f(c)} cy={f(cy)} r={f(pitch * 0.2)} className="home-joints-sketch__edge" />
+      ))}
+    </svg>
+  )
+}
+
+/**
+ * A finger joint on board A's face: board A above, its fingers running down into board B's end
+ * grain, board B's fingers (end grain showing) between them.
+ */
+function FingerSketch({ sketch }: { sketch: Sketch }) {
+  const uid = 'jf' + useId().replace(/[^a-zA-Z0-9_-]/g, '')
+  const ws = sketch.fingers ?? []
+  const W = sketch.width
+  const x0 = (VIEW_W - W) / 2
+  const end = BASE + DEPTH
+  const total = ws.reduce((s, w) => s + w, 0)
+  const xs = [x0]
+  for (const w of ws) xs.push(xs[xs.length - 1] + (w / total) * W)
+  const spans = ws.map((_, k) => [xs[k], xs[k + 1]] as const)
+  const bSpans = spans.filter((_, k) => k % 2 === 1)
+  // Board A: across the top, then its fingers down to the end line.
+  let a = `M${f(x0)} ${TOP}H${f(x0 + W)}V${BASE}`
+  for (let k = ws.length - 1; k >= 0; k--) {
+    const [l, r] = spans[k]
+    a += k % 2 === 0 ? `H${f(r)}V${end}H${f(l)}V${BASE}` : `H${f(l)}`
+  }
+  a += 'Z'
+  const lines = Math.max(3, Math.round(W / 16))
+  const grain = Array.from({ length: lines }, (_, i) => {
+    const x = x0 + ((i + 0.5) * W) / lines
+    const w = i % 2 ? 1.6 : -1.6
+    return `M${f(x)} ${TOP + 4}C${f(x + w)} ${TOP + 26} ${f(x - w)} ${BASE - 16} ${f(x + w * 0.5)} ${end}`
+  })
+  return (
+    <svg className="home-joints-sketch" viewBox={VIEW_BOX} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+      <defs>
+        <clipPath id={`${uid}-a`}>
+          <path d={a} />
+        </clipPath>
+        <clipPath id={`${uid}-b`}>
+          {bSpans.map(([l, r]) => (
+            <rect key={l} x={f(l)} y={BASE} width={f(r - l)} height={DEPTH} />
+          ))}
+        </clipPath>
+      </defs>
+      <path d={a} className="home-joints-sketch__tail" />
+      <g clipPath={`url(#${uid}-a)`} className="home-joints-sketch__grain">
+        {grain.map((d, i) => (
+          <path key={i} d={d} />
+        ))}
+      </g>
+      {bSpans.map(([l, r]) => (
+        <rect key={l} x={f(l)} y={BASE} width={f(r - l)} height={DEPTH} className="home-joints-sketch__pin" />
+      ))}
+      <g clipPath={`url(#${uid}-b)`} className="home-joints-sketch__rings">
+        {bSpans.map(([l, r]) => [8, 15, 22].map((rr) => <circle key={`${l}-${rr}`} cx={f((l + r) / 2)} cy={end + 4} r={rr} />))}
+      </g>
+      <path d={a} className="home-joints-sketch__edge" />
+      {bSpans.map(([l, r]) => (
+        <rect key={`e${l}`} x={f(l)} y={BASE} width={f(r - l)} height={DEPTH} className="home-joints-sketch__edge" />
       ))}
     </svg>
   )
@@ -206,15 +281,17 @@ function JointSketch({ sketch }: { sketch: Sketch }) {
 }
 
 const STEPS = [
-  { title: 'Pick a joint', text: 'Dovetails with a dovetail bit, fine-pin dovetails with straight bits only, or a Knapp joint.' },
+  { title: 'Pick a joint', text: 'Dovetails with a dovetail bit, fine-pin dovetails with straight bits only, a Knapp joint or a finger joint.' },
   { title: 'Set the boards', text: 'Enter the board sizes and bits. Every other number has an automatic value you can override.' },
   { title: 'Cut', text: 'Add both layouts to a design and follow the cut card: which board, which bit, how deep.' },
 ]
 
 /** The account home's Joints page: the Joinery tool's layouts, each opening the tool. */
 export default function JointsPage(_props: { units?: Units } = {}) {
+  // A picked layout starts a new saved design (the joint open before is kept); so does New joint.
   const open = (layout: JointLayout | null) => {
     setJoineryStart(layout)
+    if (!layout) requestNewToolDesign('joinery')
     openToolFromAccount('joinery', 'joints')
   }
 
@@ -224,7 +301,7 @@ export default function JointsPage(_props: { units?: Units } = {}) {
         <div>
           <h1>Joints</h1>
           <p className="ss-muted">
-            Dovetails, fine-pin dovetails and Knapp joints, previewed in 3D. Pick a starting point, tune it in Joinery and add both boards to a design.
+            Dovetails, fine-pin dovetails, Knapp joints and finger joints, previewed in 3D. Pick a starting point, tune it in Joinery and add both boards to a design.
           </p>
         </div>
         <button className="ss-btn ss-btn--primary" onClick={() => open(null)}>
@@ -237,7 +314,7 @@ export default function JointsPage(_props: { units?: Units } = {}) {
           <li key={j.id}>
             <button className="home-card home-joints-card" onClick={() => open(j.id)} aria-label={`Open Joinery with ${j.name}`}>
               <span className="home-card__thumb home-joints-card__thumb">
-                {j.sketch.knapp ? <KnappSketch sketch={j.sketch} /> : <JointSketch sketch={j.sketch} />}
+                {j.sketch.knapp ? <KnappSketch sketch={j.sketch} /> : j.sketch.fingers ? <FingerSketch sketch={j.sketch} /> : <JointSketch sketch={j.sketch} />}
               </span>
               <span className="home-card__name">{j.name}</span>
               <span className="home-card__meta home-joints-card__desc">{j.description}</span>

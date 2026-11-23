@@ -14,6 +14,11 @@ export interface FontStyleDef {
   singleLine?: boolean
   /** Fetched from here instead of public/fonts/studio (too large to bundle). */
   remoteUrl?: string
+  /**
+   * Earlier releases of `file` (also in public/fonts/studio). Text typeset with one of them is re-typeset
+   * with the current file when a design opens (editor/fontRefresh.ts).
+   */
+  legacyFiles?: string[]
 }
 
 export interface FontDef {
@@ -63,7 +68,8 @@ const CATALOG: FontDef[] = [
   font('EMS Space Rocks', [SL, NV, SS], [reg('EMS SpaceRocks', 'EMSSpaceRocks.opf', true)]),
   font('Twin Sans', [SL, SS], [reg('Twin Sans', 'TwinSans.opf', true)]),
   font(DEFAULT_FONT, [SS, HW, FO], [reg('IBM Plex Sans', 'IBMPlexSans-Regular.ttf')]),
-  font('Forma Studio', [FO], [reg('Forma Studio', 'FormaStudio-Regular.ttf')]),
+  // v1 is the original release; the current file redraws glyphs to match the real Shaper font.
+  font('Forma Studio', [FO], [{ ...reg('Forma Studio', 'FormaStudio-Regular.ttf'), legacyFiles: ['FormaStudio-Regular.v1.ttf'] }]),
   font('IBM Plex Sans Condensed', [FO, SS], [reg('IBM Plex Sans Condensed', 'IBMPlexSansCondensed-Regular.woff'), sty('Medium', 'IBM Plex Sans Condensed Medium', 'IBMPlexSansCondensed-Medium.woff')]),
   font('Amatic SC', [HW, NL], [reg('Amatic SC', 'AmaticSC-Regular.ttf'), sty('Bold', 'Amatic SC Bold', 'AmaticSCBold-Regular.ttf')]),
   font('Architects Daughter', [HW], [reg('Architects Daughter', 'ArchitectsDaughter-Regular.ttf')], 12),

@@ -28,11 +28,17 @@
 // background by imageMask.ts. It has no real size, so it starts at
 // IMAGE_LONG_MM and Resize (in place of Paper Outline) scales the traced design
 // to the size it should be.
+//
+// Shared: this one component is the trace flow everywhere it appears (the
+// studio's Trace, and Systainer Insert's "Trace a drawing"). It knows nothing
+// about where the result goes: Confirm hands the kept vectors to `onConfirm`,
+// and each host turns them into its own things (traceImport.ts makes studio
+// shapes; systainer/traced.ts makes insert cutouts). Change the trace
+// behaviour or UI here and every host follows.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, JSX, PointerEvent, ReactNode } from 'react'
-import { MM_PER_IN, type Contour, type ImportPayload, type Pt, type Shape, type Units } from '../../model/types'
-import { newShapeCut } from '../../state/prefs'
-import { fmtLen, fromUnits, shapeFromWorld } from '../../model/factory'
+import { MM_PER_IN, type Contour, type PenContour, type Pt, type Units } from '../../model/types'
+import { fmtLen, fromUnits } from '../../model/factory'
 import { COLORS } from '../../ui/colors'
 import * as Ic from '../../ui/icons'
 import { detectPaper, insetQuad, isSimpleQuad, type DetectResult } from './detect'
@@ -42,14 +48,75 @@ import { grayFromImageData } from './ink'
 import { estimateAspect, guessPaper, PRESETS, TRACE_FRAME, type PaperPreset, type SheetKind } from './paperSize'
 import { CancelledError, cancelPaperJobs, runImageMask, runInk, runLayers, runVector } from './pipeline'
 import { captureFromTrack, defaultTrack, traceFrameFromTrack } from './traceDots'
+import { signedArea } from '../../geometry/offset'
 import { mergeLayered, type VectorMode, type VectorResult } from './trace'
+import { describeKinds, simplifyGroups, type FitKind, type SimplifyOptions } from './shapeFit'
 import TraceIntro from './TraceIntro'
 import './trace.css'
+
+/** What Confirm hands to the host: the traced vectors the user kept, smoothing applied. */
+export interface TraceResult {
+  /**
+   * One entry per traced piece, mm, on the sheet (or image): x right and y down
+   * from its top-left corner. Centerline pieces are single, possibly open,
+   * polylines; outline and layered pieces are an outer loop plus any holes.
+   */
+  groups: Contour[][]
+  mode: VectorMode
+  /** The sheet's (or image's) size, mm. */
+  wMm: number
+  hMm: number
+  /**
+   * Simplify on: per group, its true curves (lines, arcs, circles, ellipses as
+   * pen contours, one per contour of `groups`), or null where a contour stayed
+   * as traced; and what the group's outer contour was recognised as.
+   */
+  pens?: (PenContour[] | null)[]
+  kinds?: (FitKind | null)[]
+  /** What it was traced from, and the sheet's size label ("A4", "Shaper Trace", "Image"). */
+  sheet?: SheetKind
+  label?: string
+  /** A small JPEG of the flattened scan (data URL), for the trace library's cards. */
+  photo?: string
+}
 
 export interface TraceModeProps {
   units: Units
   onClose: () => void
-  onImport: (p: ImportPayload) => void
+  /**
+   * Confirm. Return a message to stay open and show it instead (the host found
+   * nothing it can use in the result); return nothing and Trace closes.
+   */
+  onConfirm: (r: TraceResult) => string | void
+  /** The confirm button's label (its tooltip and accessible name). */
+  confirmLabel?: string
+  /** Display mode a paper scan starts in (any image always starts Layered). */
+  defaultMode?: VectorMode
+  /** Open straight on the media choice (the trace library is the welcome screen). */
+  skipWelcome?: boolean
+}
+
+/** Long side (px) of the scan thumbnail kept with a saved trace. */
+const THUMB_SIDE = 360
+
+/** A small JPEG of the flattened scan, for the trace library. */
+function thumbnail(src: HTMLCanvasElement | null): string | undefined {
+  if (!src?.width || !src.height) return undefined
+  const k = Math.min(1, THUMB_SIDE / Math.max(src.width, src.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(src.width * k))
+  c.height = Math.max(1, Math.round(src.height * k))
+  const ctx = c.getContext('2d')
+  if (!ctx) return undefined
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, c.width, c.height)
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(src, 0, 0, c.width, c.height)
+  try {
+    return c.toDataURL('image/jpeg', 0.72)
+  } catch {
+    return undefined
+  }
 }
 
 /** Longest side of the photo kept in memory (px). */
@@ -72,6 +139,32 @@ const FLATTEN_MS = 950
 
 /** Remembers the last sheet kind between sessions. */
 const SHEET_KEY = 'forma.trace.sheet'
+const SIMPLIFY_KEY = 'forma.trace.simplify'
+
+/** Simplify strength: 0 keeps the trace as drawn, 1–10 fit ever looser; the middle is the old on/off "on". */
+const SIMPLIFY_MAX = 10
+const SIMPLIFY_DEFAULT = 5
+
+function loadSimplify(): number {
+  try {
+    const v = localStorage.getItem(SIMPLIFY_KEY)
+    if (v === '1') return SIMPLIFY_DEFAULT // saved by the old on/off toggle
+    const n = Number(v)
+    return Number.isInteger(n) && n >= 0 && n <= SIMPLIFY_MAX ? n : 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * The fit tolerance for a Simplify strength: the default tolerance (shapeFit.ts)
+ * at the middle, a third of it at 1, four times it at 10. Looser fits snap more
+ * of the trace to circles, boxes, lines and arcs, with fewer pieces.
+ */
+function simplifyOptions(level: number): SimplifyOptions {
+  const s = 2 ** ((level - SIMPLIFY_DEFAULT) / 2.5)
+  return { rel: 0.015 * s, minMm: 0.2 * s, maxMm: 1.2 * s }
+}
 
 function loadSheet(): SheetKind {
   try {
@@ -151,18 +244,6 @@ function scaleVector(v: VectorResult, f: number): VectorResult {
     groups: v.groups.map((g) => g.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x * f, y: p.y * f })) }))),
     strokeWidthMm: Math.round(v.strokeWidthMm * f * 100) / 100,
   }
-}
-
-/** Shape objects in ImportPayload carry no id. */
-function withoutId(s: Shape): Omit<Shape, 'id'> {
-  const out: Partial<Shape> = { ...s }
-  delete out.id
-  return out as Omit<Shape, 'id'>
-}
-
-/** Centerlines are open paths and stay On Line; outlines are closed and take the preset cut type. */
-function cutFor(type: 'online' | 'outside') {
-  return type === 'online' ? newShapeCut('online') : newShapeCut()
 }
 
 /** Preset size in the document units: inches to 2 decimals (A4 8.27 in), mm to 1 decimal (A4 210 mm). */
@@ -249,10 +330,38 @@ const pathD = (c: Contour) =>
 /**
  * Vector contours drawn like a selected shape in the studio: closed loops get
  * the selection fill (even-odd, so holes stay open), open lines stroke only.
- * Every traced piece gets this same look in every mode — layered pieces are
+ * Every traced piece gets the same colour in every mode — layered pieces are
  * separate shapes, not separate colours.
+ *
+ * `layered`: each piece is its own path, biggest first, so the pieces that sit
+ * on top of others (eyes on a face) stack their translucent fills and read
+ * darker where they overlap. One even-odd path would cancel those overlaps
+ * into holes and look just like Shape shifted.
  */
-function VecPaths({ groups, className = 'trace-path' }: { groups: Contour[][]; className?: string }) {
+function VecPaths({ groups, className = 'trace-path', layered = false }: { groups: Contour[][]; className?: string; layered?: boolean }) {
+  if (layered) {
+    const pieces = groups
+      .map((g) => {
+        let area = 0
+        for (const c of g) if (c.closed) area = Math.max(area, Math.abs(signedArea(c.pts)))
+        return { g, area }
+      })
+      .sort((a, b) => b.area - a.area)
+    return (
+      <>
+        {pieces.map(({ g }, i) => {
+          const closed = g.filter((c) => c.closed).map(pathD).join('')
+          const open = g.filter((c) => !c.closed).map(pathD).join('')
+          return (
+            <g key={i}>
+              {closed && <path d={closed} fillRule="evenodd" className={className} />}
+              {open && <path d={open} className={className + ' is-open'} />}
+            </g>
+          )
+        })}
+      </>
+    )
+  }
   let closed = ''
   let open = ''
   for (const g of groups)
@@ -676,7 +785,7 @@ const subModes = (image: boolean): { mode: Exclude<ResultMode, 'view'>; label: s
  */
 type Sweep = 'wait' | 'run' | 'done'
 
-export default function TraceMode({ units, onClose, onImport }: TraceModeProps): JSX.Element {
+export default function TraceMode({ units, onClose, onConfirm, confirmLabel = 'Add to design', defaultMode = 'centerline', skipWelcome = false }: TraceModeProps): JSX.Element {
   const [phase, setPhase] = useState<Phase>('pick')
   const [error, setError] = useState<string | null>(null)
 
@@ -711,21 +820,31 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
   const [sweep, setSweep] = useState<Sweep>('wait')
   const [vec, setVec] = useState<VectorResult | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [mode, setMode] = useState<VectorMode>('centerline')
+  const [mode, setMode] = useState<VectorMode>(defaultMode)
   const [resultMode, setResultMode] = useState<ResultMode>('view')
   const [keep, setKeep] = useState<Set<number>>(() => new Set())
   const job = useRef(0)
   // modify: what a tap / swipe does, and the selection to restore on Cancel
   const [pickMode, setPickMode] = useState<'toggle' | 'remove' | 'select'>('toggle')
-  const [pickTool, setPickTool] = useState<'tap' | 'smooth'>('tap')
+  const [pickTool, setPickTool] = useState<'tap' | 'smooth' | 'simplify'>('tap')
   const [smooth, setSmooth] = useState(0)
+  // Simplify: recognise lines, arcs, circles, ellipses and boxes in the trace (shapeFit.ts).
+  const [simplify, setSimplifyState] = useState(loadSimplify)
+  const setSimplify = (level: number) => {
+    setSimplifyState(level)
+    try {
+      localStorage.setItem(SIMPLIFY_KEY, String(level))
+    } catch {
+      /* private mode: just not remembered */
+    }
+  }
   const keepSnap = useRef<Set<number>>(new Set())
   const brushing = useRef(false)
   // adjust scan: detail (ink sensitivity 1-100), reverse swipe, header menu
   const [detail, setDetail] = useState(50)
   const [adjustReady, setAdjustReady] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const snap = useRef<{ detail: number; vec: VectorResult | null; smooth: number; invert: boolean }>({ detail: 50, vec: null, smooth: 0, invert: false })
+  const snap = useRef<{ detail: number; vec: VectorResult | null; smooth: number; simplify: number; invert: boolean }>({ detail: 50, vec: null, smooth: 0, simplify: 0, invert: false })
   const appliedDetail = useRef(50)
   // Any image: swap design and background, and the size being typed in Resize.
   const [invert, setInvert] = useState(false)
@@ -1215,33 +1334,41 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
     return () => cancelAnimationFrame(id)
   }, [phase])
 
-  /* ----- import ----- */
+  /* ----- confirm ----- */
 
-  function addToDesign() {
+  /** Hand the kept pieces to the host; it may refuse with a message, and Trace stays open. */
+  function confirm() {
     if (!scan || !vec) return
-    // Each traced object (an outer loop with any holes inside it) becomes its own
-    // ungrouped shape so it can be selected and moved on its own. The sheet itself
-    // is not imported.
-    const cutType = vec.mode === 'centerline' ? 'online' : 'outside'
-    const meta = { source: 'paper' as const, role: 'outline' as const }
-    const shapes = groups
-      .filter((_, i) => keep.has(i))
-      .map((g, i) => {
-        const name = vec.mode === 'centerline' ? `Line ${i + 1}` : vec.mode === 'layered' ? `Piece ${i + 1}` : `Outline ${i + 1}`
-        return withoutId(shapeFromWorld('sketch', name, g, { cut: cutFor(cutType), meta }))
-      })
-    onImport({ shapes })
-    onClose()
+    const kept = (_: unknown, i: number) => keep.has(i)
+    const msg = onConfirm({
+      groups: groups.filter(kept),
+      mode: vec.mode,
+      wMm: scan.wMm,
+      hMm: scan.hMm,
+      ...(simplified && { pens: simplified.pens.filter(kept), kinds: simplified.kinds.filter(kept) }),
+      sheet,
+      label: scan.label,
+      photo: thumbnail(flat),
+    })
+    if (msg) setRefusal(msg)
+    else onClose()
   }
+
+  // The host's refusal stands until what would be confirmed changes.
+  const [refusal, setRefusal] = useState<string | null>(null)
+  useEffect(() => setRefusal(null), [vec, keep, smooth, simplify])
 
   /* ----- render helpers ----- */
 
-  // The traced groups with the smoothness slider applied; indexes match vec.groups.
-  const groups = useMemo(() => (vec ? smoothGroups(vec.groups, smooth) : []), [vec, smooth])
+  // The traced groups with the smoothness slider applied, then Simplify's clean geometry; indexes match vec.groups.
+  const smoothed = useMemo(() => (vec ? smoothGroups(vec.groups, smooth) : []), [vec, smooth])
+  const simplified = useMemo(() => (simplify > 0 && smoothed.length ? simplifyGroups(smoothed, simplifyOptions(simplify)) : null), [smoothed, simplify])
+  const groups = simplified ? simplified.groups : smoothed
+  const foundNote = useMemo(() => (simplified ? describeKinds(simplified.kinds.filter((_, i) => keep.has(i))) : ''), [simplified, keep])
 
   // Preview and import show only the groups kept in Modify.
   const vecPaths = useMemo(
-    () => (vec ? <VecPaths groups={groups.filter((_, i) => keep.has(i))} /> : null),
+    () => (vec ? <VecPaths groups={groups.filter((_, i) => keep.has(i))} layered={vec.mode === 'layered'} /> : null),
     [vec, groups, keep],
   )
 
@@ -1323,7 +1450,7 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
     outlineSnap.current = { quad, track, sheet, presetId, customW, customH, landscape, ppm }
     // Modify / Adjust reached from here through the menu cancel back to this state.
     keepSnap.current = new Set(keep)
-    snap.current = { detail, vec, smooth, invert }
+    snap.current = { detail, vec, smooth, simplify, invert }
     appliedDetail.current = detail
     appliedInvert.current = invert
     setMenuOpen(false)
@@ -1441,6 +1568,7 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
   function cancelSub() {
     setKeep(new Set(keepSnap.current))
     setSmooth(snap.current.smooth)
+    setSimplify(snap.current.simplify)
     setDetail(snap.current.detail)
     appliedDetail.current = snap.current.detail
     setInvert(snap.current.invert)
@@ -1510,12 +1638,12 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
     setBrushAt({ x: e.clientX, y: e.clientY })
   }
 
-  function openModify(mobile: boolean) {
+  function openModify() {
     keepSnap.current = new Set(keep)
-    snap.current = { detail, vec, smooth, invert }
+    snap.current = { detail, vec, smooth, simplify, invert }
     appliedDetail.current = detail
     appliedInvert.current = invert
-    setPickMode(mobile ? 'remove' : 'toggle')
+    setPickMode('remove')
     setPickTool('tap')
     setResultMode('modify')
   }
@@ -1582,13 +1710,13 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
   return (
     <div
       className={
-        'modeview trace' + (phase === 'pick' ? ' trace--intro' : '') + (phase === 'pick' || phase === 'frame' ? ' trace--frame' : '')
+        'modeview trace' + (phase === 'pick' ? ' trace--intro' : '') + (phase === 'pick' || phase === 'frame' ? ' trace--frame' : '') + (phase === 'result' ? ' trace--result' : '')
       }
       role="dialog"
       aria-label="Trace"
     >
       {phase === 'pick' && (
-        <TraceIntro sheet={sheet} onSheet={setSheet} onFile={(f) => void loadFile(f)} onCapture={onCaptured} onClose={onClose} />
+        <TraceIntro skipWelcome={skipWelcome} sheet={sheet} onSheet={setSheet} onFile={(f) => void loadFile(f)} onCapture={onCaptured} onClose={onClose} />
       )}
       <div className={'trace__title' + (phase === 'result' && resultMode !== 'view' ? ' is-swapped' : '')} aria-hidden="true">
         Trace
@@ -1750,7 +1878,7 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
         )}
         {loupe && photo && <Loupe src={photo} at={loupe} />}
         {detecting && (phase === 'frame' || resultMode === 'outline') && <div className="trace-busy">Finding the paper…</div>}
-        {error && <div className="trace-error">{error}</div>}
+        {(error || refusal) && <div className="trace-error">{error ?? refusal}</div>}
         {debug && captured && phase === 'result' && (
           <button type="button" className="trace-debug-save" onClick={saveCapture}>
             Save captured photo ({captured.width}×{captured.height})
@@ -1764,221 +1892,100 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
         </div>
       )}
 
-      <aside className="modeview__panel trace__side">
-        <button type="button" className="modeview__close" aria-label="Close Trace" onClick={onClose}>
-          <Ic.IconClose size={18} />
-        </button>
-        <div className="modeview__title">
-          <Ic.IconTrace size={18} />
-          Trace
-        </div>
+      {/* Before the scan: the sidebar (a bottom sheet on mobile) picks the sheet and its corners. */}
+      {phase !== 'result' && (
+        <aside className="modeview__panel trace__side">
+          <button type="button" className="modeview__close" aria-label="Close Trace" onClick={onClose}>
+            <Ic.IconClose size={18} />
+          </button>
+          <div className="modeview__title">
+            <Ic.IconTrace size={18} />
+            Trace
+          </div>
 
-        {phase === 'result' && resultMode === 'outline' && isImage && (
-          <>
-            <p className="modeview__hint">Set the size of the traced design. Width and height stay in proportion.</p>
-            <div className="modeview__label">size</div>
-            {sizeInputs ?? <p className="modeview__hint">Keep at least one part of the trace to size it.</p>}
-            <div className="modeview__spacer" />
-            <div className="trace-row">
-              <button type="button" className="modeview__pill modeview__pill--back" onClick={cancelOutline}>
-                Cancel
-              </button>
-              <button type="button" className="modeview__finish" onClick={applyOutline}>
-                Done
-              </button>
-            </div>
-          </>
-        )}
-
-        {(phase === 'frame' || (phase === 'result' && resultMode === 'outline' && !isImage)) && (
-          <>
-            <p className="modeview__hint">
-              {sheet === 'trace'
-                ? 'Drag the corners onto the four rows of dots. The window inside keeps the frame’s real shape, and the dots set the exact size when you scan.'
-                : resultMode === 'outline'
-                  ? 'Drag the corners onto the sheet — they move slowly for precision — and set its size.'
+          {phase === 'frame' && (
+            <>
+              <p className="modeview__hint">
+                {sheet === 'trace'
+                  ? 'Drag the corners onto the four rows of dots. The window inside keeps the frame’s real shape, and the dots set the exact size when you scan.'
                   : 'Check the corners, pick the paper size, then Scan.'}
-            </p>
-            <div className="modeview__label">sheet</div>
-            <div className="ss-seg trace-seg" role="group" aria-label="Sheet">
-              <button type="button" className={sheet === 'paper' ? 'is-active' : ''} onClick={() => setSheet('paper')}>
-                Regular paper
-              </button>
-              <button type="button" className={sheet === 'trace' ? 'is-active' : ''} onClick={() => setSheet('trace')}>
-                Shaper Trace
-              </button>
-            </div>
-            {sheet === 'paper' ? paperSelect('ss-select trace-select') : <div className="modeview__hint">Trace frame window, {fmtLen(TRACE_FRAME.h, units)} × {fmtLen(TRACE_FRAME.w, units)}</div>}
-            {sheet === 'paper' && preset.id === 'custom' && customInputs}
-            {/* A Trace frame's orientation is read from its dots, never set by hand. */}
-            {sheet === 'paper' && (
-              <div className="ss-seg trace-seg" role="group" aria-label="Orientation">
-                <button type="button" className={!landscape ? 'is-active' : ''} onClick={() => setLandscape(false)}>
-                  Portrait
+              </p>
+              <div className="modeview__label">sheet</div>
+              <div className="ss-seg trace-seg" role="group" aria-label="Sheet">
+                <button type="button" className={sheet === 'paper' ? 'is-active' : ''} onClick={() => setSheet('paper')}>
+                  Regular paper
                 </button>
-                <button type="button" className={landscape ? 'is-active' : ''} onClick={() => setLandscape(true)}>
-                  Landscape
+                <button type="button" className={sheet === 'trace' ? 'is-active' : ''} onClick={() => setSheet('trace')}>
+                  Shaper Trace
                 </button>
               </div>
-            )}
-            <div className="modeview__hint">
-              {fmtLen(paper.w, units)} × {fmtLen(paper.h, units)}
-            </div>
-            <div className="modeview__label">detail</div>
-            <div className="ss-seg trace-seg" role="group" aria-label="Detail">
-              {[4, 6, 10].map((v) => (
-                <button key={v} type="button" className={ppm === v ? 'is-active' : ''} onClick={() => setPpm(v)}>
-                  {v} px/mm
-                </button>
-              ))}
-            </div>
-            <div className="modeview__label" style={{ marginTop: 4 }}>
-              corners
-            </div>
-            <button type="button" className="modeview__pill" onClick={() => void redetect()} disabled={!photo || detecting}>
-              Auto-Detect
-            </button>
-            {detectNote && <div className="trace-warn">{detectNote}</div>}
-            {cornersCross && <div className="trace-warn">The corners cross over each other. Drag them back into shape.</div>}
-            <div className="modeview__spacer" />
-            {resultMode === 'outline' ? (
-              <div className="trace-row">
-                <button type="button" className="modeview__pill modeview__pill--back" onClick={cancelOutline}>
-                  Cancel
-                </button>
-                <button type="button" className="modeview__finish" disabled={scanDisabled} onClick={applyOutline}>
-                  Done
-                </button>
+              {sheet === 'paper' ? paperSelect('ss-select trace-select') : <div className="modeview__hint">Trace frame window, {fmtLen(TRACE_FRAME.h, units)} × {fmtLen(TRACE_FRAME.w, units)}</div>}
+              {sheet === 'paper' && preset.id === 'custom' && customInputs}
+              {/* A Trace frame's orientation is read from its dots, never set by hand. */}
+              {sheet === 'paper' && (
+                <div className="ss-seg trace-seg" role="group" aria-label="Orientation">
+                  <button type="button" className={!landscape ? 'is-active' : ''} onClick={() => setLandscape(false)}>
+                    Portrait
+                  </button>
+                  <button type="button" className={landscape ? 'is-active' : ''} onClick={() => setLandscape(true)}>
+                    Landscape
+                  </button>
+                </div>
+              )}
+              <div className="modeview__hint">
+                {fmtLen(paper.w, units)} × {fmtLen(paper.h, units)}
               </div>
-            ) : (
+              <div className="modeview__label">detail</div>
+              <div className="ss-seg trace-seg" role="group" aria-label="Detail">
+                {[4, 6, 10].map((v) => (
+                  <button key={v} type="button" className={ppm === v ? 'is-active' : ''} onClick={() => setPpm(v)}>
+                    {v} px/mm
+                  </button>
+                ))}
+              </div>
+              <div className="modeview__label" style={{ marginTop: 4 }}>
+                corners
+              </div>
+              <button type="button" className="modeview__pill" onClick={() => void redetect()} disabled={!photo || detecting}>
+                Auto-Detect
+              </button>
+              {detectNote && <div className="trace-warn">{detectNote}</div>}
+              {cornersCross && <div className="trace-warn">The corners cross over each other. Drag them back into shape.</div>}
+              <div className="modeview__spacer" />
               <button type="button" className="modeview__finish" disabled={scanDisabled} onClick={scanCurrent}>
                 Scan
               </button>
-            )}
-          </>
-        )}
+            </>
+          )}
 
-        {phase === 'detect' && (
-          <p className="modeview__hint">
-            {foundQuad ? 'Found the sheet — cutting it out and converting the drawing to vectors.' : 'Finding the edges and corners of the sheet.'}
-          </p>
-        )}
+          {phase === 'detect' && (
+            <p className="modeview__hint">
+              {foundQuad ? 'Found the sheet — cutting it out and converting the drawing to vectors.' : 'Finding the edges and corners of the sheet.'}
+            </p>
+          )}
 
-        {(phase === 'working' || phase === 'flatten') && (
-          <>
+          {(phase === 'working' || phase === 'flatten') && (
             <p className="modeview__hint">{isImage ? 'Separating the design from its background and converting it to vectors.' : 'Finding the ink and converting it to vectors.'}</p>
-          </>
-        )}
+          )}
+        </aside>
+      )}
 
-        {phase === 'result' && resultMode !== 'outline' && (
-          <>
-            <div className={'trace-stats' + (revealed ? ' is-in' : '')}>
-              <div className="modeview__label">display</div>
-              <div className="ss-seg trace-seg" role="group" aria-label="Display mode">
-                <button type="button" className={mode === 'layered' ? 'is-active' : ''} onClick={() => setMode('layered')}>
-                  Layered
-                </button>
-                <button type="button" className={mode === 'outline' ? 'is-active' : ''} onClick={() => setMode('outline')}>
-                  Shape shifted
-                </button>
-                <button type="button" className={mode === 'centerline' ? 'is-active' : ''} onClick={() => setMode('centerline')}>
-                  Centerline
-                </button>
-              </div>
-              <div className="trace-stat">
-                <span>{mode === 'centerline' ? 'Lines' : 'Shapes'}</span>
-                <strong>{vec ? vec.lineCount : '–'}</strong>
-              </div>
-              {mode === 'centerline' && (
-                <div className="trace-stat">
-                  <span>Stroke width</span>
-                  <strong>{vec && vec.strokeWidthMm > 0 ? fmtLen(vec.strokeWidthMm, units) : '–'}</strong>
-                </div>
-              )}
-              <div className="trace-stat">
-                <span>{isImage ? 'Image' : 'Paper'}</span>
-                <strong>{scan ? (isImage ? '' : `${scan.label} · `) + `${fmtLen(scan.wMm, units)} × ${fmtLen(scan.hMm, units)}` : '–'}</strong>
-              </div>
-              {sizeNote && <div className="trace-warn">{sizeNote}</div>}
-            </div>
-            {resultMode === 'adjust' && (
-              <>
-                <div className="modeview__label">{isImage ? 'detail' : 'ink detail'}</div>
-                {adjustReady ? (
-                  <TraceSlider value={detail} min={1} max={100} onChange={setDetail} label="Detail" />
-                ) : (
-                  <p className="modeview__hint">{isImage ? 'Retrieving the original image…' : 'Retrieving the original scan…'}</p>
-                )}
-                {isImage && adjustReady && mode !== 'layered' && (
-                  <>
-                    <p className="modeview__hint">More detail takes in fainter parts of the image. Invert traces the background instead of the design.</p>
-                    <div className="ss-seg trace-seg" role="group" aria-label="Trace">
-                      <button type="button" className={!invert ? 'is-active' : ''} onClick={() => setInvert(false)}>
-                        Design
-                      </button>
-                      <button type="button" className={invert ? 'is-active' : ''} onClick={() => setInvert(true)}>
-                        Invert
-                      </button>
-                    </div>
-                  </>
-                )}
-                <div className="trace-row">
-                  <button type="button" className="modeview__pill" onClick={cancelSub}>
-                    Cancel
-                  </button>
-                  <button type="button" className="modeview__pill" onClick={() => { setMenuOpen(false); setResultMode('view') }}>
-                    Done
-                  </button>
-                </div>
-              </>
-            )}
-            {resultMode === 'modify' && (
-              <>
-                <button type="button" className="modeview__pill modeview__pill--back" onClick={() => { setResultMode('view'); setKeep(new Set(vec?.groups.map((_, i) => i) ?? [])) }}>
-                  Back
-                </button>
-                <div className="modeview__label">select</div>
-                <div className="trace-row">
-                  <button type="button" className="modeview__pill" onClick={() => setKeep(new Set(vec?.groups.map((_, i) => i) ?? []))}>
-                    All
-                  </button>
-                  <button type="button" className="modeview__pill" onClick={() => setKeep(new Set())}>
-                    None
-                  </button>
-                </div>
-                <p className="modeview__hint">Tap parts of the trace to keep or remove them.</p>
-              </>
-            )}
-            <div className="modeview__spacer" />
-            {resultMode === 'view' && (
-              <button type="button" className="modeview__pill" disabled={!vec} onClick={openOutline}>
-                {isImage ? 'Resize' : 'Edit Scan'}
-              </button>
-            )}
-            {resultMode === 'view' && (
-              <button type="button" className="modeview__pill" disabled={!vec} onClick={() => openModify(false)}>
-                Modify
-              </button>
-            )}
-            <button
-              type="button"
-              className="trace-confirm"
-              aria-label="Add to design"
-              title="Add to design"
-              disabled={!vec || !keep.size}
-              onClick={addToDesign}
-            >
-              <CheckMark />
-            </button>
-          </>
-        )}
-      </aside>
+      {phase === 'result' && (
+        <button type="button" className="trace__close" aria-label="Close Trace" onClick={onClose}>
+          <Ic.IconClose size={20} />
+        </button>
+      )}
 
-      {/* Mobile control panel: display row, then Edit Scan / Confirm / Modify. */}
+      {/* The result's control panel, on every screen size. Mobile shows the
+          bare controls; desktop draws them larger and adds the captions,
+          hints and readouts (.trace-controls__caption / __info / __hint). */}
       {phase === 'result' && (
         <nav className={'trace-controls' + (revealed ? ' is-in' : '')} aria-label="Trace controls">
           {resultMode === 'outline' && isImage ? (
             <>
+              <p className="trace-controls__hint">
+                {sizeInputs ? 'Type the real width or height of the traced design. The other side follows, so it keeps its proportions.' : 'Keep at least one part of the trace to size it.'}
+              </p>
               <div className="trace-controls__row trace-controls__row--modes">{sizeInputs}</div>
               <div className="trace-controls__row">
                 <button type="button" className="trace-controls__text" onClick={cancelOutline}>
@@ -1991,6 +1998,11 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
             </>
           ) : resultMode === 'outline' ? (
             <>
+              <p className="trace-controls__hint">
+                {sheet === 'trace'
+                  ? 'Drag the corners onto the four rows of dots. The dots set the exact size when you press Done.'
+                  : 'Drag the corners onto the corners of the sheet (they move slowly, for precision), then pick the sheet’s size so the trace comes out at real scale.'}
+              </p>
               <div className="trace-controls__row trace-controls__row--modes">
                 <select
                   className="trace-paper-select"
@@ -2030,14 +2042,25 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
           ) : resultMode === 'adjust' ? (
             adjustReady ? (
               <>
+                <div className="trace-controls__head">
+                  <span>{isImage ? 'Detail' : 'Ink detail'}</span>
+                  <strong>{detail}</strong>
+                </div>
                 <TraceSlider value={detail} min={1} max={100} onChange={setDetail} label="Detail" />
+                <p className="trace-controls__hint">
+                  {isImage
+                    ? 'Slide right to take in fainter parts of the image, left to keep only the strongest.'
+                    : 'Slide right to pick up fainter, thinner lines; left to drop smudges and paper texture.'}
+                </p>
                 {isImage && mode !== 'layered' && (
                   <div className="trace-controls__row trace-controls__row--modes" role="group" aria-label="Trace">
                     <button type="button" className={'trace-chip' + (!invert ? ' is-active' : '')} onClick={() => setInvert(false)}>
-                      Design
+                      <span>Design</span>
+                      <span className="trace-controls__caption">Trace the design itself</span>
                     </button>
                     <button type="button" className={'trace-chip' + (invert ? ' is-active' : '')} onClick={() => setInvert(true)}>
-                      Invert
+                      <span>Invert</span>
+                      <span className="trace-controls__caption">Trace the background instead</span>
                     </button>
                   </div>
                 )}
@@ -2048,6 +2071,7 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
                   <div className="trace-tools">
                     <button type="button" className="trace-tool is-active" aria-label="Detail">
                       <Ic.IconTraceDetail size={24} />
+                      <span className="trace-controls__caption">Detail</span>
                     </button>
                   </div>
                   <button type="button" className="trace-controls__text trace-controls__text--done" onClick={() => { setMenuOpen(false); setResultMode('view') }}>
@@ -2061,31 +2085,61 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
           ) : resultMode === 'modify' ? (
             <>
               {pickTool === 'smooth' ? (
-                <TraceSlider value={smooth} min={0} max={10} onChange={setSmooth} label="Smoothness" dots />
+                <>
+                  <div className="trace-controls__head">
+                    <span>Smoothness</span>
+                    <strong>{smooth === 0 ? 'Off' : smooth}</strong>
+                  </div>
+                  <TraceSlider value={smooth} min={0} max={10} onChange={setSmooth} label="Smoothness" dots />
+                  <p className="trace-controls__hint">Irons out wobbles and pixel steps in the traced lines. Higher settings round off sharp corners too.</p>
+                </>
+              ) : pickTool === 'simplify' ? (
+                <>
+                  <div className="trace-controls__head">
+                    <span>Simplify</span>
+                    <strong>{simplify === 0 ? 'Off' : simplify}</strong>
+                  </div>
+                  <TraceSlider value={simplify} min={0} max={SIMPLIFY_MAX} onChange={setSimplify} label="Simplify" dots />
+                  <p className="trace-controls__hint">
+                    {simplify === 0
+                      ? 'Off: every curve stays as it was traced. Slide right to swap hand-drawn wobbles for clean lines, arcs, circles and boxes.'
+                      : foundNote
+                        ? `Found ${foundNote}. Slide right to snap more of the trace to clean shapes, left to stay closer to the drawing.`
+                        : 'Nothing in the kept parts fits a clean shape yet. Slide right to fit more loosely.'}
+                  </p>
+                </>
               ) : (
-              <div className="trace-pick" role="group" aria-label="Tap action">
-                <button type="button" className={'trace-pick__opt' + (pickMode === 'remove' ? ' is-remove' : '')} onClick={() => setPickMode('remove')}>
-                  <span aria-hidden="true">−</span> Remove
-                </button>
-                <button type="button" className={'trace-pick__opt' + (pickMode === 'select' ? ' is-select' : '')} onClick={() => setPickMode('select')}>
-                  <span aria-hidden="true">+</span> Select
-                </button>
-              </div>
+                <>
+                  <div className="trace-pick" role="group" aria-label="Tap action">
+                    <button type="button" className={'trace-pick__opt' + (pickMode === 'remove' ? ' is-remove' : '')} onClick={() => setPickMode('remove')}>
+                      <span aria-hidden="true">−</span> Remove
+                    </button>
+                    <button type="button" className={'trace-pick__opt' + (pickMode === 'select' ? ' is-select' : '')} onClick={() => setPickMode('select')}>
+                      <span aria-hidden="true">+</span> Select
+                    </button>
+                  </div>
+                  <p className="trace-controls__hint">
+                    {pickMode === 'select' ? 'Click or drag across greyed-out parts to bring them back.' : 'Click or drag across parts of the trace to remove them. Removed parts turn grey.'}{' '}
+                    {groups.length > 0 && `${keep.size} of ${groups.length} kept.`}
+                  </p>
+                </>
               )}
               <div className="trace-controls__row">
-                <button
-                  type="button"
-                  className="trace-controls__text"
-                  onClick={cancelSub}
-                >
+                <button type="button" className="trace-controls__text" onClick={cancelSub}>
                   Cancel
                 </button>
                 <div className="trace-tools">
                   <button type="button" className={'trace-tool' + (pickTool === 'tap' ? ' is-active' : '')} aria-label="Brush" onClick={() => setPickTool('tap')}>
                     <Ic.IconTracePick size={24} strokeWidth={1.8} />
+                    <span className="trace-controls__caption">Pick</span>
                   </button>
                   <button type="button" className={'trace-tool' + (pickTool === 'smooth' ? ' is-active' : '')} aria-label="Smoothness" onClick={() => setPickTool('smooth')}>
                     <Ic.IconTraceLasso size={24} strokeWidth={1.8} />
+                    <span className="trace-controls__caption">Smooth</span>
+                  </button>
+                  <button type="button" className={'trace-tool' + (pickTool === 'simplify' ? ' is-active' : '')} aria-label="Simplify" onClick={() => setPickTool('simplify')}>
+                    <Ic.IconTraceSimplify size={24} strokeWidth={1.8} />
+                    <span className="trace-controls__caption">Simplify</span>
                   </button>
                 </div>
                 <button type="button" className="trace-controls__text trace-controls__text--done" onClick={() => { setMenuOpen(false); setResultMode('view') }}>
@@ -2095,34 +2149,49 @@ export default function TraceMode({ units, onClose, onImport }: TraceModeProps):
             </>
           ) : (
             <>
-          <div className="trace-controls__row trace-controls__row--modes" role="group" aria-label="Display mode">
-            <button type="button" className={'trace-chip' + (mode === 'layered' ? ' is-active' : '')} onClick={() => setMode('layered')}>
-              Layered
-            </button>
-            <button type="button" className={'trace-chip' + (mode === 'outline' ? ' is-active' : '')} onClick={() => setMode('outline')}>
-              Shape shifted
-            </button>
-            <button type="button" className={'trace-chip' + (mode === 'centerline' ? ' is-active' : '')} onClick={() => setMode('centerline')}>
-              Centerline
-            </button>
-          </div>
-          <div className="trace-controls__row">
-            <button type="button" className="trace-controls__icon" aria-label={isImage ? 'Resize' : 'Edit scan'} disabled={!vec} onClick={openOutline}>
-              <Ic.IconTraceEditScan size={30} strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              className="trace-confirm"
-              aria-label="Add to design"
-              disabled={!vec || !keep.size}
-              onClick={addToDesign}
-            >
-              <CheckMark />
-            </button>
-            <button type="button" className="trace-controls__icon" aria-label="Modify" disabled={!vec} onClick={() => openModify(true)}>
-              <Ic.IconTraceModify size={30} strokeWidth={2} />
-            </button>
-          </div>
+              <div className="trace-controls__row trace-controls__row--modes" role="group" aria-label="Display mode">
+                <button type="button" className={'trace-chip' + (mode === 'layered' ? ' is-active' : '')} onClick={() => setMode('layered')}>
+                  <span>Layered</span>
+                  <span className="trace-controls__caption">{isImage ? 'Each colour, every hole and island as its own solid piece' : 'Every hole and island as its own solid piece'}</span>
+                </button>
+                <button type="button" className={'trace-chip' + (mode === 'outline' ? ' is-active' : '')} onClick={() => setMode('outline')}>
+                  <span>Shape shifted</span>
+                  <span className="trace-controls__caption">Filled outlines, with holes cut right through</span>
+                </button>
+                <button type="button" className={'trace-chip' + (mode === 'centerline' ? ' is-active' : '')} onClick={() => setMode('centerline')}>
+                  <span>Centerline</span>
+                  <span className="trace-controls__caption">One line down the middle of each pen stroke</span>
+                </button>
+              </div>
+              <p className="trace-controls__info">
+                {vec ? `${vec.lineCount} ${mode === 'centerline' ? (vec.lineCount === 1 ? 'line' : 'lines') : vec.lineCount === 1 ? 'shape' : 'shapes'}` : '–'}
+                {mode === 'centerline' && vec && vec.strokeWidthMm > 0 && ` · ${fmtLen(vec.strokeWidthMm, units)} stroke`}
+                {simplify > 0 && foundNote && ` · ${foundNote}`}
+                {scan && ` · ${isImage ? 'Image' : scan.label} ${fmtLen(scan.wMm, units)} × ${fmtLen(scan.hMm, units)}`}
+              </p>
+              {sizeNote && <div className="trace-warn trace-controls__info">{sizeNote}</div>}
+              <div className="trace-controls__row">
+                <button type="button" className="trace-controls__icon" aria-label={isImage ? 'Resize' : 'Edit scan'} disabled={!vec} onClick={openOutline}>
+                  <Ic.IconTraceEditScan size={30} strokeWidth={2} />
+                  <span className="trace-controls__label">
+                    <strong>{isImage ? 'Resize' : 'Edit scan'}</strong>
+                    <span>{isImage ? 'Set the design’s real size' : 'Paper size and corners'}</span>
+                  </span>
+                </button>
+                <div className="trace-controls__confirm">
+                  <button type="button" className="trace-confirm" aria-label={confirmLabel} title={confirmLabel} disabled={!vec || !keep.size} onClick={confirm}>
+                    <CheckMark />
+                  </button>
+                  <span className="trace-controls__caption">{confirmLabel}</span>
+                </div>
+                <button type="button" className="trace-controls__icon trace-controls__icon--end" aria-label="Modify" disabled={!vec} onClick={openModify}>
+                  <Ic.IconTraceModify size={30} strokeWidth={2} />
+                  <span className="trace-controls__label">
+                    <strong>Modify</strong>
+                    <span>Remove, smooth or simplify</span>
+                  </span>
+                </button>
+              </div>
             </>
           )}
         </nav>

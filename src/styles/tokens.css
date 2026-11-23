@@ -7,11 +7,74 @@
   --on-accent: #fdfdfe;
 }
 
-/* The light palette. Also set again, in the dark appearance, on the canvas and chrome of Plan mode
+/* Smooth light/dark switching. Every token whose value swaps between the appearances is registered
+   as an animatable <color>, and the transition on :root below interpolates them when data-theme
+   flips. Every var() reference — the theme slots, color-mix() blends, SVG fills — follows the
+   interpolated value each frame, so one rule fades the whole UI.
+   Deliberately unregistered: the raw rgb triplets (--blue-050-rgb) — registering would reformat
+   their values and break the rgba(var(--blue-050-rgb), a) compositions — and tokens that never
+   swap (the accents, --focus-ring, --shadow-pop, which isn't interpolable and snaps). */
+@property --white { syntax: '<color>'; inherits: true; initial-value: #fdfdfe; }
+@property --gray-50 { syntax: '<color>'; inherits: true; initial-value: #f6f7f9; }
+@property --gray-100 { syntax: '<color>'; inherits: true; initial-value: #edeef2; }
+@property --gray-200 { syntax: '<color>'; inherits: true; initial-value: #dfe1e7; }
+@property --gray-300 { syntax: '<color>'; inherits: true; initial-value: #b9bcc6; }
+@property --gray-400 { syntax: '<color>'; inherits: true; initial-value: #8e929f; }
+@property --gray-500 { syntax: '<color>'; inherits: true; initial-value: #72757e; }
+@property --gray-600 { syntax: '<color>'; inherits: true; initial-value: #56575d; }
+@property --gray-700 { syntax: '<color>'; inherits: true; initial-value: #3f4145; }
+@property --gray-800 { syntax: '<color>'; inherits: true; initial-value: #2a2b2d; }
+@property --gray-900 { syntax: '<color>'; inherits: true; initial-value: #0a0a0b; }
+@property --blue-light { syntax: '<color>'; inherits: true; initial-value: #e2eaff; }
+@property --blue-lighter { syntax: '<color>'; inherits: true; initial-value: #eef3ff; }
+@property --blue-tint { syntax: '<color>'; inherits: true; initial-value: #d5e0ff; }
+@property --blue-soft { syntax: '<color>'; inherits: true; initial-value: #6b93ff; }
+@property --blue-060 { syntax: '<color>'; inherits: true; initial-value: #0546f6; }
+@property --blue-070 { syntax: '<color>'; inherits: true; initial-value: #0038d1; }
+@property --warn-text { syntax: '<color>'; inherits: true; initial-value: #a14b0b; }
+@property --error-text { syntax: '<color>'; inherits: true; initial-value: #d61f3f; }
+@property --sel-fill { syntax: '<color>'; inherits: true; initial-value: rgba(184, 202, 255, 0.5); }
+@property --sel-stroke { syntax: '<color>'; inherits: true; initial-value: #0546f6; }
+@property --path-fill { syntax: '<color>'; inherits: true; initial-value: rgba(180, 185, 203, 0.18); }
+
+/* The fade (ui/colors.ts's useDarkFade puts the 3D scenes on the same clock). */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --theme-fade: 450ms cubic-bezier(0.4, 0, 0.2, 1);
+    transition:
+      --white var(--theme-fade),
+      --gray-50 var(--theme-fade),
+      --gray-100 var(--theme-fade),
+      --gray-200 var(--theme-fade),
+      --gray-300 var(--theme-fade),
+      --gray-400 var(--theme-fade),
+      --gray-500 var(--theme-fade),
+      --gray-600 var(--theme-fade),
+      --gray-700 var(--theme-fade),
+      --gray-800 var(--theme-fade),
+      --gray-900 var(--theme-fade),
+      --blue-light var(--theme-fade),
+      --blue-lighter var(--theme-fade),
+      --blue-tint var(--theme-fade),
+      --blue-soft var(--theme-fade),
+      --blue-060 var(--theme-fade),
+      --blue-070 var(--theme-fade),
+      --warn-text var(--theme-fade),
+      --error-text var(--theme-fade),
+      --sel-fill var(--theme-fade),
+      --sel-stroke var(--theme-fade),
+      --path-fill var(--theme-fade);
+  }
+}
+
+/* The light palette. Also set again, in both appearances, on the canvas and chrome of Plan mode
    (dark in both appearances) and Review mode (a light material sheet in both), which are styled
-   against these values. */
+   against these values. Those pins are deliberately not dark-scoped: the values they declare are
+   the same ones the elements would inherit, and holding them declared in both appearances keeps
+   the theme fade from dropping them mid-flip (which would flash the chrome dark). */
 :root,
-:root[data-theme='dark'] :is(.theme--plan, .theme--review) :is(.ui-layer, .app-launcher, .top-right, .plan-dock, .plan-panel, .zoom-controls, .help-launcher) {
+:is(.theme--plan, .theme--review) :is(.ui-layer, .app-launcher, .top-right, .plan-dock, .plan-panel, .zoom-controls, .help-launcher),
+.sys-view.is-plan {
   color-scheme: light;
   --white: #fdfdfe;
   --gray-50: #f6f7f9;
@@ -121,7 +184,11 @@
 }
 
 .theme--plan,
-:root[data-theme='dark'] .theme--plan :is(.ui-layer, .app-launcher, .top-right, .plan-dock, .plan-panel, .zoom-controls, .help-launcher) {
+/* Same values the chrome inherits from the .theme--plan element in the light appearance — held
+   declared in both so the theme fade never changes them mid-flip. */
+.theme--plan :is(.ui-layer, .app-launcher, .top-right, .plan-dock, .plan-panel, .zoom-controls, .help-launcher),
+/* Systainer's Plan step (features/systainer): the same dark sheet and chrome. */
+.sys-view.is-plan {
   --canvas-bg: var(--gray-700);
   --ui-text: var(--white);
   --ui-btn-bg: var(--gray-700);
@@ -138,7 +205,7 @@
 }
 
 .theme--review,
-:root[data-theme='dark'] .theme--review :is(.ui-layer, .app-launcher, .top-right, .zoom-controls, .help-launcher) {
+.theme--review :is(.ui-layer, .app-launcher, .top-right, .zoom-controls, .help-launcher) {
   /* Review sheet colour (measured in Studio). */
   --canvas-bg: #dfe1e7;
   --mode-track: var(--gray-400);

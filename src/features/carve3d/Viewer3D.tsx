@@ -13,7 +13,7 @@ import type { CarvePlan } from './carvePlan'
 import { CarveAnimation } from './carveAnimation'
 import { dimLayout, type DimAxis } from './dimGuides'
 import { COLORS, hexNum, paintBackdrop } from '../../ui/colors'
-import { useIsDark } from '../../state/theme'
+import { useDarkFade } from '../../state/theme'
 
 /** One layer's real outlines. `z` is world height; contours are design space (y down). */
 export interface LayerOutline {
@@ -183,7 +183,7 @@ function makeWoodTexture(): THREE.CanvasTexture {
 export default function Viewer3D({ positions, modelSize, stockSize, stockTop, outlines, surface, part, show, plan, anim, onAnimProgress, onAnimComplete, dimLabels }: Viewer3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<ViewState | null>(null)
-  const dark = useIsDark()
+  const darkT = useDarkFade()
   const sizeRef = useRef(modelSize)
   const framedRef = useRef<Float32Array | null>(null)
   const animRef = useRef<CarveAnimation | null>(null)
@@ -316,11 +316,11 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
     }
   }, [])
 
-  // Background and grid follow the light/dark appearance.
+  // Background and grid follow the light/dark appearance, fading with it.
   useEffect(() => {
     const v = viewRef.current
-    if (v) paintBackdrop(v.background, v.grid, dark)
-  }, [dark])
+    if (v) paintBackdrop(v.background, v.grid, darkT)
+  }, [darkT])
 
   // Latest model size for the camera framing below (kept out of render).
   useEffect(() => {

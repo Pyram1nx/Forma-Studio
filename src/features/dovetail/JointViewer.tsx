@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { COLORS, hexNum, paintBackdrop } from '../../ui/colors'
-import { useIsDark } from '../../state/theme'
+import { useDarkFade } from '../../state/theme'
 import * as R from './region'
 import type { JointModel } from './joints'
 import { boardGeometry } from './boardGeometry'
@@ -84,7 +84,7 @@ export default function JointViewer({ model, apart }: JointViewerProps) {
   const pinLabel = useRef<HTMLSpanElement>(null)
   const viewRef = useRef<View | null>(null)
   const framed = useRef('')
-  const dark = useIsDark()
+  const darkT = useDarkFade()
 
   useEffect(() => {
     const host = hostRef.current
@@ -182,11 +182,11 @@ export default function JointViewer({ model, apart }: JointViewerProps) {
     }
   }, [])
 
-  // Background and grid follow the light/dark appearance.
+  // Background and grid follow the light/dark appearance, fading with it.
   useEffect(() => {
     const v = viewRef.current
-    if (v) paintBackdrop(v.background, v.grid, dark)
-  }, [dark])
+    if (v) paintBackdrop(v.background, v.grid, darkT)
+  }, [darkT])
 
   // Board geometry, rebuilt when the joint changes.
   useEffect(() => {

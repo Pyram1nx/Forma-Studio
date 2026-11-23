@@ -29,6 +29,8 @@ import './traceIntro.css'
 type Stage = 'welcome' | 'media' | 'camera'
 
 export interface TraceIntroProps {
+  /** Start on the media choice, whatever "Don't show this again" says. */
+  skipWelcome?: boolean
   sheet: SheetKind
   onSheet: (k: SheetKind) => void
   onFile: (file: File) => void
@@ -153,8 +155,30 @@ function namedImage(blob: Blob, type: string): File {
   return new File([blob], `pasted-image.${ext}`, { type })
 }
 
-export default function TraceIntro({ sheet, onSheet, onFile, onCapture, onClose }: TraceIntroProps): JSX.Element {
-  const [stage, setStage] = useState<Stage>('welcome')
+/** Set once the user ticks "Don't show this again" on the welcome screen. */
+const SKIP_WELCOME_KEY = 'forma.trace.skipWelcome'
+
+function loadSkipWelcome(): boolean {
+  try {
+    return localStorage.getItem(SKIP_WELCOME_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export default function TraceIntro({ skipWelcome: noWelcome = false, sheet, onSheet, onFile, onCapture, onClose }: TraceIntroProps): JSX.Element {
+  const [skipWelcome, setSkipWelcome] = useState(loadSkipWelcome)
+  const [stage, setStage] = useState<Stage>(() => (noWelcome || skipWelcome ? 'media' : 'welcome'))
+
+  function toggleSkipWelcome(on: boolean) {
+    setSkipWelcome(on)
+    try {
+      if (on) localStorage.setItem(SKIP_WELCOME_KEY, '1')
+      else localStorage.removeItem(SKIP_WELCOME_KEY)
+    } catch {
+      /* storage unavailable: the choice lasts this visit only */
+    }
+  }
   const [error, setError] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [drawingReady, setDrawingReady] = useState(false)
@@ -474,6 +498,10 @@ export default function TraceIntro({ sheet, onSheet, onFile, onCapture, onClose 
             <path d="M4.5 12h14M13 5.5 19.5 12 13 18.5" />
           </svg>
         </button>
+        <label className="tintro__skip">
+          <input type="checkbox" checked={skipWelcome} onChange={(e) => toggleSkipWelcome(e.target.checked)} />
+          Don’t show this again
+        </label>
       </section>
 
       {/* 2 — choose media */}

@@ -29,7 +29,8 @@ export function lastUnits(): Units {
 /** Units new designs start in: the account's preset, else the units last picked. */
 export const defaultUnits = (): Units => getPrefs().units ?? lastUnits()
 
-function rememberUnits(u: Units) {
+/** Units the user last picked, so new designs start in them. Studio's setUnits and the tool pages call this. */
+export function rememberUnits(u: Units) {
   if (readScoped(UNITS_KEY) !== u) writeScoped(UNITS_KEY, u)
 }
 
@@ -374,6 +375,8 @@ export const useStore = create<State>((set, get) => {
     setDoc: (doc, handle = null) => {
       set({ doc, past: [], future: [], selection: [], shifter: null, fileHandle: handle, dirty: false, mode: 'design', tool: 'select', popover: null, lastNudge: 0, penEditId: null })
       setTimeout(() => get().zoomToFit(), 0)
+      // Text set with an earlier release of a library font is redrawn with the current one (no undo step).
+      if (doc.shapes.some((s) => s.kind === 'text')) void import('../editor/fontRefresh').then((m) => m.refreshLegacyText()).catch(() => {})
     },
     rename: (name) => {
       get().checkpoint()

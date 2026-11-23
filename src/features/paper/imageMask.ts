@@ -337,6 +337,13 @@ const MERGE_DIST = 40
  * pieces of their own. */
 const FILL_MAJORITY = 0.5
 
+/** A run of one colour is a sliver when almost none of it is interior (at
+ * most this share of its pixels have all eight neighbours in the same run)... */
+const SLIVER_INTERIOR = 0.02
+/** ...and it lies between two different neighbours: the runner-up neighbour
+ * colour has at least this share of its edge contacts. */
+const SLIVER_TWO_SIDED = 0.2
+
 const hex2 = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')
 
 /**
@@ -397,6 +404,12 @@ export function designLayers(rgba: Uint8ClampedArray | Uint8Array, w: number, h:
     owned[best]++
   }
 
+  // Antialiased edges between two colours: blend pixels fall nearer some
+  // third centre (or form one of their own) and would trace as hairline pieces.
+  absorbSlivers(assign, w, h)
+  owned.fill(0)
+  for (let i = 0; i < n; i++) if (assign[i] >= 0) owned[assign[i]]++
+
   // Background centres: those owning the border (opaque images); with real
   // transparency, transparency is the background and every colour is design.
   const isBg = new Uint8Array(k)
@@ -431,6 +444,79 @@ export function designLayers(rgba: Uint8ClampedArray | Uint8Array, w: number, h:
   // Bottom (largest) first, so pieces stack in the order they were drawn.
   layers.sort((a, b) => b.size - a.size)
   return layers
+}
+
+/**
+ * Hand every antialiasing sliver to the colour it touches most. A sliver is a
+ * 4-connected run of one assigned colour that is only a pixel or two thick
+ * (next to no interior) and sits between two different neighbours — the
+ * blended strip along an edge, or the ring of in-between pixels around a disc.
+ * A thin line with the same colour on both sides is a real mark and stays.
+ * Two passes, so a strip split across two blend colours goes too.
+ */
+export function absorbSlivers(assign: Int32Array, w: number, h: number): void {
+  const n = w * h
+  const comp = new Int32Array(n)
+  const stack = new Int32Array(n)
+  const members: number[] = []
+  const contacts = new Map<number, number>()
+  for (let pass = 0; pass < 2; pass++) {
+    comp.fill(0)
+    let id = 0
+    let changed = false
+    for (let s = 0; s < n; s++) {
+      if (comp[s] || assign[s] < 0) continue
+      const label = assign[s]
+      id++
+      members.length = 0
+      contacts.clear()
+      let interior = 0
+      let top = 0
+      stack[top++] = s
+      comp[s] = id
+      while (top) {
+        const i = stack[--top]
+        members.push(i)
+        const x = i % w
+        const y = (i - x) / w
+        let inner = x > 0 && y > 0 && x < w - 1 && y < h - 1
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue
+            const nx = x + dx
+            const ny = y + dy
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+            const j = ny * w + nx
+            const other = assign[j]
+            if (other !== label) {
+              inner = false
+              if (!dx || !dy) contacts.set(other, (contacts.get(other) ?? 0) + 1)
+            } else if ((!dx || !dy) && !comp[j]) {
+              comp[j] = id
+              stack[top++] = j
+            }
+          }
+        if (inner) interior++
+      }
+      if (interior > members.length * SLIVER_INTERIOR || contacts.size < 2) continue
+      let best = -2
+      let bestN = 0
+      let second = 0
+      let total = 0
+      for (const [l, c] of contacts) {
+        total += c
+        if (c > bestN) {
+          second = bestN
+          bestN = c
+          best = l
+        } else if (c > second) second = c
+      }
+      if (second < total * SLIVER_TWO_SIDED) continue
+      for (const i of members) assign[i] = best
+      changed = true
+    }
+    if (!changed) break
+  }
 }
 
 /**

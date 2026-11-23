@@ -11,16 +11,35 @@ import { elementPen, GEOMETRY_ATTRS, lenMM, UNIT_MM, userLength } from './svgSou
 export { lenMM, userLength } from './svgSource'
 
 /**
- * Millimetres per user unit of an SVG root, from width/height against the viewBox.
- * Without a usable viewBox a user unit is one CSS px.
+ * Adobe Illustrator's px is a point (1/72 in), not a CSS px (1/96 in). It writes width="…px",
+ * or no width/height at all when "Responsive" is ticked, so its files come in at 75 % if they
+ * are read the CSS way. Its files carry a "Generator: Adobe Illustrator" comment or Adobe namespaces.
  */
-export function mmPerUserUnit(width: string | null, height: string | null, vb: { width: number; height: number } | null): number {
-  if (!vb) return UNIT_MM.px
-  const wmm = lenMM(width)
-  const hmm = lenMM(height)
+export function isIllustratorSvg(text: string): boolean {
+  const head = text.slice(0, 4000)
+  return /<!--\s*Generator:\s*Adobe Illustrator/i.test(head) || /xmlns:(?:i|x)="(?:&ns_ai;|http:\/\/ns\.adobe\.com\/AdobeIllustrator|adobe:ns:meta)/i.test(head)
+}
+
+/** Millimetres per px for a file: a point for Illustrator files, a CSS px otherwise. */
+export const pxMMFor = (text: string): number => (isIllustratorSvg(text) ? UNIT_MM.pt : UNIT_MM.px)
+
+/**
+ * Millimetres per user unit of an SVG root, from width/height against the viewBox.
+ * Without a usable viewBox (or size) a user unit is one px; pxMM is how big a px is
+ * (a CSS px unless the file came from Illustrator, see pxMMFor).
+ */
+export function mmPerUserUnit(width: string | null, height: string | null, vb: { width: number; height: number } | null, pxMM = UNIT_MM.px): number {
+  if (!vb) return pxMM
+  // px and unitless sizes are the file's px; other units are absolute.
+  const len = (v: string | null) => {
+    const mm = lenMM(v)
+    return mm != null && /^(px)?$/i.test(/[a-z]*\s*$/i.exec(v!)![0].trim()) ? mm * (pxMM / UNIT_MM.px) : mm
+  }
+  const wmm = len(width)
+  const hmm = len(height)
   if (vb.width > 0 && wmm) return wmm / vb.width
   if (vb.height > 0 && hmm) return hmm / vb.height
-  return UNIT_MM.px
+  return pxMM
 }
 
 /** Only fragment references and inline raster data are allowed in imported SVG. */
@@ -164,7 +183,7 @@ export function importSVGText(text: string, name: string): ShapesImport {
   try {
     const vb = svg.viewBox.baseVal
     const vbBox = vb && vb.width > 0 ? { width: vb.width, height: vb.height } : null
-    const mmPerUnit = mmPerUserUnit(svg.getAttribute('width'), svg.getAttribute('height'), vbBox)
+    const mmPerUnit = mmPerUserUnit(svg.getAttribute('width'), svg.getAttribute('height'), vbBox, pxMMFor(text))
 
     // Make the root render 1:1 in user units so getCTM is just the nested transforms.
     svg.removeAttribute('width')

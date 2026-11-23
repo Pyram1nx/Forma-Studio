@@ -10,6 +10,7 @@ import {
   handleUsable,
   depthLevel,
   isMouseWheelDelta,
+  isNotchedWheel,
   textPillWidth,
   wheelZoomFactor,
 } from '../src/editor/canvas/canvasMath'
@@ -117,6 +118,19 @@ describe('input helpers', () => {
     expect(isMouseWheelDelta({ deltaMode: 1, deltaX: 0, deltaY: 3 })).toBe(true)
     expect(isMouseWheelDelta({ deltaMode: 0, deltaX: 0, deltaY: 7.5 })).toBe(false)
     expect(isMouseWheelDelta({ deltaMode: 0, deltaX: 4, deltaY: 100 })).toBe(false)
+  })
+
+  it('tells a notched wheel from a precise scroll by wheelDelta', () => {
+    // A slow notch on macOS: a few accelerated pixels, but a whole notch of wheelDelta.
+    expect(isNotchedWheel({ deltaMode: 0, deltaX: 0, deltaY: 4.000244140625, wheelDeltaX: 0, wheelDeltaY: -120 })).toBe(true)
+    expect(isNotchedWheel({ deltaMode: 0, deltaX: 0, deltaY: 100, wheelDeltaX: 0, wheelDeltaY: -120 })).toBe(true)
+    expect(isNotchedWheel({ deltaMode: 1, deltaX: 0, deltaY: 3 })).toBe(true)
+    // Trackpad / Magic Mouse: wheelDelta is 3 × the pixel delta, including big vertical flicks.
+    expect(isNotchedWheel({ deltaMode: 0, deltaX: -3, deltaY: 1, wheelDeltaX: 9, wheelDeltaY: -3 })).toBe(false)
+    expect(isNotchedWheel({ deltaMode: 0, deltaX: 0, deltaY: 50, wheelDeltaX: 0, wheelDeltaY: -150 })).toBe(false)
+    // Can't tell: no wheelDelta, or exactly 40 px per notch.
+    expect(isNotchedWheel({ deltaMode: 0, deltaX: 0, deltaY: 4 })).toBe(null)
+    expect(isNotchedWheel({ deltaMode: 0, deltaX: 0, deltaY: 40, wheelDeltaX: 0, wheelDeltaY: -120 })).toBe(null)
   })
 
   it('zoom factor is clamped per event', () => {

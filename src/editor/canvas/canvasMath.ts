@@ -116,6 +116,32 @@ export function isMouseWheelDelta(e: { deltaMode: number; deltaX: number; deltaY
   return e.deltaMode === 0 && e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 40 && e.deltaY % 10 === 0
 }
 
+/**
+ * Whether a wheel event came from a notched (detented) mouse wheel, read from the legacy
+ * `wheelDeltaX/Y` that Chromium and WebKit still send next to `deltaX/Y`. A notched wheel's
+ * `wheelDelta` counts whole notches (multiples of 120) whatever pixel delta acceleration gave
+ * it — a slow notch on macOS arrives as ~4 px with a wheelDelta of 120. A precise device
+ * (trackpad, Magic Mouse) reports wheelDelta = 3 × its pixel delta instead. Returns `null`
+ * when the event can't tell: no wheelDelta (Firefox), or a precise-looking delta that is also
+ * a whole notch (exactly 40 px per 120).
+ */
+export function isNotchedWheel(e: {
+  deltaMode: number
+  deltaX: number
+  deltaY: number
+  wheelDeltaX?: number
+  wheelDeltaY?: number
+}): boolean | null {
+  if (e.deltaMode !== 0) return true // lines or pages: only wheels scroll in those
+  const wx = e.wheelDeltaX ?? 0
+  const wy = e.wheelDeltaY ?? 0
+  if (!wx && !wy) return null
+  const notches = wx % 120 === 0 && wy % 120 === 0
+  if (!notches) return false
+  const precise = Math.abs(Math.abs(wx) - 3 * Math.abs(e.deltaX)) <= 1 && Math.abs(Math.abs(wy) - 3 * Math.abs(e.deltaY)) <= 1
+  return precise ? null : true
+}
+
 /** Per-event zoom factor for ctrl/cmd+wheel (and wheel notches), clamped to [0.8, 1.25]. */
 export function wheelZoomFactor(deltaY: number, deltaMode: number, ctrl: boolean): number {
   const dy = deltaMode === 1 ? deltaY * 16 : deltaY

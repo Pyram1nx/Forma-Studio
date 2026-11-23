@@ -23,6 +23,7 @@ import {
 } from '../features/systainer/hubProfiles'
 import { BITS, type Bit } from '../features/carve3d/bits'
 import { openToolFromAccount } from '../features/toolRoutes'
+import { requestNewToolDesign } from '../features/toolDesigns'
 import { readScoped, SYNCED_SETTINGS } from '../storage/space'
 import { defaultUnits } from '../state/store'
 import * as Ic from '../ui/icons'
@@ -518,6 +519,11 @@ function savedInsert(): { size: string; items: number } | null {
 // ---------- Page ----------
 
 const open = () => openToolFromAccount('systainer', 'systainers')
+/** New systainer insert: a new saved design; the insert open before is kept. */
+const openNew = () => {
+  requestNewToolDesign('systainer')
+  open()
+}
 
 /** The Systainers page of the account home: the tool's sizes and catalogue, and a way in. */
 export default function SystainersPage({ units: unitsProp }: { units?: Units } = {}) {
@@ -541,7 +547,7 @@ export default function SystainersPage({ units: unitsProp }: { units?: Units } =
             Lay out Shaper gear in a Festool T-Loc Systainer and get a foam insert with a pocket cut to each item’s shape, ready to add to a design and cut.
           </p>
         </div>
-        <button className="ss-btn ss-btn--primary" onClick={open}>
+        <button className="ss-btn ss-btn--primary" onClick={openNew}>
           <Ic.IconSystainer size={16} /> New systainer insert
         </button>
       </header>

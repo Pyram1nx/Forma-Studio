@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { designField, designLayers, imageInkMask } from '../src/features/paper/imageMask'
+import { absorbSlivers, designField, designLayers, imageInkMask } from '../src/features/paper/imageMask'
 import { mergeLayered, vectorise } from '../src/features/paper/trace'
 
 type RGBA = [number, number, number, number]
@@ -225,6 +225,58 @@ describe('colour layers (layered trace)', () => {
     expect(areas[1]).toBeGreaterThan(eyeArea * 0.7)
     expect(areas[1]).toBeLessThan(eyeArea * 1.3)
     expect(Math.abs(areas[1] - areas[2])).toBeLessThan(areas[1] * 0.2)
+  })
+
+  it('antialiased edges between colours leave no hairline pieces', async () => {
+    // A canvas-style drawing (4x4 supersampled): navy face with red eyes and a
+    // white mouth, and a teal ring. The blended edge pixels used to trace as
+    // extra slivers; now it is exactly face, mouth, two eyes, ring, ring hole.
+    const w = 450
+    const h = 338
+    const S = 4
+    const k = w / 800
+    const shade = (x: number, y: number): number[] => {
+      let c = [255, 255, 255]
+      if (Math.hypot(x - 260, y - 300) <= 200) c = [29, 53, 87]
+      if (Math.hypot(x - 190, y - 240) <= 40 || Math.hypot(x - 330, y - 240) <= 40) c = [230, 57, 70]
+      if (x >= 170 && x <= 350 && y >= 360 && y <= 400) c = [255, 255, 255]
+      const r = Math.hypot(x - 620, y - 300)
+      if (r >= 90 && r <= 130) c = [42, 157, 143]
+      return c
+    }
+    const d = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const acc = [0, 0, 0]
+        for (let j = 0; j < S; j++)
+          for (let i = 0; i < S; i++) {
+            const c = shade((x + (i + 0.5) / S) / k, (y + (j + 0.5) / S) / k)
+            for (let ch = 0; ch < 3; ch++) acc[ch] += c[ch]
+          }
+        d.set([acc[0] / S / S, acc[1] / S / S, acc[2] / S / S, 255], (y * w + x) * 4)
+      }
+    const layers = designLayers(d, w, h, 50)
+    const parts = []
+    for (const l of layers) parts.push(await vectorise(l.mask, w, h, 3, 'layered'))
+    const merged = mergeLayered(parts, layers.map((l) => l.color))
+    expect(merged.groups.length).toBe(6)
+  })
+
+  it('a hairline on one background is a real mark, not a sliver', () => {
+    // One pixel thick, white on both sides: it stays its own colour.
+    const w = 200
+    const h = 120
+    const a = new Int32Array(w * h)
+    for (let x = 20; x < 180; x++) a[60 * w + x] = 1
+    absorbSlivers(a, w, h)
+    expect(a.reduce((n, v) => n + (v === 1 ? 1 : 0), 0)).toBe(160)
+    // The same line between two colours is an edge blend and goes to the
+    // colour it touches most.
+    const b = new Int32Array(w * h)
+    for (let y = 61; y < h; y++) for (let x = 0; x < w; x++) b[y * w + x] = 2
+    for (let x = 20; x < 180; x++) b[60 * w + x] = 1
+    absorbSlivers(b, w, h)
+    expect(b.includes(1)).toBe(false)
   })
 
   it('a transparent PNG traces its silhouette, whatever its colour', () => {

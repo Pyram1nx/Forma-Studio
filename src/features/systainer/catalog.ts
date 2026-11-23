@@ -10,7 +10,7 @@
 import * as THREE from 'three'
 import type { Contour, Pt } from '../../model/types'
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { boolean, offsetContours, unionNonZero } from '../../geometry/offset'
+import { boolean, offsetContours, simplify, unionNonZero } from '../../geometry/offset'
 import { BITS, type Bit } from '../carve3d/bits'
 import {
   ANGLE_FENCE,
@@ -18,7 +18,6 @@ import {
   CLAMP_KNOB,
   CLAMP_LEVER,
   LONG_HEX_HANDLE,
-  LONG_HEX_SHAFT,
   OPEN_WRENCH,
   SHORT_HEX_HANDLE,
   SHORT_HEX_SHAFT,
@@ -28,6 +27,7 @@ import { connectedCaliper } from './caliper'
 import { shaperWordmark, whenFormaLoads } from './shaperBrand'
 import { shaperTraceFrame } from './traceFrame'
 import { silhouette } from './silhouette'
+import { HEX_KEY_CLS, HEX_KEY_IDX, HEX_KEY_PART, HEX_KEY_POS } from './hexKeyMesh'
 import { SUPPORT_ARM_CLS, SUPPORT_ARM_IDX, SUPPORT_ARM_PART, SUPPORT_ARM_POS } from './supportArmMesh'
 import { boundsOf, box, cyl, extrude, extrudeOutline, faceted, fluted, G, knurled, lathe, M, mat, profile, roundRect, stadium } from './models'
 
@@ -53,12 +53,19 @@ export interface Pose {
   maxAbove?: number
   /** Its pocket may go right through the insert (it rests on the Systainer floor), not stop above the minimum floor. */
   throughCut?: boolean
+  /** Its pocket is one straight-walled step (the footprint at the surface, down to its bottom), not stepped to its resting faces. */
+  straight?: boolean
   /**
    * The pocket exactly as a ShaperHub insert cuts it, used instead of the model's silhouette: each
    * shape is in the posed frame (centred like `posed()`), with its floor as a height above the item's
    * lowest point (negative: below it). Depth = sink − level, so it follows the sink.
    */
   pockets?: PoseStep[]
+  /**
+   * Its pockets are cut from the model's silhouette (the traced outline it was built on), not from the
+   * item's blocks (`ItemDef.blocks`): the flat poses, where the Hub outline is the pocket.
+   */
+  outline?: boolean
 }
 
 /** One traced pocket shape of a pose (see `Pose.pockets`). */
@@ -66,6 +73,29 @@ export interface PoseStep {
   contours: Contour[]
   level: number
 }
+
+/**
+ * A block (a convex prism) that stands in for part of a model when its pockets are cut (`ItemDef.blocks`), in the
+ * model's frame (mm). Each block that reaches below the foam surface cuts its plan (seen from above
+ * in the pose), down to its floor, so an item turned on its edge or stood up gets a few square-cut pockets (one
+ * per part: a wrench's head and its handle, a key's bar and its shaft) rather than whatever sliver
+ * of its curved underside happens to cross the surface. The blocks turn, move and sink with the
+ * item.
+ */
+export interface CutBlock {
+  /** Its plan: a convex polygon in the model's x–y (a rectangle, or a trapezoid hugging a tapered part). */
+  plan: Pt[]
+  z: [number, number]
+  /** Room round it in plan, mm a side (default BLOCK_ROOM). */
+  room?: number
+  /** Corner radius of its pocket in plan (default BLOCK_R). */
+  r?: number
+}
+
+/** Room a block leaves round its part in plan, mm a side: about what the Hub's traced outlines leave. */
+export const BLOCK_ROOM = 0.5
+/** Corner radius of a block's pocket in plan. */
+export const BLOCK_R = 1.5
 
 export interface ParamDef {
   key: string
@@ -98,12 +128,30 @@ export interface ItemDef {
    * otherwise leave hairline slivers of foam.
    */
   closeGaps?: number
+  /**
+   * Trace its pocket outlines from a bitmap of this pixel size (mm) rather than by merging its
+   * triangles: for dense meshes (uploaded models), where that merge would take minutes.
+   */
+  rasterFootprint?: number
+  /**
+   * Cuboids standing in for its parts when its pockets are cut (see `CutBlock`): used by every pose
+   * that has neither traced `pockets` nor `outline` set. Together they must cover the model, its
+   * lowest point included; adjacent blocks overlap by more than their corner radius so the union has
+   * no notch at the joint.
+   */
+  blocks?: CutBlock[]
   /** A finger cutout rather than an object: it takes the depth of the pockets it overlaps. */
   notch?: boolean
   /** A shaped cutout (bit slots): drawn as a ghost, and other items may sit in it. */
   cutout?: boolean
   /** Editable sizes (custom shapes). */
   params?: ParamDef[]
+  /**
+   * On-line cuts (an imported SVG's single lines), for these params: the centrelines and the areas
+   * pocketed with them, in the posed frame. `params.bit` is the diameter of the bit that cuts the
+   * lines; Design shows (and checks) the kerf it leaves, Plan cuts the lines on line with it.
+   */
+  onLine?: (p: Record<string, number>) => { lines: Contour[]; regions: Contour[] }
   /** Resize handles in the view, per pose id: the params that are the footprint's x and y size. */
   resize?: (pose: string) => ResizeAxes | null
   build: (p: Record<string, number>) => THREE.Object3D
@@ -113,7 +161,11 @@ export interface ItemDef {
 export type ResizeAxes = { round: string } | { x: string; y: string }
 
 /** Lying flat; `sink` is the standard depth where a ShaperHub insert cuts it deeper than the item is thick. */
-const flat = (label = 'Flat', sink?: number): Pose => ({ id: 'flat', label, rot: [0, 0, 0], ...(sink != null && { sink: () => sink }) })
+const flat = (label = 'Flat', sink?: number): Pose => ({ id: 'flat', label, rot: [0, 0, 0], outline: true, ...(sink != null && { sink: () => sink }) })
+/** A cut block (see `CutBlock`) spanning [x0, x1] × [y0, y1] × [z0, z1]. */
+const blk = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, more: Pick<CutBlock, 'room' | 'r'> = {}): CutBlock => ({ plan: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], z: [z0, z1], ...more })
+/** Room round a hex key's shaft and sleeve in their blocks, mm a side: snug, so the key doesn't rattle in its slot. */
+const SHAFT_ROOM = 0.25
 const half = (h: number) => h * 0.55
 const HUB = 'Size traced from ShaperHub Systainer inserts.'
 
@@ -129,40 +181,6 @@ function hexBar(af: number, len: number): THREE.BufferGeometry {
   const g = faceted(new THREE.ExtrudeGeometry(s, { depth: len, bevelEnabled: false }))
   g.rotateX(-Math.PI / 2)
   return g
-}
-
-/**
- * The tip of a hex bar as a knob, along +y from 0 to `len`: the hex cut by four loop cuts `len/4`
- * apart, with the end cap and the third loop cut scaled down about their own centres (every other
- * ring full width), so the end reads as a knob in the shaft's own facets. Vertex angles match
- * `hexBar`, so the knob and the bar behind it meet without a seam.
- */
-function hexKnob(af: number, len: number): THREE.BufferGeometry {
-  const r = af / Math.sqrt(3)
-  const step = len / 4
-  // Tip to shaft: the cap tapers the nose in, loops 1–2 stay full, loop 3 dips into the groove
-  // behind the knob, loop 4 is full hex again.
-  const rings: [number, number][] = [
-    [0, 0.75],
-    [step, 1],
-    [2 * step, 1],
-    [3 * step, 0.9],
-    [len, 1],
-  ]
-  const pos: number[] = [0, 0, 0]
-  const idx: number[] = []
-  for (const [y, s] of rings)
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3
-      pos.push(s * r * Math.cos(a), y, -s * r * Math.sin(a))
-    }
-  const at = (j: number, i: number) => 1 + 6 * j + (i % 6)
-  // The cap, wound to face the tip (-y).
-  for (let i = 0; i < 6; i++) idx.push(0, at(0, i + 1), at(0, i))
-  // The bands between rings, wound outward.
-  for (let j = 0; j + 1 < rings.length; j++)
-    for (let i = 0; i < 6; i++) idx.push(at(j, i), at(j, i + 1), at(j + 1, i + 1), at(j, i), at(j + 1, i + 1), at(j + 1, i))
-  return faceted(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)).setIndex(idx))
 }
 
 // ---------- Origin ----------
@@ -329,10 +347,11 @@ const TAPE_W = 19.05
 const TAPE_R = 39.3
 /**
  * A roll standing on edge sinks its diameter less this, so 10 mm stands above the foam to grab.
- * Its slot may cut right through the insert: in Shaper's 2 in stock foam it then sits 2 in deep.
+ * Its slot may cut right through the insert, down to the Systainer floor and never past it: in
+ * Shaper's 2 in stock foam it then sits 2 in deep. The slot is one straight rectangle.
  */
 const TAPE_STAND_UP = 10
-const tapeEdge = (): Pose => ({ id: 'edge', label: 'Standing on edge', rot: [90, 0, 0], sink: (h) => h - TAPE_STAND_UP, maxAbove: TAPE_STAND_UP, throughCut: true })
+const tapeEdge = (): Pose => ({ id: 'edge', label: 'Standing on edge', rot: [90, 0, 0], sink: (h) => h - TAPE_STAND_UP, maxAbove: TAPE_STAND_UP, throughCut: true, straight: true })
 // Domino geometry from the open-source Shaper domino generator (augiev/Shaper-Dominos): a 43 × 12.7
 // mm black rectangle with 2.5 mm corner radius, 2 rows × 8 columns of 2.5 mm dots on a 5.08 mm
 // pitch, 10 of the 16 dots filled (the four corners always), never symmetric under a half turn,
@@ -536,6 +555,30 @@ function colletWrench() {
   return G(M(extrudeOutline(profile(OPEN_WRENCH, 0), 6.5, 0.5), 'steel'))
 }
 
+const WRENCH_T = 6.5
+/** The handle's underside in the traced outline: one straight edge from the neck to the end, tapering 5.6 mm over its length. */
+const WRENCH_UNDER = [OPEN_WRENCH.find((p) => Math.abs(p.x + 34.17) < 0.01)!, OPEN_WRENCH.find((p) => Math.abs(p.x - 79.63) < 0.01)!]
+/** Its taper, degrees: on that side the wrench is turned this much so the handle lies level (the "other edge" pose). */
+const WRENCH_TAPER = (Math.atan2(WRENCH_UNDER[1].y - WRENCH_UNDER[0].y, WRENCH_UNDER[1].x - WRENCH_UNDER[0].x) * 180) / Math.PI
+const wrenchUnder = (x: number) => WRENCH_UNDER[0].y + ((WRENCH_UNDER[1].y - WRENCH_UNDER[0].y) * (x - WRENCH_UNDER[0].x)) / (WRENCH_UNDER[1].x - WRENCH_UNDER[0].x)
+/**
+ * The wrench's cut blocks: the head's upper half (the upper jaw reaches 6 mm further out than the
+ * lower) above its tip, its lower half, each running along the neck to where the outline meets the handle's edge,
+ * and the handle as a trapezoid between its straight top edge and its tapering underside, so on
+ * either edge the handle's floor is the edge it lies on. Neighbours overlap by more than BLOCK_R.
+ */
+/** The upper jaw's tip, its lowest point lying on its edge: the inner corner where the jaw face starts. */
+const WRENCH_TIP = OPEN_WRENCH.find((p) => Math.abs(p.x + 84.1) < 0.01)!
+/** A line through the tip's underside at the handle's taper: level when the wrench lies on its tapering edge. */
+const wrenchTipLine = (x: number) => WRENCH_TIP.y - 0.05 + ((WRENCH_UNDER[1].y - WRENCH_UNDER[0].y) / (WRENCH_UNDER[1].x - WRENCH_UNDER[0].x)) * (x - WRENCH_TIP.x)
+const WRENCH_BLOCKS: CutBlock[] = [
+  // The upper head, its underside along the tip line: on the tapering edge it floors at the tip's own
+  // lowest point, so the tip's step is only as deep as the tip dips (the lower block holds the throat).
+  { plan: [{ x: -84.5, y: wrenchTipLine(-84.5) }, { x: -40, y: wrenchTipLine(-40) }, { x: -40, y: 21.3 }, { x: -84.5, y: 21.3 }], z: [0, WRENCH_T] },
+  blk(-78.5, -38, -21.3, 3, 0, WRENCH_T),
+  { plan: [{ x: -48, y: wrenchUnder(-48) }, { x: 84.5, y: wrenchUnder(84.5) }, { x: 84.5, y: 11.4 }, { x: -48, y: 11.4 }], z: [0, WRENCH_T] },
+]
+
 // ---------- Workstation ----------
 
 /** A rectangle outline with corners of radius `r` (0: square), counter-clockwise. */
@@ -551,34 +594,25 @@ function rectContour(x0: number, x1: number, y0: number, y1: number, r = 0, n = 
   return { closed: true, pts }
 }
 
-/**
- * The long hex key lying flat, as the Hub cuts it: the traced handle outline at the pose's depth and the
- * shaft as a plain 4 mm wide rectangle running to the very tip, 4 mm deep (the sink minus 4 above the
- * handle's floor). The knob on the tip adds no shape of its own. Traced, so changing the depth never
- * re-derives a silhouette from the 26 000-triangle model.
- */
-const HEX_FLAT_SINK = 8
-const HEX_SHAFT_DEPTH = 4
-const HEX_FLAT_POCKETS: PoseStep[] = [
-  // The traced neck stub below the shaft's top would show as a wide deep square where the hex meets the
-  // handle, so the handle pocket starts there and the 4 mm shaft channel runs straight into it.
-  { contours: boolean('intersection', profile(LONG_HEX_HANDLE, 0), [rectContour(-60, 60, LONG_HEX_SHAFT.top, 200)]), level: 0 },
-  { contours: [rectContour(-2, 2, LONG_HEX_SHAFT.tip, LONG_HEX_SHAFT.top + 0.5)], level: HEX_FLAT_SINK - HEX_SHAFT_DEPTH },
-]
+/** A mesh exported from one of the owner's .blend files (scripts/export-*-blend.py), decoded. */
+type PartMesh = { pos: Float32Array; idx: Uint16Array; cls: Uint8Array }
 
-type ArmMesh = { pos: Float32Array; idx: Uint16Array; cls: Uint8Array }
-let armMesh: ArmMesh | null = null
-
-/** The owner's model (supportArmMesh.ts), decoded once. */
-function decodeArmMesh(): ArmMesh {
-  if (armMesh) return armMesh
+/** Decodes an exported mesh: Int16 positions in 0.01 mm, Uint16 triangle indices, a part class per triangle (all base64). */
+function decodePartMesh(pos64: string, idx64: string, cls64: string): PartMesh {
   const bytes = (s: string) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0))
-  const pb = bytes(SUPPORT_ARM_POS)
+  const pb = bytes(pos64)
   const q = new Int16Array(pb.buffer, pb.byteOffset, pb.byteLength / 2)
   const pos = new Float32Array(q.length)
   for (let i = 0; i < q.length; i++) pos[i] = q[i] / 100
-  const ib = bytes(SUPPORT_ARM_IDX)
-  armMesh = { pos, idx: new Uint16Array(ib.buffer, ib.byteOffset, ib.byteLength / 2), cls: bytes(SUPPORT_ARM_CLS) }
+  const ib = bytes(idx64)
+  return { pos, idx: new Uint16Array(ib.buffer, ib.byteOffset, ib.byteLength / 2), cls: bytes(cls64) }
+}
+
+let armMesh: PartMesh | null = null
+
+/** The owner's model (supportArmMesh.ts), decoded once. */
+function decodeArmMesh(): PartMesh {
+  armMesh ??= decodePartMesh(SUPPORT_ARM_POS, SUPPORT_ARM_IDX, SUPPORT_ARM_CLS)
   return armMesh
 }
 
@@ -620,24 +654,28 @@ const ARM_HW_R = 2
 const ARM_BAR_X = -50
 
 /**
- * The model turned by `rot` and placed as `posed` (layout.ts) places it (centred in plan, resting on
- * z = 0): the body's triangles, and a map from the outline frame into that pose.
+ * An exported model turned by `rot` and placed as `posed` (layout.ts) places it (centred in plan on
+ * all its parts, resting on z = 0): the triangles of the parts `keep` picks, and a map from the
+ * model's frame into that pose.
  */
-function armPosed(rot: [number, number, number]) {
-  const { pos, idx, cls } = decodeArmMesh()
+function partsPosed(mesh: PartMesh, rot: [number, number, number], keep: (cls: number) => boolean) {
+  const { pos, idx, cls } = mesh
   const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler((rot[0] * Math.PI) / 180, (rot[1] * Math.PI) / 180, (rot[2] * Math.PI) / 180))
   const v = new THREE.Vector3()
   const box = new THREE.Box3()
   for (let i = 0; i < pos.length; i += 3) box.expandByPoint(v.fromArray(pos, i).applyMatrix4(m))
   const d = new THREE.Vector3(-(box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, -box.min.z)
   const place = (p: THREE.Vector3) => p.applyMatrix4(m).add(d)
-  const body: number[] = []
+  const tris: number[] = []
   for (let t = 0; t < cls.length; t++) {
-    if (cls[t] !== SUPPORT_ARM_PART.body) continue
-    for (let k = 0; k < 3; k++) body.push(...place(v.fromArray(pos, idx[t * 3 + k] * 3)).toArray())
+    if (!keep(cls[t])) continue
+    for (let k = 0; k < 3; k++) tris.push(...place(v.fromArray(pos, idx[t * 3 + k] * 3)).toArray())
   }
-  return { body: new Float32Array(body), place }
+  return { tris: new Float32Array(tris), place }
 }
+
+/** The support arm turned by `rot` and posed: its body's triangles, and the map from the outline frame. */
+const armPosed = (rot: [number, number, number]) => partsPosed(decodeArmMesh(), rot, (c) => c === SUPPORT_ARM_PART.body)
 
 /**
  * The boxes (outline frame, room included) the hardware's pockets fill: one round each pin, and
@@ -684,7 +722,7 @@ function armHardware(): THREE.Box3[] {
  * hardware's rounded boxes (those reaching below that height), concave corners and notches closed.
  */
 function armFootprint(posedArm: ReturnType<typeof armPosed>, below: number): Contour[] {
-  const parts = offsetContours(silhouette(posedArm.body, below), ARM_FIT)
+  const parts = offsetContours(silhouette(posedArm.tris, below), ARM_FIT)
   for (const b of armHardware()) {
     const pb = new THREE.Box3()
     for (let c = 0; c < 8; c++)
@@ -1073,68 +1111,12 @@ function spanAt(pts: Pt[], x: number): [number, number] {
 }
 
 /**
- * A bar whose plan view is `pts` (a simple outline, x-monotone sections) and whose every cross-section
- * is an ellipse: as wide as the outline is at that x, `t` tall, lying on z = 0. So the long sides
- * come out fully round while the ends stay flat caps at the outline's end edges. `edges` may replace
- * the outline's [lo, hi] at some x (a smooth run where the outline has a kink or a neck).
- */
-function roundedBar(pts: Pt[], t: number, edges?: (x: number) => [number, number] | null, S = 28): THREE.BufferGeometry {
-  const xmax = Math.max(...pts.map((p) => Math.abs(p.x))) - 0.03
-  const span = (x: number): [number, number] => edges?.(x) ?? spanAt(pts, x)
-  const steps = Math.ceil((2 * xmax) / 0.25)
-  const pos: number[] = []
-  const idx: number[] = []
-  const ring = (x: number) => {
-    const [lo, hi] = span(x)
-    const yc = (lo + hi) / 2
-    const hw = (hi - lo) / 2
-    // Corners that taper to the end edge get a proportionally lower section.
-    const zr = (t / 2) * Math.min(1, hw / 6)
-    for (let i = 0; i < S; i++) {
-      const a = (i / S) * Math.PI * 2
-      pos.push(x, yc + hw * Math.cos(a), t / 2 + zr * Math.sin(a))
-    }
-    return { yc, zc: t / 2 }
-  }
-  const ends: { x: number; yc: number }[] = []
-  for (let j = 0; j <= steps; j++) {
-    const x = -xmax + (2 * xmax * j) / steps
-    const r = ring(x)
-    if (j === 0 || j === steps) ends.push({ x, yc: r.yc })
-    if (j === 0) continue
-    const a = (j - 1) * S
-    const b = j * S
-    for (let i = 0; i < S; i++) {
-      const i2 = (i + 1) % S
-      idx.push(a + i, b + i2, b + i, a + i, a + i2, b + i2)
-    }
-  }
-  // Flat end caps, each with its own vertices so the face stays flat.
-  for (const [k, e] of ends.entries()) {
-    const j = k === 0 ? 0 : steps
-    const c = pos.length / 3
-    for (let i = 0; i < S; i++) pos.push(pos[(j * S + i) * 3], pos[(j * S + i) * 3 + 1], pos[(j * S + i) * 3 + 2])
-    pos.push(e.x, e.yc, t / 2)
-    for (let i = 0; i < S; i++) {
-      const i2 = (i + 1) % S
-      if (k === 0) idx.push(c + S, c + i2, c + i)
-      else idx.push(c + S, c + i, c + i2)
-    }
-  }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setIndex(idx)
-  g.computeVertexNormals()
-  return g
-}
-
-/**
- * White print on the Shaper key's handle, as a flat decal on a strip that follows the bend (`drop`: how
- * far the handle's centreline falls at x): the
+ * White print on the Shaper key's handle, as a decal on a strip that follows the bend (`drop`: how
+ * far the handle's centreline falls at x), flat at height `z` or laid onto a surface `z(x, y)`: the
  * SHAPER mark (in the Forma face, whose A is Shaper's triangle) centred over the bend, "4.0 MM" and "HEX 4.0" out on
  * either arm. Reads left to right with the shaft pointing down. A texture, so it's `deco`.
  */
-function keyPrint(yA: number, drop: (x: number) => number, z: number): THREE.Object3D | null {
+function keyPrint(yA: number, drop: (x: number) => number, z: number | ((x: number, y: number) => number)): THREE.Object3D | null {
   if (typeof document === 'undefined') return null
   const PX = 32
   const W = 56
@@ -1187,190 +1169,252 @@ function keyPrint(yA: number, drop: (x: number) => number, z: number): THREE.Obj
     const x = xs[i - 1] + ((a - arc[i - 1]) / (arc[i] - arc[i - 1])) * STEP
     return Math.sign(u) * x
   }
-  const geo = new THREE.PlaneGeometry(W, Hh, 140, 2)
+  // On a round handle (`z` a surface: its height at a plan point) the strip gets enough rows to hug it.
+  const surface = typeof z === 'number' ? null : z
+  const geo = new THREE.PlaneGeometry(W, Hh, 140, surface ? 12 : 2)
   const p = geo.getAttribute('position')
   for (let i = 0; i < p.count; i++) {
     const x = xAt(p.getX(i))
     const v = p.getY(i)
     const m = -slope(x)
     const l = Math.sqrt(1 + m * m)
-    p.setXY(i, x - (v * m) / l, -drop(x) + v / l)
+    const px = x - (v * m) / l
+    const py = -drop(x) + v / l
+    p.setXYZ(i, px, py, surface ? surface(px, yA + py) : 0)
   }
   geo.computeVertexNormals()
   const m = new THREE.Mesh(
     geo,
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }),
   )
-  m.position.set(0, yA, z)
+  m.position.set(0, yA, typeof z === 'number' ? z : 0)
   m.userData.deco = true
   return m
 }
 
 /**
- * A sleeve of radius `r` on an axis along y (at x = 0, z = `zc`), from `y0` (a small chamfered end) up
- * into a handle, grown into it by a rolling fillet: in each half-plane through the axis a circle touches
- * both the sleeve and the handle's underside, and the arc between the two is the fillet. Its radius is
- * `fx` in plan (along x), easing to `fz` over the top and bottom, where the handle's flank is steep.
- * `under(x, dz)` is the handle's lowest y at (x, z = zc + dz), or null where the handle doesn't reach.
- * One smooth mesh, open at its top edge, which ends just inside the handle.
+ * The handle's centreline in plan, measured on the model (hexKeyMesh.ts, the .blend's frame): the arms
+ * fall 0.132 mm per mm away from the middle (y = 210.91 − 0.132 |x|), rounded over |x| < 4 where they meet.
  */
-function filletedSleeve(r: number, fx: number, fz: number, y0: number, zc: number, under: (x: number, dz: number) => number | null, seg = 64): THREE.BufferGeometry {
-  const ARC = 14
-  const rows: [number, number][][] = []
-  for (let i = 0; i < seg; i++) {
-    const th = (i / seg) * Math.PI * 2
-    const ux = Math.sin(th)
-    const uz = -Math.cos(th)
-    const f = fz + (fx - fz) * Math.abs(ux)
-    // The handle's underside in this half-plane, as (distance from the axis, y).
-    // Sampled finely in y too: where the half-plane grazes the handle's flank the curve runs steep.
-    const curve: [number, number][] = []
-    const at = (d: number) => under(d * ux, d * uz)
-    const fill = (d0: number, y0: number, d1: number, y1: number, depth: number) => {
-      if (depth > 0 && Math.abs(y1 - y0) > 0.01) {
-        const dm = (d0 + d1) / 2
-        const ym = at(dm)
-        if (ym != null) {
-          fill(d0, y0, dm, ym, depth - 1)
-          fill(dm, ym, d1, y1, depth - 1)
-          return
-        }
-      }
-      curve.push([d1, y1])
+const KEY_ARM_Y = 210.91
+const KEY_ARM_SLOPE = 0.132
+const KEY_BEND = 4
+
+let keyMesh: PartMesh | null = null
+let keyTopZ: ((x: number, y: number) => number | null) | null = null
+
+const decodeKeyMesh = (): PartMesh => (keyMesh ??= decodePartMesh(HEX_KEY_POS, HEX_KEY_IDX, HEX_KEY_CLS))
+
+/** Room round the key in its flat pocket, mm a side, as the support arm gets (`ARM_FIT`). */
+const KEY_FIT = 0.2
+/**
+ * How far the pocket's outline may stray from the model's grown outline as it is simplified to a neat
+ * one: the outline is grown this much more first, so the room stays `KEY_FIT` … `KEY_FIT` + 2 × this.
+ */
+const KEY_NEAT = 0.1
+/** Notches and corners tighter than a 1/4" cutter's radius are filled, as the Hub rounds them (~3.5). */
+const KEY_CLOSE = 3.175
+/** The flat pose's depth: the Hub's 8 mm, a bit over two thirds of the 11.8 mm handle. */
+const HEX_FLAT_SINK = 8
+
+/** The convex hull of triangles seen from above (Andrew's monotone chain), counter-clockwise. */
+function hullContour(tris: Float32Array): Contour {
+  const p: Pt[] = []
+  for (let i = 0; i < tris.length; i += 3) p.push({ x: tris[i], y: tris[i + 1] })
+  p.sort((a, b) => a.x - b.x || a.y - b.y)
+  const cross = (o: Pt, a: Pt, b: Pt) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+  const chain = (pts: Pt[]) => {
+    const out: Pt[] = []
+    for (const q of pts) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], q) <= 0) out.pop()
+      out.push(q)
     }
-    let prev: [number, number] | null = null
-    for (let d = r; d <= r + 2 * f + 0.5; d += 0.02) {
-      const y = at(d)
-      if (y == null) break
-      if (prev) fill(prev[0], prev[1], d, y, 14)
-      else curve.push([d, y])
-      prev = [d, y]
-    }
-    // Close in on where the handle ends in this half-plane (its flank turns vertical there).
-    if (prev) {
-      let a = prev[0]
-      let b = prev[0] + 0.02
-      for (let k = 0; k < 30; k++) {
-        const m = (a + b) / 2
-        if (at(m) == null) b = m
-        else a = m
-      }
-      const ya = at(a)
-      if (ya != null) fill(prev[0], prev[1], a, ya, 14)
-    }
-    const cr = r + f
-    let best: [number, number] = curve[0]
-    const nearest = (cy: number) => {
-      let m = Infinity
-      for (const p of curve) {
-        const q = Math.hypot(p[0] - cr, p[1] - cy)
-        if (q < m) {
-          m = q
-          best = p
-        }
-      }
-      return m
-    }
-    // Slide the circle's centre up the sleeve until it touches the handle.
-    let lo = Math.min(...curve.map((p) => p[1])) - 2 * f
-    let hi = Math.max(...curve.map((p) => p[1]))
-    for (let k = 0; k < 48; k++) {
-      const mid = (lo + hi) / 2
-      if (nearest(mid) > f) lo = mid
-      else hi = mid
-    }
-    const cy = lo
-    nearest(cy)
-    const [tx, ty] = best
-    const a1 = Math.atan2(ty - cy, tx - cr)
-    const row: [number, number][] = [[0, y0], [r - 1.4, y0], [r - 0.5, y0 + 0.35], [r, y0 + 1], [r, (y0 + 1 + cy) / 2]]
-    for (let k = 0; k <= ARC; k++) {
-      const a = Math.PI + ((a1 - Math.PI) * k) / ARC
-      row.push([cr + f * Math.cos(a), cy + f * Math.sin(a)])
-    }
-    // On past the touch point along the fillet's tangent, dipping just under the handle's surface,
-    // so no gap shows against its facets.
-    row.push([tx + 0.4 * Math.sin(a1) + 0.12 * Math.cos(a1), ty - 0.4 * Math.cos(a1) + 0.12 * Math.sin(a1)])
-    rows.push(row)
+    out.pop()
+    return out
   }
-  const pos: number[] = []
-  rows.forEach((row, i) => {
-    const th = (i / seg) * Math.PI * 2
-    for (const [d, y] of row) pos.push(d * Math.sin(th), y, zc - d * Math.cos(th))
+  return { closed: true, pts: [...chain(p), ...chain(p.slice().reverse())] }
+}
+
+const mirrorX = (c: Contour): Contour => ({ closed: true, pts: c.pts.map((p) => ({ x: -p.x, y: p.y })).reverse() })
+
+/**
+ * A neat pocket outline round a top-view outline of the key (posed, centred on x = 0), as clean as the
+ * Hub's traced one: grown by the room, made symmetric about x = 0 (the key is), corners tighter than a
+ * cutter filled, then simplified (`KEY_NEAT`) one side at a time and mirrored, so the two sides match
+ * point for point and the mesh's facets leave no wiggles.
+ */
+function neatOutline(outline: Contour[]): Contour[] {
+  const grown = offsetContours(outline, KEY_FIT + KEY_NEAT)
+  const sym = offsetContours(offsetContours(unionNonZero([...grown, ...grown.map(mirrorX)]), KEY_CLOSE), -KEY_CLOSE)
+  return sym.map((c) => {
+    // The right half, from where the outline crosses x = 0 at the bottom round to where it crosses at the top.
+    const half = boolean('intersection', [c], [rectContour(0, 1e3, -1e3, 1e3)])
+    const pts = half.length === 1 ? half[0].pts : []
+    const onAxis = pts.map((p, i) => (Math.abs(p.x) < 1e-6 ? i : -1)).filter((i) => i >= 0)
+    if (onAxis.length !== 2) return { closed: true, pts: simplify(c.pts, KEY_NEAT, true) }
+    const [a, b] = onAxis
+    // The path that leaves the axis (the other way round runs along it).
+    const fwd = [...pts.slice(a), ...pts.slice(0, a)].slice(0, ((b - a + pts.length) % pts.length) + 1)
+    const back = [...pts.slice(b), ...pts.slice(0, b)].slice(0, ((a - b + pts.length) % pts.length) + 1)
+    const side = simplify(fwd.length > 2 ? fwd : back, KEY_NEAT)
+    return { closed: true, pts: [...side, ...side.slice(1, -1).reverse().map((p) => ({ x: -p.x, y: p.y }))] }
   })
-  const J = rows[0].length
-  const idx: number[] = []
-  for (let i = 0; i < seg; i++) {
-    const a = i * J
-    const b = ((i + 1) % seg) * J
-    for (let j = 0; j < J - 1; j++) idx.push(a + j, a + j + 1, b + j + 1, a + j, b + j + 1, b + j)
+}
+
+/**
+ * The key lying flat, its pockets cut from the owner's model (the .blend is to scale) like the Hub
+ * cuts the key: the handle and sleeve's outline at the pose's full depth, and the shaft's slot only as
+ * deep as the hex needs, its floor `KEY_FIT` under it, a straight slot round the shaft's hull. Both
+ * are neat outlines of the model (`neatOutline`); worked out on first use.
+ */
+function hexKeyFlat(): Pose {
+  let steps: PoseStep[] | null = null
+  const build = (): PoseStep[] => {
+    const mesh = decodeKeyMesh()
+    const handle = partsPosed(mesh, [0, 0, 0], (c) => c === HEX_KEY_PART.handle).tris
+    const shaft = partsPosed(mesh, [0, 0, 0], (c) => c === HEX_KEY_PART.shaft).tris
+    let shaftLow = Infinity
+    for (let i = 2; i < shaft.length; i += 3) shaftLow = Math.min(shaftLow, shaft[i])
+    const handleTop = silhouette(handle, Infinity)
+    return [
+      { contours: neatOutline(handleTop), level: 0 },
+      // The shaft as its convex hull: a straight slot, round over the ball end, not into its neck.
+      { contours: neatOutline([...handleTop, hullContour(shaft)]), level: shaftLow - KEY_FIT },
+    ]
+  }
+  return {
+    ...flat('Flat', HEX_FLAT_SINK),
+    get pockets() {
+      return (steps ??= build())
+    },
+  }
+}
+
+/**
+ * The long key's cut blocks (`CutBlock`), from the owner's mesh: the bar across the top of the T (its
+ * sloping arms included), the Ø5.6 sleeve under it, and the 4 mm shaft, the last two snug
+ * (`SHAFT_ROOM`) so the key sits still in its slot. Worked out on first use.
+ */
+let keyBlocks: CutBlock[] | null = null
+function hexKeyBlocks(): CutBlock[] {
+  if (keyBlocks) return keyBlocks
+  const { pos, idx, cls } = decodeKeyMesh()
+  const bar = new THREE.Box3()
+  const sleeve = new THREE.Box3()
+  const shaft = new THREE.Box3()
+  const v = new THREE.Vector3()
+  // The bar's underside is the lowest y of the arms (|x| beyond the sleeve); everything above it is the bar.
+  let barY = Infinity
+  for (let t = 0; t < cls.length; t++)
+    for (let k = 0; k < 3; k++) {
+      v.fromArray(pos, idx[t * 3 + k] * 3)
+      if (cls[t] === HEX_KEY_PART.handle && Math.abs(v.x) > 12) barY = Math.min(barY, v.y)
+    }
+  for (let t = 0; t < cls.length; t++)
+    for (let k = 0; k < 3; k++) {
+      v.fromArray(pos, idx[t * 3 + k] * 3)
+      if (v.y >= barY - 0.05) bar.expandByPoint(v)
+      else if (cls[t] === HEX_KEY_PART.handle) sleeve.expandByPoint(v)
+      else shaft.expandByPoint(v)
+    }
+  // Each block runs a little past the next (more than BLOCK_R), so their union has no notch at the joint.
+  keyBlocks = [
+    blk(bar.min.x, bar.max.x, bar.min.y, bar.max.y, bar.min.z, bar.max.z),
+    blk(sleeve.min.x, sleeve.max.x, sleeve.min.y, barY + 3, sleeve.min.z, sleeve.max.z, { room: SHAFT_ROOM }),
+    blk(shaft.min.x, shaft.max.x, shaft.min.y, sleeve.min.y + 3, shaft.min.z, shaft.max.z, { room: SHAFT_ROOM }),
+  ]
+  return keyBlocks
+}
+
+/** One part of the owner's hex key (hexKeyMesh.ts), indexed so the handle can shade smooth as modelled. */
+function keyPart(part: number): THREE.BufferGeometry {
+  const { pos, idx, cls } = decodeKeyMesh()
+  const at = new Map<number, number>()
+  const p: number[] = []
+  const ix: number[] = []
+  for (let t = 0; t < cls.length; t++) {
+    if (cls[t] !== part) continue
+    for (let k = 0; k < 3; k++) {
+      const i = idx[t * 3 + k]
+      let j = at.get(i)
+      if (j == null) {
+        j = at.size
+        at.set(i, j)
+        p.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
+      }
+      ix.push(j)
+    }
   }
   const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setIndex(idx)
-  g.computeVertexNormals()
-  // The tucked-in end shades as the fillet's edge does, so it doesn't draw a line.
-  const nrm = g.getAttribute('normal') as THREE.BufferAttribute // computeVertexNormals makes a plain attribute
-  for (let i = 0; i < seg; i++) nrm.copyAt(i * J + J - 1, nrm, i * J + J - 2)
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3))
+  g.setIndex(ix)
   return g
 }
 
 /**
- * The Workstation's 4 mm T-handle hex key, styled on the Shaper shop photo (workstation_wrench): a
- * glossy black handle 10 mm thick with a round (elliptical) section, a glossy sleeve on the shaft that
- * flows into the handle through a rounded fillet, the 4 mm hex ending in a loop-cut knob (`hexKnob`),
- * and "SHAPER" printed
- * on the handle. The handle follows the traced outline (LONG_HEX_HANDLE) along its straight arms and
- * ends; through the middle it bends smoothly instead of the outline's V, and the neck is the sleeve and
- * its fillet (which land on the outline's own fillet). The traced outline itself is a hidden footprint,
- * so the pocket is the SVG path unchanged. Lies flat with its axis at mid-handle height.
+ * The highest point of `geo` (indexed, not posed) over each node of a `step` grid on [x0, x1] × [y0, y1],
+ * looked up bilinearly: null where the mesh doesn't cover all four nodes around a point.
+ */
+function heightGrid(geo: THREE.BufferGeometry, x0: number, x1: number, y0: number, y1: number, step = 0.1) {
+  const nx = Math.round((x1 - x0) / step) + 1
+  const ny = Math.round((y1 - y0) / step) + 1
+  const z = new Float32Array(nx * ny).fill(-Infinity)
+  const p = geo.getAttribute('position')
+  const ix = geo.getIndex()!
+  for (let t = 0; t < ix.count; t += 3) {
+    const [a, b, c] = [ix.getX(t), ix.getX(t + 1), ix.getX(t + 2)]
+    const ax = p.getX(a), ay = p.getY(a), az = p.getZ(a)
+    const bx = p.getX(b), by = p.getY(b), bz = p.getZ(b)
+    const cx = p.getX(c), cy = p.getY(c), cz = p.getZ(c)
+    const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+    if (Math.abs(det) < 1e-9) continue
+    const i0 = Math.max(0, Math.ceil((Math.min(ax, bx, cx) - x0) / step))
+    const i1 = Math.min(nx - 1, Math.floor((Math.max(ax, bx, cx) - x0) / step))
+    const j0 = Math.max(0, Math.ceil((Math.min(ay, by, cy) - y0) / step))
+    const j1 = Math.min(ny - 1, Math.floor((Math.max(ay, by, cy) - y0) / step))
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const x = x0 + i * step
+        const y = y0 + j * step
+        const u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det
+        const v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det
+        if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue
+        const k = j * nx + i
+        z[k] = Math.max(z[k], u * az + v * bz + (1 - u - v) * cz)
+      }
+  }
+  return (x: number, y: number): number | null => {
+    const fx = (x - x0) / step
+    const fy = (y - y0) / step
+    const i = Math.min(nx - 2, Math.max(0, Math.floor(fx)))
+    const j = Math.min(ny - 2, Math.max(0, Math.floor(fy)))
+    const s = fx - i
+    const r = fy - j
+    const k = j * nx + i
+    const q = [z[k], z[k + 1], z[k + nx], z[k + nx + 1]]
+    if (q.some((h) => h === -Infinity)) return null
+    return (q[0] * (1 - s) + q[1] * s) * (1 - r) + (q[2] * (1 - s) + q[3] * s) * r
+  }
+}
+
+/**
+ * The Workstation's 4 mm T-handle hex key: the owner's Blender model (4mm_wrench.blend, exported as
+ * modelled by scripts/export-hex-key-blend.py; it is to scale, so it is never resized or moved to fit
+ * an outline: its pockets come from it, `hexKeyFlat`). The .blend has no materials, so it wears the
+ * key's finishes from the Shaper shop photo (workstation_wrench): a glossy black handle and sleeve
+ * (smooth-shaded, as modelled), the black-oxide hex (creased, so its flats stay flat and the rounded
+ * tip smooth), and the white print (`keyPrint`), laid onto the handle's round top (`heightGrid`).
  */
 function shaperHexKey() {
-  const t = 10
-  const H = t / 2
-  const tip = LONG_HEX_SHAFT.tip
-  const outline = profile(LONG_HEX_HANDLE, 0)
-  const pts = outline.reduce((m, c) => (c.pts.length > m.pts.length ? c : m)).pts
-  // The arms' straight edges, measured on the outline either side of the neck: both fall at slope k
-  // away from the middle. Through |x| < BEND the |x| of the V becomes a parabola, so the handle bends
-  // smoothly (no crease over the middle, no bump where the trace has one).
-  const [l14, h14] = spanAt(pts, 14)
-  const [l24, h24] = spanAt(pts, 24)
-  const [m14, n14] = spanAt(pts, -14)
-  const [m24, n24] = spanAt(pts, -24)
-  const k = (l14 - l24 + h14 - h24 + m14 - m24 + n14 - n24) / 40
-  const bot0 = (l14 + m14) / 2 + 14 * k
-  const top0 = (h14 + n14) / 2 + 14 * k
-  const BEND = 8
-  const sabs = (x: number) => (Math.abs(x) >= BEND ? Math.abs(x) : (x * x) / BEND / 2 + BEND / 2)
-  const STRAIGHT = 26
-  const edges = (x: number): [number, number] | null => (Math.abs(x) < STRAIGHT ? [bot0 - k * sabs(x), top0 - k * sabs(x)] : null)
-  const handle = roundedBar(pts, t, edges, 36)
-  // The handle's underside at (x, z = H + dz): its sections are ellipses, `hw` wide and H tall here.
-  const hw = (top0 - bot0) / 2
-  const under = (x: number, dz: number) => {
-    if (Math.abs(dz) >= H) return null
-    const yc = (top0 + bot0) / 2 - k * sabs(x)
-    return yc - hw * Math.sqrt(1 - (dz / H) ** 2)
-  }
-  // The traced neck is 8.2 wide; its fillet into the handle's underside ends near x = ±7.8.
-  const neckHalf = 4.1
-  const sleeve = filletedSleeve(neckHalf, 3.7, 2, 59.4, H, under)
-  // The shaft stays hex to the tip and ends in a knob cut from that hex: four loop cuts over one
-  // across-corners width, the end cap and the third loop scaled down on their own centres. The full
-  // rings keep the shaft's width right up to the groove.
-  const knobLen = 4 / Math.cos(Math.PI / 6)
-  const axisZ = 4 + knobLen / 2
-  const parts: THREE.Object3D[] = [
-    M(handle, 'gloss'),
-    M(sleeve, 'gloss'),
-    // The handle pocket is 8 mm deep; the shaft is its own 4 mm deep step.
-    M(hexBar(4, LONG_HEX_SHAFT.top - (tip + knobLen)), 'black', 0, tip + knobLen, axisZ),
-    M(hexKnob(4, knobLen), 'black', 0, tip, axisZ),
-    // The traced outline, so the pocket is the SVG path whatever the smoothing above does.
-    footprint(outline, 0, t),
-  ]
-  const print = keyPrint((top0 + bot0) / 2, (x) => k * sabs(x), t + 0.05)
+  const handle = keyPart(HEX_KEY_PART.handle)
+  handle.computeVertexNormals()
+  handle.computeBoundingBox()
+  const parts: THREE.Object3D[] = [M(handle, 'gloss'), M(toCreasedNormals(keyPart(HEX_KEY_PART.shaft), Math.PI / 6), 'black')]
+  const sabs = (x: number) => (Math.abs(x) >= KEY_BEND ? Math.abs(x) : (x * x) / KEY_BEND / 2 + KEY_BEND / 2)
+  keyTopZ ??= heightGrid(handle, -30, 30, KEY_ARM_Y - 10, KEY_ARM_Y + 8)
+  const top = keyTopZ
+  const zMax = handle.boundingBox!.max.z
+  const print = keyPrint(KEY_ARM_Y, (x) => KEY_ARM_SLOPE * sabs(x), (x, y) => (top(x, y) ?? zMax) + 0.05)
   if (print) parts.push(print)
   return G(...parts)
 }
@@ -1467,6 +1511,8 @@ function bitShort(b: Bit): string {
 const bitItems: ItemDef[] = BITS.map((b) => {
   const L = b.fluteLength
   const shank = Math.max(15, (b.overallLength ?? L + 38) - L)
+  const R = b.diameter / 2
+  const rs = b.shankDiameter / 2
   return {
     id: `bit-${b.id}`,
     name: b.name,
@@ -1474,9 +1520,11 @@ const bitItems: ItemDef[] = BITS.map((b) => {
     cats: ['bits'],
     note: `Ø${+b.diameter.toFixed(2)} mm cutter, Ø${+b.shankDiameter.toFixed(2)} mm shank${b.overallLength ? `, ${+b.overallLength.toFixed(1)} mm long` : ''}.`,
     poses: [
-      { id: 'upright', label: 'Upright, shank in', rot: [0, 0, 0], sink: () => Math.min(shank * 0.75, 30) },
+      { id: 'upright', label: 'Upright, shank in', rot: [0, 0, 0], sink: () => Math.min(shank * 0.75, 30), outline: true },
       { id: 'lying', label: 'Lying', rot: [90, 0, 0] },
     ],
+    // Lying: a slot for the shank and one for the cutter, each as wide as its diameter.
+    blocks: [blk(-rs, rs, -rs, rs, 0, shank), blk(-R, R, -R, R, shank - 3, shank + L)],
     build: buildBit(b),
   }
 })
@@ -1500,12 +1548,16 @@ export const ITEMS: ItemDef[] = [
     cats: ['origin', 'workstation'],
     note: `Origin’s open-end wrench, 169 × 43 × 6.5 mm (profile type A; shipped wrenches vary). ${HUB}`,
     // Standard depths from the Hub inserts: 7 mm flat (Sam's kit), 20 mm on edge (Dr.BuckyLab and another Hub insert).
+    // On its edge the handle's straight side (the outline's y = 11.4 edge) lies on the foam; on the other
+    // edge the handle's tapering underside does, the wrench turned by the taper so the handle lies level
+    // rather than rising from the head. Either way the head stands 10–13 mm further down (WRENCH_BLOCKS).
     poses: [
       flat('Flat', 7),
-      { id: 'flipped', label: 'Flat, flipped', rot: [180, 0, 0], sink: () => 7 },
-      { id: 'edge', label: 'On its edge', rot: [90, 0, 0], sink: () => 20 },
-      { id: 'edge-b', label: 'Other edge', rot: [-90, 0, 0], sink: () => 20 },
+      { id: 'flipped', label: 'Flat, flipped', rot: [180, 0, 0], sink: () => 7, outline: true },
+      { id: 'edge', label: 'On its edge', rot: [-90, 0, 0], sink: () => 20 },
+      { id: 'edge-b', label: 'Other edge', rot: [90, 0, -WRENCH_TAPER], sink: () => 20 },
     ],
+    blocks: WRENCH_BLOCKS,
     build: colletWrench,
   },
   {
@@ -1552,6 +1604,8 @@ export const ITEMS: ItemDef[] = [
     approx: true,
     note: 'Size estimated. Check yours with a caliper.',
     poses: [flat(), { id: 'edge', label: 'On edge', rot: [90, 0, 0] }, { id: 'stand', label: 'Standing, plug down', rot: [0, 90, 0], sink: half }],
+    // One block over body and plug: standing, the plug's narrow step is no pocket of its own.
+    blocks: [blk(-18.75, 18.75, -6.5, 6.5, 0, 6)],
     build: usb(31, 13, 6, { l: 6.5, w: 8.4, t: 2.6 }, 'black'),
   },
   {
@@ -1561,7 +1615,9 @@ export const ITEMS: ItemDef[] = [
     cats: ['origin'],
     approx: true,
     note: 'Universal adapter (Gen 2). Size estimated.',
-    poses: [{ id: 'lying', label: 'Lying', rot: [90, 0, 0] }, { id: 'standing', label: 'Standing', rot: [0, 0, 0] }],
+    poses: [{ id: 'lying', label: 'Lying', rot: [90, 0, 0] }, { id: 'standing', label: 'Standing', rot: [0, 0, 0], outline: true }],
+    // The Ø36 collar and the Ø28 tube above it: lying, a stepped slot.
+    blocks: [blk(-18, 18, -18, 18, 0, 48), blk(-14, 14, -14, 14, 45, 78)],
     build: dustAdapter,
   },
   ...bitItems,
@@ -1589,10 +1645,12 @@ export const ITEMS: ItemDef[] = [
     // Standard depths from the Hub inserts: 10 mm flat (Sam's kit), 20 mm on edge (Dr.BuckyLab and another Hub insert).
     poses: [
       flat('Flat', 10),
-      { id: 'flipped', label: 'Flat, flipped', rot: [180, 0, 0], sink: () => 10 },
+      { id: 'flipped', label: 'Flat, flipped', rot: [180, 0, 0], sink: () => 10, outline: true },
       { id: 'edge', label: 'On its edge', rot: [90, 0, 0], sink: () => 20 },
       { id: 'edge-b', label: 'Other edge', rot: [-90, 0, 0], sink: () => 20 },
     ],
+    // The bar and the protractor sector on it.
+    blocks: [blk(-80.1, 80.1, -24.3, -4, 0, 9.5), blk(0.4, 57.7, -7, 24.3, 0, 9.5)],
     build: angleFence,
   },
   {
@@ -1601,7 +1659,9 @@ export const ITEMS: ItemDef[] = [
     short: 'Fence knob',
     cats: ['workstation'],
     note: `The Angle Fence’s knob: Ø18 × 13 mm head on a Ø7 × 15 mm screw. ${HUB}`,
-    poses: [{ id: 'standing', label: 'Standing, screw down', rot: [0, 0, 0] }, { id: 'lying', label: 'Lying', rot: [90, 0, 0] }],
+    poses: [{ id: 'standing', label: 'Standing, screw down', rot: [0, 0, 0], outline: true }, { id: 'lying', label: 'Lying', rot: [90, 0, 0] }],
+    // Lying: the head's box and the screw's, as the Hub's circles stand for them.
+    blocks: [blk(-4, 4, -4, 4, 0, 16), blk(-9.5, 9.5, -9.5, 9.5, 15, 28)],
     build: lockScrew,
   },
   {
@@ -1621,12 +1681,15 @@ export const ITEMS: ItemDef[] = [
     name: '4 mm T-handle hex key',
     short: '4 mm hex key',
     cats: ['workstation', 'origin'],
-    note: `The Workstation’s 4 mm wrench: 217 mm long, 80 mm handle. ${HUB}`,
+    note: `The Workstation’s 4 mm wrench: 217 mm long, 77 mm handle. ${HUB}`,
     poses: [
-      { ...flat('Flat', HEX_FLAT_SINK), pockets: HEX_FLAT_POCKETS },
+      hexKeyFlat(),
       { id: 'edge', label: 'On its edge', rot: [0, 90, 0] },
       { id: 'standing', label: 'Standing, shaft in', rot: [90, 0, 0], sink: () => 70 },
     ],
+    get blocks() {
+      return hexKeyBlocks()
+    },
     build: shaperHexKey,
   },
   {
@@ -1641,6 +1704,8 @@ export const ITEMS: ItemDef[] = [
       { id: 'edge', label: 'On its edge', rot: [0, 90, 0] },
       { id: 'standing', label: 'Standing, shaft in', rot: [-90, 0, 0], sink: () => 35 },
     ],
+    // The bar, the sleeve under it, and the shaft (snug, SHAFT_ROOM), from the traced handle.
+    blocks: [blk(-32.75, 32.75, -42.4, -20, 0, 7.5), blk(-7.8, 7.8, -23, -14.1, 0, 7.5), blk(-2.35, 2.35, -18, 42.4, 1.7, 5.8, { room: SHAFT_ROOM })],
     build: tHexKey(SHORT_HEX_HANDLE, 7.5, SHORT_HEX_SHAFT.base, SHORT_HEX_SHAFT.tip),
   },
   {
@@ -1686,7 +1751,8 @@ export const ITEMS: ItemDef[] = [
     name: 'Pencil',
     short: 'Pencil',
     cats: ['shop', 'trace'],
-    poses: [{ id: 'lying', label: 'Lying', rot: [90, 0, 0] }, { id: 'standing', label: 'Standing', rot: [0, 0, 0], sink: () => 40 }],
+    poses: [{ id: 'lying', label: 'Lying', rot: [90, 0, 0] }, { id: 'standing', label: 'Standing', rot: [0, 0, 0], sink: () => 40, outline: true }],
+    blocks: [blk(-4.3, 4.3, -4.3, 4.3, -15.5, 178.6)],
     build: pencil,
   },
   {
@@ -1717,14 +1783,21 @@ export const ITEMS: ItemDef[] = [
     cats: ['basics'],
     notch: true,
     note: 'A long finger pull. It cuts as deep as the pocket it overlaps.',
-    // Overall sizes (the slot was stadium(40, 13): 66 × 26).
+    // Overall sizes (the slot was stadium(40, 13): 66 × 26), each free of the other: a width past
+    // the length turns the slot to run along y. Capped a little past the Systainer's outside.
     params: [
-      { key: 'len', label: 'Length', def: 66, min: 15, max: 200 },
-      { key: 'w', label: 'Width', def: 26, min: 10, max: 80 },
+      { key: 'len', label: 'Length', def: 66, min: 10, max: 420 },
+      { key: 'w', label: 'Width', def: 26, min: 10, max: 420 },
     ],
     poses: [flat('Slot')],
     resize: () => ({ x: 'len', y: 'w' }),
-    build: (p) => G(M(extrude(stadium(Math.max(0, p.len - p.w), Math.min(p.w, p.len) / 2), 10, 0), 'ghost')),
+    build: (p) => {
+      const along = Math.max(p.len, p.w)
+      const across = Math.min(p.len, p.w)
+      const g = extrude(stadium(along - across, across / 2), 10, 0)
+      if (p.w > p.len) g.rotateZ(Math.PI / 2)
+      return G(M(g, 'ghost'))
+    },
   },
   {
     id: 'bit-slots',
@@ -1771,7 +1844,13 @@ export const ITEMS: ItemDef[] = [
 ]
 
 const BY_ID = new Map(ITEMS.map((i) => [i.id, i]))
-export const getItem = (id: string): ItemDef | undefined => BY_ID.get(id)
+/** Items made by the user rather than catalogued (traced drawings, see traced.ts), by id. */
+const MADE = new Map<string, ItemDef>()
+export const getItem = (id: string): ItemDef | undefined => BY_ID.get(id) ?? MADE.get(id)
+/** Make a user-made item known to getItem (its id must not clash with a catalogue item's). */
+export function registerItem(def: ItemDef): void {
+  MADE.set(def.id, def)
+}
 
 /** An item's parameters with defaults filled in. */
 export function itemParams(def: ItemDef, p?: Record<string, number>): Record<string, number> {

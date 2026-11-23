@@ -1,6 +1,6 @@
 /* Systainer Insert dialog. Layout and controls come from components.css and carve3d.css. */
 
-/* Main area: the viewport beside the catalogue dock (desktop: dock on the left; phones: below). */
+/* Main area: the viewport, full width (the gear library pops up over it from the left rail). */
 .sys-main {
   display: flex;
   min-height: 0;
@@ -10,6 +10,8 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+  /* Clips the item card while it is slid out past the right edge. */
+  overflow: hidden;
 }
 .sys-stage {
   position: absolute;
@@ -22,6 +24,21 @@
 .sys-overlay {
   right: 16px;
   flex-wrap: wrap;
+}
+/* The Forma logo (app.css .app-launcher, where Studio has it) takes the corner: the view's
+   controls start to its right. The wrapper only carries Plan's theme to it. */
+.sys-launcher-theme {
+  display: contents;
+}
+.sys-dialog.has-launcher .sys-overlay {
+  left: 71px;
+}
+@media (max-width: 700px) {
+  .sys-dialog.has-launcher .sys-overlay {
+    left: 63px;
+    top: 15px;
+    max-width: calc(100% - 71px);
+  }
 }
 .sys-overlay__info {
   font-size: 12px;
@@ -206,60 +223,120 @@
   box-shadow: 0 0 0 1px var(--blue-050), 0 0 0 4px color-mix(in srgb, var(--blue-050) 30%, transparent);
 }
 
-/* Catalogue dock: a column on the left of the view, outside it; tiles scroll vertically. */
-.sys-dock {
-  order: -1;
-  flex: none;
-  width: 220px;
-  min-height: 0;
-  background: var(--white);
-  border-right: 1px solid var(--gray-200);
+/* Gear library: Studio's Make Shape popover (app.css .shape-creator) beside the left rail, with
+   bigger tiles than Studio's templates so the gear reads. Rail: left 15, 40px wide, 20px gap. */
+.sys-library {
+  position: absolute;
+  left: 75px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  width: 436px;
+  max-width: calc(100% - 90px);
+  max-height: calc(100% - 30px);
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  padding: 18px 18px 14px;
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  color: var(--gray-900);
+  transition: opacity 0.15s;
 }
-.sys-dock__tabs {
+/* While a tile is dragged out the library gets out of the way of the drop. */
+.sys-library.is-dragging {
+  opacity: 0;
+  pointer-events: none;
+}
+.sys-library__search {
+  flex: none;
+  /* Leaves room for the close button at the top right. */
+  width: calc(100% - 40px);
+  height: var(--control-h);
+  box-sizing: border-box;
+  margin: 0 0 12px;
+  padding: 0 10px;
+  border: 1px solid var(--gray-200);
+  border-radius: 8px;
+  background: var(--white);
+  font: 400 14px var(--font-ui);
+  color: var(--gray-900);
+}
+.sys-library__search:focus {
+  outline: none;
+  border-color: var(--blue-050);
+}
+.sys-library__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+}
+.sys-library__tabs {
   flex: none;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 8px 0;
+  gap: 6px;
+  margin-bottom: 12px;
 }
-.sys-dock__tab {
-  border: none;
-  background: none;
+.sys-library__tab {
   height: 28px;
-  padding: 0 10px;
-  border-radius: 6px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--gray-100);
   font: 500 13px var(--font-ui);
-  color: var(--gray-600);
+  color: var(--gray-700);
   cursor: pointer;
   white-space: nowrap;
 }
-.sys-dock__tab:hover {
-  background: var(--gray-50);
-}
-.sys-dock__tab.is-active {
+.sys-library__tab:hover {
   color: var(--gray-900);
-  background: var(--gray-100);
 }
-.sys-dock__hint {
-  flex: none;
-  font-size: 12px;
-  padding: 6px 12px 0;
+.sys-library__tab.is-active {
+  background: var(--blue-050);
+  color: var(--on-accent);
 }
-.sys-dock__strip {
-  flex: 1;
+.sys-library__body {
+  flex: 1 1 auto;
   min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: 6px;
-  padding: 8px;
-  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
+  /* Room for the scrollbar beside the tiles. */
+  margin-right: -8px;
+  padding-right: 8px;
+}
+.sys-library__label {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--gray-700);
+  text-transform: lowercase;
+}
+.sys-library__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 18px;
+}
+.sys-library__grid:last-child {
+  margin-bottom: 4px;
+}
+.sys-library__none {
+  padding: 8px 0;
+  font-size: 13px;
+}
+.sys-library__hint {
+  flex: none;
+  padding-top: 10px;
+  font-size: 12px;
+  text-align: center;
 }
 .sys-tile {
   flex: none;
@@ -273,7 +350,7 @@
   border-radius: var(--radius);
   background: var(--gray-50);
   cursor: grab;
-  /* Native scrolling along the dock; a pull across it is ours (see onTileDown). */
+  /* Native scrolling up and down the library; a pull sideways is ours (see onTileDown). */
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
@@ -288,9 +365,9 @@
   cursor: grabbing;
 }
 .sys-tile__img {
-  width: 76px;
+  width: 80px;
   max-width: 100%;
-  height: 64px;
+  height: 68px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -300,6 +377,84 @@
   max-height: 100%;
   pointer-events: none;
 }
+/* Reading an uploaded 3D model, or why it couldn't be added. */
+.sys-model-note {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(520px, calc(100% - 32px));
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--gray-900);
+  color: var(--white);
+  font-size: 12px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.25);
+}
+.sys-model-note.is-error {
+  background: var(--error-text);
+}
+.sys-model-note__close {
+  flex: none;
+  display: flex;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+/* A file dragged anywhere over the Systainer page: the page tones down under one message. */
+.sys-file-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(2px);
+  /* The drop lands on whatever is underneath, so its spot in the Systainer is known. */
+  pointer-events: none;
+}
+.sys-file-drop__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  padding: 32px 40px;
+  border: 2px dashed rgb(255 255 255 / 0.55);
+  border-radius: 16px;
+  /* Literal white: the theme's --white turns dark in the dark theme, and this sits on black. */
+  color: #fff;
+  text-align: center;
+}
+.sys-file-drop__card strong {
+  font-size: 20px;
+  font-weight: 600;
+}
+.sys-file-drop__card span {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+/* Tiles that open something (Trace, upload) show its icon in place of a model. */
+.sys-tile__img--icon {
+  color: var(--gray-700);
+}
+
+/* The shared Trace flow (paper/TraceMode.tsx) opened over the insert: above the dialog. */
+.sys-trace-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+}
+
 .sys-tile__label {
   width: 100%;
   text-align: center;
@@ -351,27 +506,10 @@
   font-weight: 500;
 }
 
-/* Side panel */
-.sys-sizes {
-  display: flex;
-}
-.sys-sizes button {
-  flex: 1;
-  padding: 0 4px;
-  white-space: nowrap;
-}
+/* Settings card controls (the card itself is at the end of this file) */
 .sys-link {
   font-size: 12px;
   white-space: nowrap;
-}
-.sys-selected__name {
-  font-weight: 500;
-  font-size: 14px;
-  color: var(--gray-900);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 .sys-approx {
   font: 500 11px var(--font-ui);
@@ -516,56 +654,542 @@
   text-decoration: none;
 }
 
-/* Narrow desktops and tablets: a single column of tiles keeps the view wide enough. */
-@media (min-width: 701px) and (max-width: 980px) {
-  .sys-dock {
-    width: 124px;
+/* Phones: the library is a bottom sheet, as Studio's Make Shape is (mobile-dialogs.css). The
+   rail stays: Studio swaps its own for a FAB on phones (mobile-fab.css), the Systainer has none. */
+@media (max-width: 700px) {
+  /* Held up under the top bar, clear of the settings card along the bottom. */
+  .canvas-action-menu.sys-rail {
+    display: flex !important;
+    top: 184px;
+    transform: none;
   }
-  .sys-dock__strip {
-    grid-template-columns: minmax(0, 1fr);
+  .sys-library {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    max-width: none;
+    max-height: 72%;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
   }
-  .sys-dock__hint {
+  .sys-library__search {
+    height: 44px;
+  }
+  .sys-library__grid {
+    grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  }
+  .sys-library__hint {
+    display: none;
+  }
+  .sys-tile__img {
+    width: 64px;
+    height: 56px;
+  }
+}
+
+/* Settings card: Studio's floating shape panel (app.css .right-dock + .design-panel) over the
+   view's right edge, in place of a full-height sidebar. Same width, metrics and field styles. */
+.sys-panel-dock {
+  position: absolute;
+  right: 15px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 188px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 160px);
+}
+.sys-panel {
+  width: 188px;
+  min-height: 0;
+  overflow-y: auto;
+  user-select: none;
+  padding: 12px 16px 16px;
+  gap: 16px;
+}
+.sys-panel .ss-panel__header {
+  line-height: 13px;
+}
+.sys-panel__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sys-panel .ss-label {
+  line-height: 11px;
+  letter-spacing: 0.11px;
+}
+.sys-panel .ss-input {
+  padding: 0 8px;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+}
+.sys-panel .ss-input input + .ss-input__adorn {
+  margin-left: -2px;
+}
+.sys-panel .ss-select {
+  height: var(--control-h);
+  border-radius: var(--radius);
+  text-overflow: ellipsis;
+}
+.sys-panel__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  padding-left: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--panel-label);
+}
+.sys-panel__note.is-warn {
+  color: var(--error-text);
+}
+.sys-panel .sys-link {
+  font-size: 11px;
+}
+.sys-panel__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.sys-panel .sys-list__name {
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.sys-panel .sys-poses .sys-pose {
+  height: 26px;
+  padding: 0 9px;
+}
+.sys-panel__credit {
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--gray-500);
+}
+/* The selected item's card: slides in from the right over the Systainer card, and back out on deselect. */
+.sys-panel--item {
+  position: absolute;
+  top: 0;
+  right: 0;
+  max-height: 100%;
+  z-index: 1;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12);
+  transform: translateX(calc(100% + 32px));
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    transform 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.2s ease,
+    visibility 0s linear 0.28s;
+}
+.sys-panel--item.is-open {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.16s ease,
+    visibility 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sys-panel--item,
+  .sys-panel--item.is-open {
+    transition: none;
+  }
+}
+/* The Systainer card fades out entirely while the item card slides over it, and back in after.
+   It keeps its place in the layout, so the dock (and the item card on it) doesn't jump. */
+.sys-panel:not(.sys-panel--item) {
+  transition:
+    opacity 0.22s ease,
+    visibility 0s;
+}
+.sys-panel:not(.sys-panel--item)[inert] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.22s ease,
+    visibility 0s linear 0.22s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sys-panel:not(.sys-panel--item),
+  .sys-panel:not(.sys-panel--item)[inert] {
+    transition: none;
+  }
+}
+.sys-panel__title {
+  flex: 1;
+  min-width: 0;
+}
+.sys-panel__close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -6px -8px -6px 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--panel-label);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sys-panel__close:hover {
+  background: var(--gray-200);
+  color: var(--panel-text);
+}
+.sys-panel__note--flush {
+  padding-left: 0;
+  margin-top: -8px;
+}
+.sys-panel__pair {
+  display: flex;
+  gap: 6px;
+}
+.sys-panel__pair .ss-input {
+  flex: 1;
+  min-width: 0;
+}
+.sys-panel__icon-btn {
+  flex: none;
+  width: var(--control-h);
+  height: var(--control-h);
+  border-radius: var(--radius);
+  border: none;
+  background: var(--input-bg);
+  color: var(--input-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.sys-panel__icon-btn:hover {
+  color: var(--blue-050);
+}
+.sys-panel__actions {
+  display: flex;
+  gap: 6px;
+}
+.sys-panel__actions .ss-btn {
+  flex: 1;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.sys-panel__remove:hover {
+  color: var(--error-text);
+}
+
+/* Phones: the card sits along the bottom of the view. */
+@media (max-width: 700px) {
+  .sys-panel-dock {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+    transform: none;
+    max-height: 45%;
+  }
+  .sys-panel {
+    width: auto;
+  }
+}
+
+/* Design | Plan | Review: Studio's mode switcher (app.css .mode-switcher), at the overlay's far
+   right after the gear toggle. The two wrap as one, so on a narrow view they keep to the right.
+   Relative, so the Design settings popover (.settings-pop, absolute) anchors under the tabs. */
+.sys-overlay__end {
+  position: relative;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sys-overlay__end .sys-gear {
+  margin-left: 0;
+}
+.sys-steps {
+  pointer-events: auto;
+  flex: none;
+}
+/* As in Studio (mobile-topbar.css, not loaded on tool pages): only the selected tab shows its icon. */
+.sys-steps .mode-switcher__icon {
+  display: inline-flex;
+}
+.sys-steps .mode-switcher__tab:not(.is-selected) .mode-switcher__icon {
+  display: none;
+}
+@media (max-width: 700px) {
+  /* Phones: the selected tab keeps icon and label; the others collapse to their icon. */
+  .sys-steps .mode-switcher__tab:not(.is-selected) .mode-switcher__icon {
+    display: inline-flex;
+  }
+  .sys-steps .mode-switcher__tab:not(.is-selected) .mode-switcher__text {
     display: none;
   }
 }
 
-/* Phones: the dock is a strip under the view (tabs, then tiles scrolling sideways). */
+/* Design settings: Studio's .settings-pop (app.css), dropped under the tabs. The overlay passes
+   pointer events through, so the popover opts back in; above the panel dock (z-index 15) should
+   the view be short enough for them to meet. */
+.sys-settings {
+  pointer-events: auto;
+  z-index: 16;
+}
 @media (max-width: 700px) {
-  .sys-main {
-    flex-direction: column;
+  /* Studio's phone size (mobile-topbar.css, not loaded on tool pages). */
+  .sys-settings {
+    width: 281px;
   }
-  /* A little less settings panel, so the view keeps some height above the dock. */
-  .ss-dialog.sys-dialog .ss-dialog__side {
-    max-height: 40%;
+}
+
+/* Review card: the checks and Add to design. */
+.sys-review__ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding-left: 12px;
+  color: #22a35a;
+}
+.sys-review__issues {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sys-review__issue {
+  display: block;
+  font: 12px/1.35 var(--font-ui);
+  color: var(--error-text);
+  text-align: left;
+}
+.sys-review__fix {
+  width: 100%;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+.sys-review__fix:hover {
+  text-decoration: underline;
+}
+.sys-review__actions .ss-btn {
+  height: var(--control-h-lg);
+  font-size: 13px;
+}
+
+/* Review: the cut file keeps clear of the review card on the right (below it on phones). */
+.sys-dialog .sys-svg {
+  padding-right: 219px;
+}
+@media (max-width: 700px) {
+  .sys-dialog .sys-svg {
+    padding: 56px 8px calc(45% + 16px);
   }
-  .sys-dock {
-    order: 0;
-    width: auto;
-    border-right: none;
-    border-top: 1px solid var(--gray-200);
-  }
-  .sys-dock__tabs {
-    flex-wrap: nowrap;
-    padding: 6px 8px 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .sys-dock__hint {
-    display: none;
-  }
-  .sys-dock__strip {
-    flex: none;
-    display: flex;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-  }
-  .sys-tile {
-    width: 78px;
-    touch-action: pan-x;
-  }
-  .sys-tile__img {
-    width: 64px;
-    height: 52px;
-  }
+}
+
+/* ---------- Plan: the cut file in Studio's Plan view ---------- */
+.sys-plan {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+/* Studio's pocket ticks, under the Plan sheet's own pattern (the studio canvas behind has its own zoom). */
+.sys-plan .pl-pocket-ticks {
+  fill: url(#sys-pocket-ticks);
+}
+/* A cut changed in Plan: an amber mark at its corner, as it no longer matches the Design layout. */
+.sys-plan__mark {
+  pointer-events: auto;
+}
+.sys-plan__mark circle {
+  fill: var(--warn-text);
+  stroke: var(--gray-900);
+  stroke-width: 2px;
+}
+.sys-plan__mark text {
+  fill: var(--gray-900);
+  font: 700 12px var(--font-ui);
+  pointer-events: none;
+}
+.sys-cutpaths {
+  pointer-events: auto;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.sys-cutpaths[aria-pressed='true'],
+.sys-cutpaths[aria-pressed='true']:hover {
+  background: var(--blue-050);
+  border-color: var(--blue-050);
+  color: var(--on-accent);
+}
+/* Plan's chrome on the dark sheet: the undo pair and the info line follow the plan theme. */
+.sys-view.is-plan .sys-undo {
+  background: var(--gray-900);
+  border-color: var(--gray-900);
+}
+.sys-view.is-plan .sys-undo .sys-tb-btn {
+  color: var(--white);
+}
+.sys-view.is-plan .sys-overlay__info {
+  color: var(--gray-200);
+}
+.sys-view.is-plan .ss-btn:not([aria-pressed='true']) {
+  background: var(--gray-900);
+  border-color: var(--gray-900);
+  color: var(--white);
+}
+.sys-view.is-plan .sys-panel .ss-select {
+  background: var(--input-bg);
+  color: var(--input-text);
+  border-color: var(--gray-800);
+}
+.sys-view.is-plan .sys-list__row.is-selected .sys-list__name {
+  color: #1be09e;
+}
+.sys-plan-changed {
+  display: block;
+}
+.sys-plan-changed .sys-link {
+  margin-left: 6px;
+}
+.sys-plan__warn {
+  margin-top: 6px;
+}
+.sys-cutprops .cut-type-select {
+  width: 100%;
+}
+.sys-plan__note {
+  margin-top: 4px;
+}
+/* The cut type menu floats over the dialog. */
+.sys-cut-type-menu {
+  z-index: 140;
+}
+
+/* Asked before the first Plan change: the cut file will differ from what Design shows. */
+.sys-plan-warn-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 135;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.45);
+}
+.sys-plan-warn {
+  width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  box-shadow: var(--shadow-pop);
+}
+.sys-plan-warn > strong {
+  font-size: 15px;
+  color: var(--warn-text);
+}
+.sys-plan-warn__body p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.sys-plan-warn__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Plan's cut list: the name on the left (ellipsed), the cut type and depth beside it, on the dark panel. */
+.sys-view.is-plan .sys-list__name {
+  color: var(--panel-text);
+}
+.sys-view.is-plan .sys-list__row.is-selected {
+  background: rgb(27 224 158 / 0.18);
+}
+.sys-view.is-plan .sys-list__row:not(.is-selected) .sys-list__name:hover {
+  background: var(--gray-800);
+}
+.sys-plan-cuts .sys-list__name {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  text-align: left;
+}
+.sys-plan-cuts .sys-list__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sys-plan-cuts .ss-muted {
+  margin-left: 0;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.sys-dot--warn {
+  background: var(--warn-text);
+}
+/* Plan's "doesn't match Design" notes on the dark panel. */
+.sys-view.is-plan .c3d-warn {
+  background: rgb(240 163 94 / 0.14);
+  color: #f0a35e;
+}
+.sys-view.is-plan .c3d-warn .sys-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--white);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.sys-view.is-plan .plan-warn {
+  background: rgb(240 163 94 / 0.14);
+}
+
+/* The depth box's Auto tag: filled while the depth is automatic, a quiet button back to it once
+   a depth is set. */
+.sys-auto {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-label);
+  background: none;
+  color: var(--panel-label);
+  font: 600 10px/14px var(--font-ui);
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+button.sys-auto {
+  cursor: pointer;
+}
+button.sys-auto:hover {
+  border-color: var(--blue-050);
+  color: var(--blue-050);
+}
+.sys-auto.is-on {
+  border-color: var(--blue-050);
+  background: var(--blue-050);
+  color: var(--on-accent);
+  cursor: default;
 }

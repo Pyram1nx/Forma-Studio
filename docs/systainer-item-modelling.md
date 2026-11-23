@@ -3,6 +3,14 @@
 Learned on the 4 mm T-handle hex key (`shaperHexKey` in `src/features/systainer/catalog.ts`). Follow this
 whenever a catalogue item is restyled from a shop photo.
 
+> The hex key itself has since been replaced by the owner's Blender model (`4mm_wrench.blend`, exported by
+> `scripts/export-hex-key-blend.py`), and its procedural helpers (`roundedBar`, `filletedSleeve`,
+> `hexKnob`) were removed with it; they are in git history (d126e3f) if a similar item needs them. If the
+> owner has a .blend for an item, use it instead of modelling one (see the caliper and support arm).
+> The owner's .blend files are to scale: export them as modelled (never resized or moved to fit a traced
+> outline). The hex key and the support arm cut their pockets from the model (`hexKeyFlat`, `armPose`)
+> instead of the traced outline, at the owner's request.
+
 ## The rules
 
 1. **The traced outline is law.** Outlines in `hubProfiles.ts` come from community ShaperHub inserts and
@@ -39,6 +47,56 @@ whenever a catalogue item is restyled from a shop photo.
 9. **Print/decals** are textures on a plane (`keyPrint`): canvas → `CanvasTexture`, `MeshBasicMaterial`
    with `polygonOffset`, `depthWrite: false`, `deco`. Guard `typeof document === 'undefined'`. Keep text
    inside the plane (a glyph run that overflows is clipped). Shear the plane to follow bent parts.
+
+## Cut blocks: the pockets of edge and standing poses
+
+Pockets used to be sliced live from the posed mesh at every face it rests on (`pocketSteps`). For a flat
+extrusion that is the traced outline, fine; turned on its edge or stood up it is not: the collet wrench's
+lower jaw dipping through the surface cut a sliver no cutter could plunge, and the whole wrench became one
+block once the sloping handle crossed the surface; the hex key's Ø5.6 sleeve cut a hair-thin strip. So each
+compound model now carries **cut blocks** (`ItemDef.blocks`, `CutBlock` in catalog.ts): convex prisms (a
+plan polygon and a z range) in the model's frame, one per part (the wrench's upper head, lower head and
+handle, a key's bar, sleeve and shaft, a bit's shank and cutter, the dust adapter's collar and tube, the lock
+screw's head and screw, one over a USB stick's body and plug). They turn with the pose and the item's rotation,
+move and sink with it, and every block reaching below the foam cuts its plan (the convex hull of its corners
+seen from above) down to its own floor (`blockSteps` in layout.ts): grown by `BLOCK_ROOM`, corners rounded to
+`BLOCK_R`, blocks on one floor united, the steps nested like the silhouette steps were. A block that dips
+less than 0.5 mm is left out, not swept into the step below it: that swept the wrench's whole handle to the
+head's depth the moment it touched the surface.
+
+- **Flat poses keep their outline.** `Pose.outline: true` (set by `flat()` and on every flipped pose)
+  cuts the model's silhouette as before, because there the traced Hub outline is the pocket; `Pose.pockets`
+  (traced shapes) always wins. A pose with neither uses the blocks when the item has them.
+- **Size the blocks from the model**, not by eye: the hex key's come from the owner's mesh on first use
+  (`hexKeyBlocks`: the bar is everything above the arms' lowest y, the sleeve the rest of the handle part,
+  the shaft its own part, each overlapping the next by 3 mm); the short key's from the traced handle
+  (`SHORT_HEX_HANDLE` split at |x| = 8 / 10). Blocks must cover the model, its lowest point included (a floor drawn a hair below it is clamped
+  to z = 0 when posed). The test "cuts block poses as square pockets that cover the model" checks that
+  the silhouette below the surface is inside the pockets in every block pose at three depths.
+- **Overlap adjacent blocks** by more than `BLOCK_R` (the wrench's handle block starts 4 mm inside the
+  head's), or the rounded corners leave a notch at the joint.
+- **Keep thin parts snug.** A key's shaft and sleeve blocks take `SHAFT_ROOM` (0.25 mm a side), not
+  `BLOCK_ROOM`: the owner found a roomy shaft slot lets the key rattle. A snug Ø4 shaft's slot is too narrow
+  for a ¼ in cutter, which the "Too narrow for the cutter" problem reports when it is the only pocket (the
+  standing pose); cut it with the ⅛ in bit.
+- **Pick the resting side, and level a tapered one.** The collet wrench's "On its edge" pose lies on the
+  handle's straight side (the outline's y = 11.4 edge, rot −90° about x), so the handle block sinks level
+  and the head's block stands 10 mm further down: at the Hub's 20 mm the head pocket is 20 deep and the
+  handle's 10.1. Its "Other edge" lies on the handle's underside, which the trace tapers 5.6 mm over its
+  length: that pose turns the model by the taper (`WRENCH_TAPER`, a z rotation in `Pose.rot` before the
+  x one) so the handle lies level instead of rising from the head. The handle block is a trapezoid between
+  the straight top and the sloped underside, so its floor is right on whichever edge it lies on; a
+  rectangle would floor 6 mm too deep in one of the poses.
+- **Split a part whose two sides reach different lengths.** The wrench's upper jaw reaches 6 mm further
+  out than the lower: one head block cut the upper jaw's length when only the lower jaw was down. Two
+  blocks cut each jaw's own length. Blocks only need to overlap in the posed plan, not in the model's y.
+- **Floor a block at what it stands for.** A block's floor is its lowest corner in the pose, so the upper
+  jaw's block has its underside on a line through the tip's lowest point, sloped by the handle's taper
+  (`wrenchTipLine`): level in the tilted "Other edge" pose, it floors at the tip (0.05 mm under it) and
+  the tip's step is only as deep as the tip dips. Its throat side is left to the lower block, which is
+  deeper there anyway. A plain rectangle down to the middle of the head cut the tip's step 8 mm too deep.
+- Plain boxes, cylinders, rolls and plates (phone, custom shapes, tape, trace frame, USB Gen 1, tape
+  measure) have no blocks: their silhouette already is a block.
 
 ## Pitfalls that actually happened
 

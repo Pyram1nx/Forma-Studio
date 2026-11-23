@@ -27,12 +27,19 @@ const BACKDROP = {
   dark: { bg: '#1e1f22', gridCenter: '#3d4046', grid: '#2b2d31' },
 }
 
-/** Paint a viewer's background colour and GridHelper for the light or dark appearance. */
-export function paintBackdrop(background: Color, grid: GridHelper, dark: boolean) {
-  const c = dark ? BACKDROP.dark : BACKDROP.light
-  background.set(c.bg)
-  const center = background.clone().set(c.gridCenter)
-  const rest = background.clone().set(c.grid)
+/** Blend two '#rrggbb' colours at fade position t (0 = a, 1 = b), as an 'rgb()' string. */
+const mix = (a: string, b: string, t: number): string => {
+  const ia = parseInt(a.slice(1), 16)
+  const ib = parseInt(b.slice(1), 16)
+  const ch = (sh: number) => Math.round(((ia >> sh) & 255) + (((ib >> sh) & 255) - ((ia >> sh) & 255)) * t)
+  return `rgb(${ch(16)}, ${ch(8)}, ${ch(0)})`
+}
+
+/** Paint a viewer's background colour and GridHelper at fade position t (0 = light, 1 = dark). */
+export function paintBackdrop(background: Color, grid: GridHelper, dark: number) {
+  background.set(mix(BACKDROP.light.bg, BACKDROP.dark.bg, dark))
+  const center = background.clone().set(mix(BACKDROP.light.gridCenter, BACKDROP.dark.gridCenter, dark))
+  const rest = background.clone().set(mix(BACKDROP.light.grid, BACKDROP.dark.grid, dark))
   // GridHelper writes 4 vertices (two lines) per division, the middle division in its centre colour.
   const attr = grid.geometry.getAttribute('color')
   const mid = (attr.count / 4 - 1) / 2

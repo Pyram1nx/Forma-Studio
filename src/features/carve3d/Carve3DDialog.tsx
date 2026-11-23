@@ -29,6 +29,8 @@ export interface Carve3DDialogProps {
   units: Units
   onClose: () => void
   onImport: (p: ImportPayload) => void
+  /** The tool page's units picker; this tool has no settings dropdown for it yet. */
+  onUnitsChange?: (u: Units) => void
 }
 
 export default function Carve3DDialog({ units, onClose, onImport }: Carve3DDialogProps) {

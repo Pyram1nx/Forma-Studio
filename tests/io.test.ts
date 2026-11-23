@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { cutTypeFromPaint, hrefIsSafe, isBannedTag, lenMM, mmPerUserUnit, parseCutType, parseShaperLength, sanitizeCss, userLength } from '../src/io/svgImport'
+import { cutTypeFromPaint, hrefIsSafe, isBannedTag, isIllustratorSvg, lenMM, mmPerUserUnit, parseCutType, parseShaperLength, pxMMFor, sanitizeCss, userLength } from '../src/io/svgImport'
 import { exportSVG } from '../src/io/svgExport'
 import { createAutosaver, parseDoc } from '../src/io/projectFile'
 import { newDoc } from '../src/state/store'
@@ -28,6 +28,22 @@ describe('svg import units', () => {
     const mpu = mmPerUserUnit('96px', '96px', null)
     expect(mpu).toBeCloseTo(25.4 / 96)
     expect(userLength('96', mpu) * mpu).toBeCloseTo(25.4)
+  })
+  it('Illustrator files are read at 72 px per inch', () => {
+    const ai = '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1098.3 805">\n  <!-- Generator: Adobe Illustrator 30.4.0, SVG Export Plug-In -->'
+    const legacy = '<!-- Generator: Adobe Illustrator 23.0.1, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->\n<svg version="1.1" viewBox="0 0 10 10">'
+    expect(isIllustratorSvg(ai)).toBe(true)
+    expect(isIllustratorSvg(legacy)).toBe(true)
+    expect(isIllustratorSvg('<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="&ns_ai;" viewBox="0 0 10 10">')).toBe(true)
+    expect(isIllustratorSvg('<!-- Created with Inkscape --><svg viewBox="0 0 10 10">')).toBe(false)
+    // No width/height (Illustrator's "Responsive" export): the Systainer T-Loc insert, 1098.3 × 805 pt = 387.5 × 284 mm.
+    const pt = pxMMFor(ai)
+    expect(mmPerUserUnit(null, null, { width: 1098.3, height: 805 }, pt) * 1098.3).toBeCloseTo(387.5, 1)
+    // width="…px" from Illustrator is points too; real units win whoever wrote them.
+    expect(mmPerUserUnit('1098.3px', '805px', { width: 1098.3, height: 805 }, pt) * 805).toBeCloseTo(284, 1)
+    expect(mmPerUserUnit('387.5mm', '284mm', { width: 1098.3, height: 805 }, pt) * 1098.3).toBeCloseTo(387.5, 5)
+    // Everyone else's px stays a CSS px.
+    expect(mmPerUserUnit(null, null, { width: 96, height: 96 }, pxMMFor('<svg viewBox="0 0 96 96">')) * 96).toBeCloseTo(25.4)
   })
   it('percentages and garbage give 0 and null', () => {
     expect(userLength('50%', 1)).toBe(0)

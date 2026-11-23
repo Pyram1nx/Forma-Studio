@@ -329,34 +329,6 @@
   }
 }
 
-/* Stats block: fades in with the controls after the reveal. */
-.trace-stats {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  opacity: 0;
-  transform: translateY(6px);
-  transition: opacity 0.45s ease 0.15s, transform 0.45s ease 0.15s;
-  pointer-events: none;
-}
-.trace-stats.is-in {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-.trace-stat {
-  display: flex;
-  justify-content: space-between;
-  font-size: 13px;
-  color: var(--gray-700);
-}
-.trace-stat strong {
-  font-weight: 500;
-  color: var(--gray-900);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
 /* ---------- Confirm button (big blue circle + check) ---------- */
 .trace-confirm {
   width: 56px;
@@ -542,17 +514,199 @@
   pointer-events: all;
 }
 
-/* ---------- Mobile control panel ---------- */
+/* ---------- Result control panel (every screen size) ----------
+   After the scan the stage sits above one bottom panel: display modes, then
+   Edit Scan / Confirm / Modify, or a sub-mode's controls. Mobile shows the
+   bare controls; desktop (further down) draws them larger and adds captions,
+   hints and readouts. */
+.modeview.trace.trace--result {
+  flex-direction: column;
+}
+.trace__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  width: 36px;
+  height: 36px;
+  display: none;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--gray-900);
+  cursor: pointer;
+}
+.trace__close:hover {
+  background: var(--gray-100);
+}
 .trace-controls {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-height: 141px;
+  box-sizing: border-box;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--gray-200);
+  background: var(--white);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.45s ease 0.15s, transform 0.45s ease 0.15s;
+}
+.trace-controls.is-in {
+  opacity: 1;
+  transform: none;
+}
+.trace-controls__row {
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+.trace-controls__row--modes,
+.trace-pick {
+  min-height: 40px;
+  box-sizing: border-box;
+}
+.trace-controls__row--modes {
+  justify-content: center;
+  gap: 24px;
+}
+.trace-chip {
+  height: 30px;
+  padding: 0 10px;
+  border: 1.5px solid var(--gray-400);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gray-600);
+  font: 600 14px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.trace-chip.is-active {
+  border-color: transparent;
+  background: #b9d4ff;
+  color: var(--blue-060);
+}
+.trace-controls__icon {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--gray-900);
+  cursor: pointer;
+}
+.trace-controls__icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.trace-controls__text.trace-controls__text--done {
+  color: #1747b8;
+}
+.trace-pick {
+  display: flex;
+  border: 1px solid var(--gray-200);
+  border-radius: 10px;
+  background: var(--white);
+}
+.trace-pick__opt {
+  height: 38px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--gray-500);
+  font: 600 14px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.trace-pick__opt span {
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+}
+.trace-pick__opt.is-remove {
+  background: #fde8e6;
+  border-color: #7a2a24;
+  color: #7a2a24;
+}
+.trace-pick__opt.is-select {
+  background: #d8f8ea;
+  border-color: #0b7a54;
+  color: #0b7a54;
+}
+.trace-tools {
+  display: flex;
+  gap: 12px;
+}
+.trace-tool {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--gray-900);
+  cursor: pointer;
+}
+.trace-tool.is-active {
+  background: #e1effe;
+  color: #1747b8;
+}
+.trace-controls__text {
+  border: none;
+  background: transparent;
+  color: var(--gray-900);
+  font: 600 14px var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 8px 4px;
+}
+.trace-controls__text:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.trace-controls__confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.trace-controls .trace-warn {
+  text-align: center;
+}
+.trace-controls .trace-row {
+  width: min(100%, 320px);
+}
+/* Desktop-only words: captions under chips and tools, labels beside the
+   icons, a hint under sliders and pickers, and the readout line. */
+.trace-controls__caption,
+.trace-controls__label,
+.trace-controls__hint,
+.trace-controls__info,
+.trace-controls__head {
   display: none;
 }
 
 @media (max-width: 720px) {
   .trace__menu {
     display: block;
-  }
-  .trace__title.is-swapped {
-    display: none;
   }
   .trace-converting {
     display: none;
@@ -578,151 +732,6 @@
   .trace-stage {
     padding: 40px 10px 12px;
   }
-  .trace-controls {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    gap: 12px;
-    flex: none;
-    min-height: 141px;
-    box-sizing: border-box;
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--gray-200);
-    background: var(--white);
-    opacity: 0;
-    transform: translateY(8px);
-    transition: opacity 0.45s ease 0.15s, transform 0.45s ease 0.15s;
-  }
-  .trace-controls.is-in {
-    opacity: 1;
-    transform: none;
-  }
-  .trace-controls__row {
-    min-height: 64px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 18px;
-    width: 100%;
-  }
-  .trace-controls__row--modes,
-  .trace-pick {
-    min-height: 40px;
-    box-sizing: border-box;
-  }
-  .trace-chip {
-    height: 30px;
-    padding: 0 10px;
-    border: 1.5px solid var(--gray-400);
-    border-radius: 6px;
-    background: transparent;
-    color: var(--gray-600);
-    font: 600 14px/1 var(--font-ui);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    cursor: pointer;
-  }
-  .trace-chip.is-active {
-    border-color: transparent;
-    background: #b9d4ff;
-    color: var(--blue-060);
-  }
-  .trace-controls__row {
-    justify-content: space-between;
-    padding: 0 20px;
-    box-sizing: border-box;
-  }
-  .trace-controls__row--modes {
-    justify-content: center;
-    gap: 24px;
-  }
-  .trace-controls__icon {
-    width: 48px;
-    height: 48px;
-    display: grid;
-    place-items: center;
-    border: none;
-    background: transparent;
-    color: var(--gray-900);
-    cursor: pointer;
-  }
-  .trace-controls__icon:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .trace-controls__text.trace-controls__text--done {
-    color: #1747b8;
-  }
-  .trace-pick {
-    display: flex;
-    border: 1px solid var(--gray-200);
-    border-radius: 10px;
-    background: var(--white);
-  }
-  .trace-pick__opt {
-    height: 38px;
-    padding: 0 20px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    border: 1.5px solid transparent;
-    border-radius: 10px;
-    background: transparent;
-    color: var(--gray-500);
-    font: 600 14px/1 var(--font-ui);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    cursor: pointer;
-  }
-  .trace-pick__opt span {
-    font-size: 22px;
-    font-weight: 400;
-    line-height: 1;
-  }
-  .trace-pick__opt.is-remove {
-    background: #fde8e6;
-    border-color: #7a2a24;
-    color: #7a2a24;
-  }
-  .trace-pick__opt.is-select {
-    background: #d8f8ea;
-    border-color: #0b7a54;
-    color: #0b7a54;
-  }
-  .trace-tools {
-    display: flex;
-    gap: 12px;
-  }
-  .trace-tool {
-    width: 44px;
-    height: 44px;
-    display: grid;
-    place-items: center;
-    border: none;
-    border-radius: 12px;
-    background: transparent;
-    color: var(--gray-900);
-    cursor: pointer;
-  }
-  .trace-tool.is-active {
-    background: #e1effe;
-    color: #1747b8;
-  }
-  .trace-controls__text {
-    border: none;
-    background: transparent;
-    color: var(--gray-900);
-    font: 600 14px var(--font-ui);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    cursor: pointer;
-    padding: 8px 4px;
-  }
-  .trace-controls__text:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
   /* On mobile the sidebar (photo choice, paper size, corners) shows as a
      bottom sheet during the pick/frame/edit phases only. */
   .modeview.trace--frame .modeview__panel {
@@ -745,6 +754,197 @@
   }
   .trace-converting {
     bottom: 190px;
+  }
+}
+
+/* ---------- Result control panel, desktop: the mobile panel, larger and explained ---------- */
+@media (min-width: 721px) {
+  .trace__close {
+    display: grid;
+  }
+  .modeview.trace--result .trace-stage {
+    padding: 56px 48px 20px;
+  }
+  .trace-controls {
+    gap: 14px;
+    min-height: 0;
+    padding: 20px 32px 24px;
+  }
+  .trace-controls > * {
+    max-width: 820px;
+  }
+  .trace-controls__row {
+    min-height: 76px;
+    padding: 0;
+  }
+  .trace-controls__row--modes {
+    min-height: 0;
+    gap: 14px;
+  }
+  .trace-controls__caption,
+  .trace-controls__hint,
+  .trace-controls__info {
+    display: block;
+  }
+  .trace-controls__hint,
+  .trace-controls__info {
+    margin: 0;
+    max-width: 640px;
+    font: 400 13px/1.45 var(--font-ui);
+    color: var(--gray-600);
+    text-align: center;
+  }
+  .trace-controls__info {
+    color: var(--gray-700);
+    font-variant-numeric: tabular-nums;
+  }
+  .trace-controls__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    width: min(100%, 420px);
+    font: 600 14px/1 var(--font-ui);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--gray-700);
+  }
+  .trace-controls__head strong {
+    font-weight: 600;
+    color: var(--blue-060);
+    font-variant-numeric: tabular-nums;
+  }
+  .trace-controls .trace-slider {
+    width: min(100%, 420px);
+  }
+
+  /* Chips become cards: the name, then what it does. */
+  .trace-chip {
+    flex: 1 1 0;
+    max-width: 250px;
+    height: auto;
+    min-height: 40px;
+    padding: 11px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+  .trace-chip .trace-controls__caption {
+    font: 400 12.5px/1.35 var(--font-ui);
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--gray-500);
+  }
+  .trace-chip.is-active .trace-controls__caption {
+    color: var(--blue-060);
+    opacity: 0.8;
+  }
+  /* The orientation toggle in Paper Outline stays a plain chip. */
+  .trace-controls__row--modes > .trace-chip:only-of-type {
+    flex: none;
+  }
+
+  /* Edit Scan and Modify: icon plus a two-line label, mirrored on the right. */
+  .trace-controls__icon {
+    width: 260px;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border-radius: 12px;
+    text-align: left;
+  }
+  .trace-controls__icon:hover:not(:disabled) {
+    background: var(--gray-100);
+  }
+  .trace-controls__icon svg {
+    flex: none;
+    width: 36px;
+    height: 36px;
+  }
+  .trace-controls__icon--end {
+    flex-direction: row-reverse;
+    text-align: right;
+  }
+  .trace-controls__label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font: 400 13px/1.3 var(--font-ui);
+    color: var(--gray-500);
+  }
+  .trace-controls__label strong {
+    font: 600 15px/1 var(--font-ui);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--gray-900);
+  }
+  .trace-controls__confirm .trace-controls__caption {
+    font: 600 12px/1 var(--font-ui);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--blue-060);
+  }
+  .trace-confirm {
+    width: 72px;
+    height: 72px;
+  }
+
+  /* Cancel / tools / Done. */
+  .trace-controls__text {
+    min-width: 110px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    font-size: 15px;
+    text-align: left;
+  }
+  .trace-controls__text--done {
+    text-align: right;
+  }
+  .trace-controls__text:hover:not(:disabled) {
+    background: var(--gray-100);
+  }
+  .trace-tools {
+    gap: 10px;
+  }
+  .trace-tool {
+    width: auto;
+    min-width: 72px;
+    height: auto;
+    padding: 10px 10px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+  .trace-tool svg {
+    width: 28px;
+    height: 28px;
+  }
+  .trace-tool:hover:not(.is-active) {
+    background: var(--gray-100);
+  }
+  .trace-tool .trace-controls__caption {
+    font: 600 11px/1 var(--font-ui);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .trace-pick__opt {
+    height: 44px;
+    padding: 0 26px;
+    font-size: 15px;
+  }
+  .trace-paper-select {
+    height: 40px;
+    max-width: 420px;
+    font-size: 14px;
+  }
+  .trace-controls .trace-row {
+    width: min(100%, 420px);
   }
 }
 
@@ -799,12 +999,6 @@
 @media (max-width: 720px) {
   .trace-flatten {
     box-shadow: none;
-  }
-  .trace-controls .trace-warn {
-    text-align: center;
-  }
-  .trace-controls .trace-row {
-    width: min(100%, 320px);
   }
 }
 

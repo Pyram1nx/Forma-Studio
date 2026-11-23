@@ -1489,7 +1489,8 @@ kbd {
   width: 357px;
   z-index: 50;
   background: var(--gray-100);
-  border-right: 2px solid var(--gray-900);
+  /* A soft grey hairline, not the high-contrast --gray-900 (near-black in light, near-white in dark). */
+  border-right: 1px solid var(--gray-300);
   transform: translateX(-102%);
   transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
   display: flex;
@@ -1709,6 +1710,24 @@ kbd {
   flex: none;
   width: 64px;
   height: 64px;
+}
+/* A tool's design (Systainer Insert, Joinery) in Open Recent: the tool's icon for a thumbnail. */
+.recent__thumb--tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  background: var(--gray-100);
+  color: var(--gray-700);
+}
+
+/* Tool pages: the tool is a full-screen dialog (z-index 100) with the logo inside it; the menu
+   slides out above it. */
+.tool-page .app-menu-scrim {
+  z-index: 149;
+}
+.tool-page .app-menu {
+  z-index: 150;
 }
 .recent__text {
   flex: 1;

@@ -82,7 +82,7 @@
   flex: none;
   width: 64px;
   height: 64px;
-  margin-bottom: max(40px, env(safe-area-inset-bottom));
+  margin-bottom: 20px;
   display: grid;
   place-items: center;
   border: none;
@@ -96,6 +96,24 @@
 }
 .tintro__go:active {
   transform: scale(0.94);
+}
+.tintro__skip {
+  flex: none;
+  margin-bottom: max(28px, env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 13px/1 var(--font-ui);
+  color: var(--gray-600, #666);
+  cursor: pointer;
+  user-select: none;
+}
+.tintro__skip input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--blue-050);
+  cursor: pointer;
 }
 
 /* ---------- Media choice ---------- */

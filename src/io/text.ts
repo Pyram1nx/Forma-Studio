@@ -189,6 +189,11 @@ export async function textGeometry(text: string, fontName: string, height: numbe
   if (!hasFont(fontName)) throw new Error(missingFontMessage(fontName))
   const font = await loadFont(fontName, styleName)
   const singleLine = !!findFont(fontName) && !!findStyle(findFont(fontName)!, styleName).singleLine
+  return typesetFont(font, text, height, singleLine)
+}
+
+/** textGeometry for an already loaded font (also used to re-create text set with an earlier font file). */
+export function typesetFont(font: opentype.Font, text: string, height: number, singleLine = false): TextGeometry {
   const capH = (font.tables.os2?.sCapHeight || font.unitsPerEm * 0.7) / font.unitsPerEm
   const size = height / capH
   const lineH = size * 1.2

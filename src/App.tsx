@@ -21,6 +21,7 @@ import { exportSvg, openFromComputer, openRecent, saveToComputer } from './edito
 import { nudgeSelection } from './editor/ops'
 import { MM_PER_IN } from './model/types'
 import { leavingForTool, takeHandoff } from './features/toolRoutes'
+import { traceToPayload } from './features/paper/traceImport'
 import './styles/app.css'
 import './styles/canvas.css'
 import './styles/mobile-topbar.css'
@@ -32,7 +33,8 @@ import './styles/text-tool.css'
 import './styles/no-select.css'
 
 // Heavy feature dialogs are code-split so the core editor stays light.
-const TraceMode = lazy(() => import('./features/paper/TraceMode'))
+// Trace opens on the trace library (saved traces + New trace); see features/paper/TraceLibrary.tsx.
+const TraceHub = lazy(() => import('./features/paper/TraceLibrary'))
 const BitLibraryDialog = lazy(() => import('./features/bitlibrary/BitLibrary').then((m) => ({ default: m.BitLibraryDialog })))
 
 /**
@@ -181,6 +183,7 @@ function useAutosave() {
     const back = takeHandoff()
     if (back.dirty && back.docId === useStore.getState().doc.id) useStore.setState({ dirty: true })
     if (back.payload) useStore.getState().importPayload(back.payload)
+    if (back.dialog) useStore.getState().openDialog(back.dialog)
     const saver = createAutosaver(() => useStore.getState().doc, autosave)
     const unsub = useStore.subscribe((s, prev) => saver.onChange(s.doc, prev.doc))
     // Account sync brought a newer version of the open design from another device.
@@ -303,7 +306,7 @@ export default function App() {
         <AccountDialog />
         <UpdatePrompt checkOnLaunch={false} />
         <Suspense fallback={<LoadingDomino withOverlay />}>
-          {dialog === 'trace' && <TraceMode units={units} onClose={closeDialog} onImport={(p) => st().importPayload(p)} />}
+          {dialog === 'trace' && <TraceHub units={units} onClose={closeDialog} onConfirm={(r) => st().importPayload(traceToPayload(r))} />}
           {dialog === 'bits' && <BitLibraryDialog units={units} onClose={closeDialog} />}
         </Suspense>
         <Toast />

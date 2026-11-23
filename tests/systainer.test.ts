@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { getItem, ITEMS, itemParams } from '../src/features/systainer/catalog'
-import { defaultLayout, evaluate, FIT_CLEARANCE, insertShapes, insertThickness, posed, SHAPER_FOAM, silhouette, type Layout, type Placed } from '../src/features/systainer/layout'
+import { cutKey, defaultLayout, evaluate, FIT_CLEARANCE, insertCuts, insertShapes, liveCuts, OUTLINE_CUT, insertThickness, posed, SHAPER_FOAM, silhouette, type Layout, type Placed } from '../src/features/systainer/layout'
 import { baseDepth, insertOutline, lidZ, SYS_FLOOR } from '../src/features/systainer/systainerModel'
 import { boolean, signedArea, unionNonZero } from '../src/geometry/offset'
 
@@ -93,6 +93,122 @@ describe('systainer insert', () => {
     expect(area(k.pockets[0].contours)).toBeLessThan(area(k.pockets[1].contours) * 0.25)
   })
 
+  it('cuts block poses as square pockets that cover the model, one floor per part', () => {
+    for (const def of ITEMS) {
+      if (!def.blocks) continue
+      def.poses.forEach((pose, i) => {
+        if (pose.pockets || pose.outline) return
+        for (const depth of [null, 10, 1000]) {
+          const ev = evaluate(layout([place(def.id, 0, 0, { pose: i, depth })], { fit: 'standard' }))
+          const e = ev.items[0]
+          const tag = `${def.id} ${pose.id} ${depth}`
+          expect(e.pockets.length, tag).toBeGreaterThan(0)
+          // Everything of the model more than the grazing half-millimetre below the foam surface is inside its pockets.
+          const cut = unionNonZero(e.pockets.flatMap((pk) => pk.contours))
+          const model = silhouette(e.posed.tris, e.sink - 0.5)
+          expect(area(boolean('difference', model, cut)), tag).toBeLessThan(0.5)
+          // Each step is a block floor: the deepest reaches the item's lowest point.
+          expect(e.pockets[0].depth, tag).toBeCloseTo(e.sink, 4)
+          for (let k = 1; k < e.pockets.length; k++) expect(e.pockets[k].depth, tag).toBeLessThan(e.pockets[k - 1].depth)
+        }
+      })
+    }
+  })
+
+  it('stands the collet wrench on the handle’s straight side, the head in its own deeper block', () => {
+    const def = getItem('collet-wrench')!
+    const edge = def.poses.findIndex((p) => p.id === 'edge')
+    const e = evaluate(layout([place('collet-wrench', 0, 0, { pose: edge })], { fit: 'standard' })).items[0]
+    // The Hub's 20 mm: the head's block all the way, the handle's block the 10 mm it reaches below the head's floor.
+    expect(e.pockets.map((p) => +p.depth.toFixed(1))).toEqual([20, 10.1])
+    expect(e.pockets[0].contours).toHaveLength(1)
+    expect(e.pockets[1].contours).toHaveLength(1)
+    const head = bbox(e.pockets[0].contours)
+    const whole = bbox(e.pockets[1].contours)
+    expect(head.w).toBeCloseTo(45.5, 1)
+    expect(head.h).toBeCloseTo(7.5, 1)
+    expect(whole.w).toBeCloseTo(170, 1)
+    expect(whole.h).toBeCloseTo(7.5, 1)
+    // The head's pocket reaches the upper jaw's tip, 85 mm from the wrench's centre.
+    expect(Math.min(...e.pockets[0].contours.flatMap((c) => c.pts.map((p) => p.x)))).toBeCloseTo(-85, 0)
+    // Sunk only 8 mm, the handle's side is still above the foam: just the head's block is cut.
+    const shallow = evaluate(layout([place('collet-wrench', 0, 0, { pose: edge, depth: 8 })], { fit: 'standard' })).items[0]
+    expect(shallow.pockets.map((p) => +p.depth.toFixed(1))).toEqual([8])
+    expect(bbox(shallow.pockets[0].contours).w).toBeCloseTo(45.5, 1)
+    // Grazing the surface (0.3 mm in) the handle still cuts nothing; 0.7 mm in it gets its own shallow step.
+    const graze = evaluate(layout([place('collet-wrench', 0, 0, { pose: edge, depth: 10.2 })], { fit: 'standard' })).items[0]
+    expect(graze.pockets.map((p) => +p.depth.toFixed(1))).toEqual([10.2])
+    expect(bbox(graze.pockets[0].contours).w).toBeCloseTo(45.5, 1)
+    const dip = evaluate(layout([place('collet-wrench', 0, 0, { pose: edge, depth: 10.6 })], { fit: 'standard' })).items[0]
+    expect(dip.pockets.map((p) => +p.depth.toFixed(1))).toEqual([10.6, 0.7])
+  })
+
+  it('lies the collet wrench level on its tapering edge, the lower jaw in a block of its own length', () => {
+    const def = getItem('collet-wrench')!
+    const other = def.poses.findIndex((p) => p.id === 'edge-b')
+    const e = evaluate(layout([place('collet-wrench', 0, 0, { pose: other })], { fit: 'standard' })).items[0]
+    // The handle's underside lies level: its lowest point is the same height all along the handle.
+    const t = e.posed.tris
+    const low = new Map<number, number>()
+    for (let i = 0; i < t.length; i += 3) {
+      const x = Math.round(t[i] / 10) * 10
+      low.set(x, Math.min(low.get(x) ?? Infinity, t[i + 2]))
+    }
+    const handle = [...low].filter(([x]) => x >= -20 && x <= 70).map(([, z]) => z)
+    expect(Math.max(...handle) - Math.min(...handle)).toBeLessThan(0.2)
+    // The Hub's 20 mm: the lower jaw's block all the way, the handle's the 8 mm it reaches below the jaw's
+    // floor. The upper jaw's tip is still 6 mm above the foam, so it cuts nothing.
+    expect(e.pockets.map((p) => +p.depth.toFixed(1))).toEqual([20, 8.3])
+    const left = (pk: { contours: { pts: { x: number }[] }[] }) => Math.min(...pk.contours.flatMap((c) => c.pts.map((p) => p.x)))
+    // Only the lower jaw is down at the full depth: its pocket stops at its tip, 6 mm short of the upper jaw's.
+    expect(left(e.pockets[0])).toBeGreaterThan(-80.5)
+    expect(left(e.pockets[0])).toBeLessThan(-78)
+    // The handle's step runs from the lower jaw's tip to the handle's end.
+    expect(bbox(e.pockets[1].contours).w).toBeCloseTo(165.5, 0)
+    // Sunk 30 mm the tip dips 4 mm: its step floors at the tip's own underside, not deeper.
+    let tip = Infinity
+    for (let k = 0; k < t.length; k += 3) if (t[k] < -80) tip = Math.min(tip, t[k + 2])
+    const deep = evaluate(layout([place('collet-wrench', 0, 0, { pose: other, depth: 30 })], { fit: 'standard' })).items[0]
+    expect(deep.pockets).toHaveLength(3)
+    expect(deep.pockets[2].depth).toBeGreaterThan(30 - tip)
+    expect(deep.pockets[2].depth).toBeLessThan(30 - tip + 0.1)
+    expect(left(deep.pockets[2])).toBeLessThan(-84)
+    // Sunk 15 mm the upper jaw is still clear of the foam: just the lower jaw and the handle.
+    const mid = evaluate(layout([place('collet-wrench', 0, 0, { pose: other, depth: 15 })], { fit: 'standard' })).items[0]
+    expect(mid.pockets.map((p) => +p.depth.toFixed(1))).toEqual([15, 3.3])
+    expect(left(mid.pockets[0])).toBeGreaterThan(-80.5)
+  })
+
+  it('cuts the hex keys’ shafts snug, and their bars as blocks', () => {
+    for (const id of ['ws-t-wrench', 'ws-t-wrench-short']) {
+      const def = getItem(id)!
+      const standing = def.poses.findIndex((p) => p.id === 'standing')
+      const st = evaluate(layout([place(id, 0, 0, { pose: standing })], { fit: 'standard' })).items[0]
+      expect(st.pockets, id).toHaveLength(1)
+      // A 4 mm hex (4 across flats, 4.6 across corners) in a hole a quarter millimetre bigger a side.
+      const hole = bbox(st.pockets[0].contours)
+      expect(hole.w, id).toBeGreaterThan(4.4)
+      expect(hole.h, id).toBeGreaterThan(4.4)
+      expect(hole.w, id).toBeLessThan(5.5)
+      expect(hole.h, id).toBeLessThan(5.5)
+      // On its edge, sunk past the middle: the lower arm's slot, then (the sleeve's block, then) the shaft's
+      // roomy slot at the bar's middle, the length of the key.
+      const edge = def.poses.findIndex((p) => p.id === 'edge')
+      const e = evaluate(layout([place(id, 0, 0, { pose: edge, depth: 45 })], { fit: 'standard' })).items[0]
+      expect(e.pockets.length, id).toBeGreaterThanOrEqual(2)
+      const arm = bbox(e.pockets[0].contours)
+      const shaft = bbox(e.pockets.at(-1)!.contours)
+      expect(shaft.h, id).toBeGreaterThan(arm.h + 50)
+      expect(arm.w, id).toBeGreaterThan(8)
+      // Along the shaft (clear of the bar's end), the slot is the shaft's own width: snug, not the bar's.
+      const barPts = e.pockets[0].contours.flatMap((c) => c.pts)
+      const barY = barPts.reduce((a, p) => a + p.y, 0) / barPts.length
+      const xs = e.pockets.at(-1)!.contours.flatMap((c) => c.pts).filter((p) => Math.abs(p.y - barY) > 40).map((p) => p.x)
+      expect(Math.max(...xs) - Math.min(...xs), id).toBeLessThan(5.5)
+      expect(e.pockets.at(-1)!.depth, id).toBeLessThan(16)
+    }
+  })
+
   it('models the hub tools at their traced sizes', () => {
     const size = (id: string, pose = 0) => {
       const def = getItem(id)!
@@ -105,17 +221,18 @@ describe('systainer insert', () => {
     expect(size('collet-wrench')).toEqual([169, 43, 6.5])
     expect(size('shapertape')).toEqual([79, 79, 19])
     expect(size('usb-gen1')).toEqual([43, 12, 4.5])
-    // Standing, the support arm's post pocket requests 50 mm; stock foam preserves the minimum floor
-    // instead, so the deepest pocket (the post's, below the bar's sink) stops at the floor.
-    const ev = evaluate(layout([place('ws-support-arm', 0, 0, { pose: 2 })]))
-    expect(Math.max(...ev.items[0].pockets.map((p) => p.depth))).toBeCloseTo(ev.maxDepth, 6)
+    // Standing, the support arm's post pocket requests 50 mm; the depth slider may take it all the way
+    // down, so the deepest pocket (the post's) cuts right through to the Systainer floor.
+    const ev = evaluate(layout([place('ws-support-arm', 0, 0, { pose: 2, depth: 1000 })]))
+    expect(Math.max(...ev.items[0].pockets.map((p) => p.depth))).toBeCloseTo(ev.thickness, 6)
   })
 
   it('uses the requested stepped default depths from the foam surface', () => {
     const ev = evaluate(layout([place('ws-t-wrench', 0, 0), place('ws-clamp', 0, 0)]))
     const key = ev.items[0]
     const clamp = ev.items[1]
-    expect(key.pockets.map((p) => +p.depth.toFixed(1))).toEqual([8, 4])
+    // The shaft's slot floor sits KEY_FIT under the owner's model's shaft (3.64 mm up): 8 − 3.44.
+    expect(key.pockets.map((p) => +p.depth.toFixed(1))).toEqual([8, 4.6])
     // The knob is 28 mm down; both the bolt channel and clamp arm are 20 mm down.
     expect(clamp.pockets.map((p) => +p.depth.toFixed(1))).toEqual([28, 20])
   })
@@ -130,13 +247,40 @@ describe('systainer insert', () => {
     expect(thick.foamTop - thin.foamTop).toBeCloseTo(20, 6)
   })
 
-  it('keeps a foam post in the tape roll core', () => {
+  it('pockets a flat tape roll as a plain round cut, no foam post in the core', () => {
+    // The catalogue's note: "a plain round pocket (no foam post in the core)". The tape and its core
+    // are separate meshes a few µm apart; that hairline must not leave a core-sized island behind.
     const e = evaluate(layout([place('shapertape', 0, 0)])).items[0]
-    expect(e.pockets[0].contours.length).toBe(2)
+    expect(e.pockets[0].contours.length).toBe(1)
+  })
+
+  it('stands a tape roll on edge on the Systainer floor, in one straight slot', () => {
+    for (const item of ['shapertape', 'shapertape-pair']) {
+      const pose = getItem(item)!.poses.findIndex((p) => p.id === 'edge')
+      for (const thickness of [40, 50.8, 80]) {
+        const ev = evaluate(layout([place(item, 0, 0, { pose })], { thickness }))
+        const e = ev.items[0]
+        // Never below the bottom of the insert, even where the default sink is deeper.
+        expect(e.sink).toBeLessThanOrEqual(ev.thickness + 1e-6)
+        expect(e.sinkRange.max).toBeLessThanOrEqual(ev.thickness + 1e-6)
+        expect(e.pockets.length).toBe(1)
+        expect(e.pockets[0].contours.length).toBe(1)
+        // A rectangle: four corners (clearance offsets may round them, but no steps).
+        const xs = e.pockets[0].contours[0].pts.map((p) => p.x)
+        const ys = e.pockets[0].contours[0].pts.map((p) => p.y)
+        const w = Math.max(...xs) - Math.min(...xs)
+        const d = Math.max(...ys) - Math.min(...ys)
+        expect(Math.abs(e.pockets[0].contours[0].pts.reduce((a, p, i, ps) => a + p.x * ps[(i + 1) % ps.length].y - ps[(i + 1) % ps.length].x * p.y, 0) / 2)).toBeGreaterThan(w * d * 0.97)
+      }
+      // Asking for more than the insert allows stops on the floor too.
+      const deep = evaluate(layout([place(item, 0, 0, { pose, depth: 200 })], { thickness: 50.8 })).items[0]
+      expect(deep.sink).toBeCloseTo(50.8, 6)
+    }
   })
 
   it('upright bits sink deep enough for the lid to close', () => {
-    const ev = evaluate(layout([place('bit-SE1-2500-1000C', 0, 0)]))
+    // The default Type 105: the 1 in upcut stands 0.3 mm too tall for its lid, so use the 1/2 in one.
+    const ev = evaluate(layout([place('bit-SE1-2500-1250U', 0, 0)]))
     const e = ev.items[0]
     expect(e.above).toBeLessThanOrEqual(ev.lidRoom)
     expect(e.problems).toEqual([])
@@ -160,6 +304,28 @@ describe('systainer insert', () => {
     const ev = evaluate(layout([place('custom-box', 0, 0, { params: { w: 80, d: 40, h: 25 } }), place('thumb-notch', 40, 0)]))
     expect(ev.items[1].sink).toBeCloseTo(25, 3)
     expect(ev.items[1].problems).toEqual([])
+  })
+
+  it('applies Plan cut overrides to the cut file only, and drops ones that match the layout', () => {
+    const box = place('custom-box', 0, 0, { params: { w: 100, d: 60, h: 30 } })
+    const base = layout([box])
+    const ev = evaluate(base)
+    const plain = insertCuts(ev, base, 'mm')
+    const key = cutKey(box.uid, 0)
+    const pocketDepth = plain.find((c) => c.key === key)!.shape.cut.depth!
+    const l = layout([box], { cuts: { [key]: { type: 'inside', depth: 12 }, [OUTLINE_CUT]: { depth: ev.thickness } } })
+    // The layout's evaluation (what Design shows) is untouched.
+    expect(evaluate(l).pockets.map((p) => p.depth)).toEqual(ev.pockets.map((p) => p.depth))
+    const cuts = insertCuts(evaluate(l), l, 'mm')
+    const pocket = cuts.find((c) => c.key === key)!
+    expect(pocket.shape.cut).toMatchObject({ type: 'inside', depth: 12 })
+    expect(pocket.base).toMatchObject({ type: 'pocket', depth: pocketDepth })
+    expect(pocket.override).toEqual({ type: 'inside', depth: 12 })
+    // An override equal to the layout's own cut isn't a change.
+    expect(cuts[0].override).toBeUndefined()
+    expect(insertShapes(evaluate(l), l, 'mm')[1].cut).toMatchObject({ type: 'inside', depth: 12 })
+    // Overrides go with their item.
+    expect(liveCuts({ ...l, items: [] })).toEqual({ [OUTLINE_CUT]: { depth: ev.thickness } })
   })
 
   it('exports the outline as an outside cut and every pocket at its depth', () => {

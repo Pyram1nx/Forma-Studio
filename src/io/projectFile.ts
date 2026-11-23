@@ -12,6 +12,7 @@ import { isDesktop } from '../desktop/runtime'
 import { desktopPickOpen, desktopPickSave, desktopRead, desktopWrite, type DesktopFileHandle } from '../desktop/files'
 import { deleteDesign, getDesignData, listDesigns, saveDesign, setDesignWriteErrorHandler, type DesignSummary } from '../storage/designStore'
 import { scopedKey } from '../storage/space'
+import { TOOL_DESIGN_LABEL, toolOfFile } from '../features/toolDesigns'
 
 export const FILE_EXT = '.forma'
 /** Extensions of designs saved under earlier names. Still opened, never written. */
@@ -131,6 +132,8 @@ export function parseDoc(text: string): StudioDoc {
   } catch {
     throw new Error('Not a Forma Studio design file')
   }
+  const tool = toolOfFile(d)
+  if (tool) throw new Error(`This is a ${TOOL_DESIGN_LABEL[tool]} design. Open it from ${TOOL_DESIGN_LABEL[tool]}.`)
   if (!isObj(d) || (d.app !== 'FormaStudio' && d.app !== LEGACY_APP) || !Array.isArray(d.shapes)) throw new Error('Not a Forma Studio design file')
   if (finite(d.version) && d.version > 1) throw new Error('This design was made by a newer version of Forma Studio')
   const seen = new Set<string>()
@@ -202,38 +205,51 @@ const safeName = (n: string) => n.replace(/[\\/:*?"<>|]+/g, '-').trim() || 'desi
  * Save the design. With an existing handle it overwrites in place; otherwise it
  * asks where to save. Returns the handle (or null when downloaded).
  */
-export async function saveDoc(doc: StudioDoc, handle: DocHandle | null, saveAs = false): Promise<DocHandle | null> {
-  const data = serialize(doc)
+export function saveDoc(doc: StudioDoc, handle: DocHandle | null, saveAs = false): Promise<DocHandle | null> {
+  return saveTextFile(serialize(doc), doc.name, handle, saveAs)
+}
+
+/**
+ * Write a design file (a studio design, or a tool's). With an existing handle it overwrites in
+ * place; otherwise it asks where to save. Returns the handle (or null when downloaded).
+ */
+export async function saveTextFile(data: string, name: string, handle: DocHandle | null, saveAs = false): Promise<DocHandle | null> {
   if (isDesktop()) {
     const existing = !saveAs && handle && isDesktopHandle(handle) ? handle : null
-    const h = existing ?? (await desktopPickSave(safeName(doc.name) + FILE_EXT, FILE_EXT))
+    const h = existing ?? (await desktopPickSave(safeName(name) + FILE_EXT, FILE_EXT))
     await desktopWrite(h, data)
     return h
   }
   const existing = !saveAs && handle && !isDesktopHandle(handle) ? handle : null
   if (supportsFileSystemAccess()) {
-    const h = existing ?? (await w.showSaveFilePicker!({ suggestedName: safeName(doc.name) + FILE_EXT, types: pickerTypes }))
+    const h = existing ?? (await w.showSaveFilePicker!({ suggestedName: safeName(name) + FILE_EXT, types: pickerTypes }))
     const ws = await h.createWritable()
     await ws.write(new Blob([data], { type: MIME }))
     await ws.close()
     return h
   }
-  downloadBlob(new Blob([data], { type: MIME }), safeName(doc.name) + FILE_EXT)
+  downloadBlob(new Blob([data], { type: MIME }), safeName(name) + FILE_EXT)
   return null
 }
 
 export async function openDocFromComputer(): Promise<{ doc: StudioDoc; handle: DocHandle | null }> {
+  const { text, handle } = await openTextFile()
+  return { doc: parseDoc(text), handle }
+}
+
+/** Ask for a design file (a studio design, or a tool's) and read it. */
+export async function openTextFile(): Promise<{ text: string; handle: DocHandle | null }> {
   if (isDesktop()) {
     const h = await desktopPickOpen([FILE_EXT, ...LEGACY_FILE_EXTS].map((e) => e.slice(1)).concat('json'))
-    return { doc: parseDoc(await desktopRead(h)), handle: h }
+    return { text: await desktopRead(h), handle: h }
   }
   if (typeof w.showOpenFilePicker === 'function') {
     const [h] = await w.showOpenFilePicker({ types: pickerTypes, multiple: false })
     const f = await h.getFile()
-    return { doc: parseDoc(await f.text()), handle: h }
+    return { text: await f.text(), handle: h }
   }
   const f = await pickFile([FILE_EXT, ...LEGACY_FILE_EXTS].join(',') + ',.json,' + MIME)
-  return { doc: parseDoc(await f.text()), handle: null }
+  return { text: await f.text(), handle: null }
 }
 
 export function pickFile(accept: string): Promise<File> {

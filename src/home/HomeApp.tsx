@@ -15,6 +15,7 @@ import SettingsPage from './SettingsPage'
 const BitLibrary = lazy(() => import('../features/bitlibrary/BitLibrary'))
 const SystainersPage = lazy(() => import('./SystainersPage'))
 const JointsPage = lazy(() => import('./JointsPage'))
+const TracesPage = lazy(() => import('./TracesPage'))
 const TapeGenerator = lazy(() => import('../features/tape/TapeGenerator'))
 import { openDesignInStudio } from '../desktop/windows'
 import * as Ic from '../ui/icons'
@@ -22,7 +23,7 @@ import DesignPreview from '../ui/DesignPreview'
 import UpdatePrompt from '../desktop/UpdatePrompt'
 import '../styles/home.css'
 
-export type Page = 'designs' | 'systainers' | 'joints' | 'tape' | 'bits' | 'settings' | 'account'
+export type Page = 'designs' | 'systainers' | 'joints' | 'tape' | 'traces' | 'bits' | 'settings' | 'account'
 
 interface NavItem {
   page: Page
@@ -43,7 +44,13 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { page: 'tape', label: 'Tape generator', short: 'Tape', icon: <Ic.IconTape size={18} /> },
     ],
   },
-  { label: 'Library', items: [{ page: 'bits', label: 'Bits', icon: <Ic.IconBitLibrary size={18} /> }] },
+  {
+    label: 'Library',
+    items: [
+      { page: 'traces', label: 'Traces', icon: <Ic.IconTrace size={18} /> },
+      { page: 'bits', label: 'Bits', icon: <Ic.IconBitLibrary size={18} /> },
+    ],
+  },
   {
     label: 'You',
     items: [
@@ -221,6 +228,10 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
         ) : page === 'systainers' || page === 'joints' || page === 'tape' ? (
           <Suspense fallback={<LoadingDomino />}>
             {page === 'systainers' ? <SystainersPage units={units} /> : page === 'joints' ? <JointsPage units={units} /> : <TapeGenerator units={units} />}
+          </Suspense>
+        ) : page === 'traces' ? (
+          <Suspense fallback={<LoadingDomino />}>
+            <TracesPage units={units} />
           </Suspense>
         ) : page === 'bits' ? (
           <Suspense fallback={<LoadingDomino />}>

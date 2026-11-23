@@ -138,7 +138,23 @@ export function systainerGeometry(parts: Part[], size: SysSize): { name: string;
     geo.setAttribute('position', new THREE.BufferAttribute(p.positions, 3))
     geo.setIndex(new THREE.BufferAttribute(p.index, 1))
     if (p.name !== 'latch' && p.name !== 'latchCover') {
-      const g = toCreasedNormals(geo, CREASE)
+      // The reference CAD ships the hinge pin on the right post only. The lid's ears revolve on
+      // both posts' pins, so the missing left twin is mirrored here: the box is symmetric about
+      // x=0, so the copy is exact. Mirroring flips triangle handedness, so the winding is
+      // reversed back to outward before the crease normals derive from it.
+      let solid = geo
+      if (p.name === 'hingePin') {
+        const left = geo.clone()
+        left.scale(-1, 1, 1)
+        const idx = left.index!
+        for (let t = 0; t < idx.count; t += 3) {
+          const b = idx.getX(t + 1)
+          idx.setX(t + 1, idx.getX(t + 2))
+          idx.setX(t + 2, b)
+        }
+        solid = mergeGeometries([geo, left])!
+      }
+      const g = toCreasedNormals(solid, CREASE)
       // The hinge pin is pressed into the base's posts (the lid's ears revolve on it), so it is
       // static — but each size's posts sit higher.
       if (p.name === 'hingePin') g.translate(0, 0, dz)

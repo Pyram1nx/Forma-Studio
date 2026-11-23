@@ -1,6 +1,6 @@
-// Full-screen "Systainer Insert" dialog: drag Shaper gear from the catalogue into a Festool T-Loc
+// Full-screen "Systainer Insert" dialog: drag Shaper gear from the gear library into a Festool T-Loc
 // Systainer, flip and turn it, and add the foam insert (outline + pockets) to the design.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import type { ImportPayload, StudioDoc, Units } from '../../model/types'
 import { fmtLen } from '../../model/factory'
 import { uid } from '../../model/ids'
@@ -8,42 +8,152 @@ import { exportSVG } from '../../io/svgExport'
 import { offsetContours } from '../../geometry/offset'
 import { pointInContours } from '../../geometry/transform'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../../storage/space'
-import { IconClose, IconDelete, IconDownload, IconDuplicate, IconEye, IconRedo, IconShapes, IconUndo } from '../../ui/icons'
+import { importSVGFile } from '../../io/svgImport'
+import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconImportFile, IconRedo, IconReviewMode, IconShapes, IconTrace, IconUnits, IconUndo } from '../../ui/icons'
 import { NumField } from '../../editor/Panels'
 import { Field } from '../carve3d/fields'
-import { CATEGORIES, getItem, ITEMS, itemParams, type CategoryId, type ItemDef } from './catalog'
-import { CUTTING_BITS, defaultLayout, depthRange, fillThickness, SHAPER_FOAM, evaluate, insertShapes, placedDepth, posed, type Fit, type Layout, type Placed } from './layout'
+import { getItem, itemParams, type CategoryId, type ItemDef } from './catalog'
+import { defaultLayout, depthRange, fillThickness, insertCuts, liveCuts, liveOverride, SHAPER_FOAM, evaluate, insertShapes, placedDepth, posed, type CutOverride, type Fit, type Layout, type Placed, type PlacedEval } from './layout'
 import { baseDepth, insertOutline, SYS_SIZES, sysSpec, type SysSize } from './systainerModel'
 import SystainerViewer, { type ViewerHandle, type ViewMode } from './SystainerViewer'
-import { itemThumb } from './thumbs'
+import SystainerPlan from './SystainerPlan'
+import LineBitField from './LineBitField'
+import { CutPropertiesPanel, PlanChangeWarning, PlanSettingsPanel, type CutPatch } from './SystainerPlanPanel'
+import SystainerLibrary from './SystainerLibrary'
+import { HoverButton } from '../../ui/HoverButton'
+import { registerTraced, TRACE_TILE, tracedFromResult, type TracedShape } from './traced'
+import { registerSvg, SVG_TILE, svgItemsFromImport, type SvgShape } from './svgItems'
+import type { TraceResult } from '../paper/TraceMode'
+import { hasModelMesh, isUploaded, MODEL_ACCEPT, readUploadedModel, registerModel, UPLOAD_TILE, type UploadedModel } from './uploaded'
+import { getModels, pruneModels, putModel } from './modelStore'
+import { listToolDesigns } from '../toolDesigns'
 import '../carve3d/carve3d.css'
 import './systainer.css'
+
+/** The studio's own Trace flow, shared: opens on the trace library (see paper/TraceLibrary.tsx). Loaded only when it is opened. */
+const TraceHub = lazy(() => import('../paper/TraceLibrary'))
 
 export interface SystainerDialogProps {
   units: Units
   onClose: () => void
   onImport: (p: ImportPayload) => void
+  /** The Design settings' Units switch: the pick re-labels this tool and moves the design it lands in. */
+  onUnitsChange: (u: Units) => void
+  /**
+   * The saved design's layout JSON to open (null = a new design). Left out, the dialog keeps its
+   * single autosaved layout, as before saved designs.
+   */
+  saved?: string | null
+  /** Called with the layout JSON on every change (instead of the single autosave). */
+  onSave?: (raw: string) => void
+  /** The Forma logo that opens the app menu, for the top left corner (ui/LogoMenuButton). */
+  menuButton?: ReactNode
 }
 
 const STORE_KEY = SYNCED_SETTINGS.systainer
+const SVG_ACCEPT = '.svg,image/svg+xml'
+/** Each left-rail button's rung in Studio's ladder (app.css .ladder): its stagger as the rail hides. */
+const rung = (i: number) => ({ '--i': i }) as CSSProperties
+
+/**
+ * Studio's three modes, for the insert: Design places the gear, Plan sets how it is cut (cutter,
+ * fit, depths), Review checks the cut file and adds it to the design.
+ */
+type Step = 'design' | 'plan' | 'review'
+const STEPS: { id: Step; label: string; icon: ReactNode }[] = [
+  { id: 'design', label: 'Design', icon: <IconDesignMode /> },
+  {
+    id: 'plan',
+    label: 'Plan',
+    // Studio's Plan tab mark (editor/Chrome.tsx): a dashed cut path.
+    icon: (
+      <svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} strokeDasharray="2 3" strokeLinecap="round" aria-hidden>
+        <circle cx="10" cy="10" r="9" />
+      </svg>
+    ),
+  },
+  { id: 'review', label: 'Review', icon: <IconReviewMode /> },
+]
+
+/** Studio's settings popover row (editor/Chrome.tsx): icon, label and the control it works. */
+function SettingsRow(p: { icon: ReactNode; label: string; children: ReactNode }) {
+  return (
+    <div className="settings-pop__row">
+      {p.icon}
+      <span className="settings-pop__label">{p.label}</span>
+      {p.children}
+    </div>
+  )
+}
+
+/** Studio's in / mm segmented control (editor/Chrome.tsx UnitsSeg), wired to this tool's units. */
+function UnitsSeg({ units, onChange }: { units: Units; onChange: (u: Units) => void }) {
+  return (
+    <div className="ss-seg ss-seg--units" role="group" aria-label="Units">
+      <button type="button" aria-pressed={units === 'in'} className={units === 'in' ? 'is-active' : ''} onClick={() => onChange('in')}>
+        in
+      </button>
+      <button type="button" aria-pressed={units === 'mm'} className={units === 'mm' ? 'is-active' : ''} onClick={() => onChange('mm')}>
+        mm
+      </button>
+    </div>
+  )
+}
 
 /** A fresh random spin for each roll of a newly placed tape item (see ItemDef.randomSpin). */
 const newSpinSeed = () => Math.floor(Math.random() * 0x7fffffff)
 
-function loadSaved(): Layout | null {
+/** Uploaded models a saved design still uses: pruning keeps them. */
+function modelsInSavedDesigns(): string[] {
+  const ids: string[] = []
+  for (const raw of [...listToolDesigns('systainer').map((d) => d.data), readScoped(STORE_KEY)]) {
+    try {
+      const l = JSON.parse(raw ?? 'null') as { models?: unknown } | null
+      if (Array.isArray(l?.models)) for (const m of l.models) if (typeof m?.id === 'string') ids.push(m.id)
+    } catch {
+      /* not a layout: nothing it keeps */
+    }
+  }
+  return ids
+}
+
+function loadSaved(raw: string | null): Layout | null {
   try {
-    const raw = readScoped(STORE_KEY)
     if (!raw) return null
     const l = JSON.parse(raw) as Layout
     if (!Array.isArray(l.items) || !SYS_SIZES.some((s) => s.size === l.size)) return null
+    // Traced outlines first, so the items they back are found below.
+    const traced = Array.isArray(l.traced) ? l.traced.filter((t: TracedShape) => t && typeof t.id === 'string' && Array.isArray(t.contours)) : []
+    registerTraced(traced)
+    // Imported SVG shapes likewise (their contours carry everything their items need).
+    const svgShapes = Array.isArray(l.svgShapes)
+      ? l.svgShapes.filter((t: SvgShape) => t && typeof t.id === 'string' && Array.isArray(t.contours) && typeof t.cutType === 'string' && (t.depth == null || typeof t.depth === 'number'))
+      : []
+    registerSvg(svgShapes)
     // "Snug" was the old name for the no-clearance fit. Its semantics are now Standard:
     // the source SVG outline, with no added offset.
     const fit: Fit = l.fit === 'roomy' || l.fit === 'loose' ? l.fit : 'standard'
-    return { ...defaultLayout(), ...l, fit, items: l.items.filter((i) => getItem(i.item)) }
+    const models = Array.isArray(l.models) ? l.models.filter((m: UploadedModel) => m && typeof m.id === 'string' && m.natural > 0) : []
+    // Uploaded models' meshes load from IndexedDB after this (see the dialog), so their items stay.
+    return { ...defaultLayout(), ...l, fit, traced, svgShapes, models, items: l.items.filter((i) => getItem(i.item) || isUploaded(i.item)) }
   } catch {
     return null
   }
 }
+
+/** The layout as saved: only the traced outlines, SVG shapes and models some item still uses (undo keeps the rest in memory). */
+function forSaving(l: Layout): Layout {
+  const used = new Set(l.items.map((i) => i.item))
+  const traced = (l.traced ?? []).filter((t) => used.has(t.id))
+  const svgShapes = (l.svgShapes ?? []).filter((t) => used.has(t.id))
+  const models = (l.models ?? []).filter((m) => used.has(m.id))
+  const cuts = liveCuts(l)
+  const { traced: _t, svgShapes: _s, models: _m, cuts: _c, ...rest } = l
+  return { ...rest, ...(traced.length && { traced }), ...(svgShapes.length && { svgShapes }), ...(models.length && { models }), ...(cuts && { cuts }) }
+}
+
+/** The next free number for a traced item's name ("Traced 3"). */
+const nextTracedNumber = (l: Layout) => Math.max(0, ...(l.traced ?? []).map((t) => Number(/(\d+)$/.exec(t.name)?.[1] ?? 0))) + 1
 
 /** Keep a dragged item's centre over the insert. */
 const clampX = (x: number) => Math.min(192, Math.max(-192, x))
@@ -98,7 +208,11 @@ function SvgPreview({ layout, units }: { layout: Layout; units: Units }) {
   // A data URL: nothing to revoke (a blob URL would die in StrictMode's effect replay).
   const url = useMemo(() => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg), [svg])
   const ev = useMemo(() => evaluate(layout), [layout])
-  const depths = [...new Set(ev.pockets.map((p) => +p.depth.toFixed(2)))].sort((a, b) => a - b)
+  // From the cut file itself, so Plan's changes show here too.
+  const cuts = useMemo(() => insertCuts(ev, layout, units), [ev, layout, units])
+  const outline = cuts[0].shape.cut
+  const depths = [...new Set(cuts.slice(1).map((c) => +(c.shape.cut.depth ?? 0).toFixed(2)))].sort((a, b) => a - b)
+  const changed = cuts.filter((c) => c.override).length
   const L = (mm: number) => fmtLen(mm, units)
   return (
     <div className="sys-svg">
@@ -106,8 +220,9 @@ function SvgPreview({ layout, units }: { layout: Layout; units: Units }) {
         <img src={url} alt="Insert SVG preview" className="sys-svg__img" draggable={false} />
       </div>
       <div className="sys-svg__legend">
-        <span className="sys-key sys-key--outside" /> Outside cut, {L(ev.thickness)} deep
+        <span className="sys-key sys-key--outside" /> Outline, {L(outline.depth ?? 0)} deep
         <span className="sys-key sys-key--pocket" /> Pockets{depths.length ? `: ${depths.map(L).join(', ')}` : ''}
+        {changed > 0 && <span className="sys-badge-warn"> · {changed} changed in Plan</span>}
         <a className="ss-btn sys-svg__dl" href={url} download={`systainer-insert-${sysSpec(layout.size).name.replace(' ', '')}.svg`}>
           <IconDownload size={18} /> Download SVG
         </a>
@@ -116,32 +231,14 @@ function SvgPreview({ layout, units }: { layout: Layout; units: Units }) {
   )
 }
 
-function Tile({ def, onPointerDown, onAdd, onWarm }: { def: ItemDef; onPointerDown: (e: RPointerEvent, def: ItemDef) => void; onAdd: (def: ItemDef) => void; onWarm: (def: ItemDef) => void }) {
-  const [src, setSrc] = useState<string>('')
-  useEffect(() => {
-    // Render after paint so opening the dialog stays snappy.
-    const t = setTimeout(() => setSrc(itemThumb(def)), 0)
-    return () => clearTimeout(t)
-  }, [def])
-  return (
-    <button
-      type="button"
-      className="sys-tile"
-      title={`${def.name} — drag into the Systainer, or click to add`}
-      onPointerEnter={() => onWarm(def)}
-      onPointerDown={(e) => onPointerDown(e, def)}
-      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onAdd(def))}
-    >
-      <span className="sys-tile__img">{src && <img src={src} alt="" draggable={false} />}</span>
-      <span className="sys-tile__label">{def.short}</span>
-    </button>
-  )
-}
-
-export default function SystainerDialog({ units, onClose }: SystainerDialogProps) {
-  const [layout, setLayout] = useState<Layout>(() => loadSaved() ?? defaultLayout())
-  const [selected, setSelected] = useState<string | null>(null)
-  const [view, setView] = useState<ViewMode | 'svg'>('3d')
+export default function SystainerDialog({ units, onUnitsChange, onClose, onImport, saved, onSave, menuButton }: SystainerDialogProps) {
+  const [layout, setLayout] = useState<Layout>(() => loadSaved(saved === undefined ? readScoped(STORE_KEY) : saved) ?? defaultLayout())
+  /** The selected items, the latest picked last. Shift-click adds to it; only selected gear drags. */
+  const [selected, setSelected] = useState<string[]>([])
+  const [step, setStep] = useState<Step>('design')
+  /** Studio's Design settings (the chevron on the selected Design tab) is open. */
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [view, setView] = useState<ViewMode>('3d')
   const [lidOpen, setLidOpen] = useState(true)
   const [xray, setXray] = useState(false)
   /** The placed gear shown; hidden, only the foam and its cutouts show. */
@@ -151,6 +248,45 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
   /** The depth slider shows only while Depth is toggled on. */
   const [depthOn, setDepthOn] = useState(false)
   const [cat, setCat] = useState<CategoryId>('origin')
+  /** The gear library (Studio's Make Shape popover, opened from the rail's Add Gear) is open. */
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  /** Plan: the cuts selected on the sheet, by cut key. */
+  const [planSel, setPlanSel] = useState<string[]>([])
+  /** Plan: every cut's tool band and path shows, not only the selection's (Studio's Cut Path Display). */
+  const [cutAll, setCutAll] = useState(false)
+  /** A Plan change to the cut file, waiting on the warning's answer. */
+  const [pendingCut, setPendingCut] = useState<Layout | null>(null)
+  /** "Change cut" was answered while the dialog has been open: later Plan changes go straight in. */
+  const cutWarned = useRef(false)
+  /** The shared Trace flow is open over the insert, scanning a drawing to cut. */
+  const [tracing, setTracing] = useState(false)
+  /** Where the Trace tile was dropped: the traced drawing is centred there (null: on the insert). */
+  const traceAt = useRef<{ x: number; y: number } | null>(null)
+  const openTrace = (at: { x: number; y: number } | null) => {
+    traceAt.current = at
+    setTracing(true)
+  }
+  /** Bumped as uploaded models' meshes arrive from storage, so the insert is evaluated again with them. */
+  const [modelsVersion, setModelsVersion] = useState(0)
+  /** Storage has been read: an uploaded item still without a mesh isn't on this device. */
+  const [modelsLoaded, setModelsLoaded] = useState(false)
+  /** A file is being dragged over the page: the drop overlay shows. */
+  const [fileOver, setFileOver] = useState(false)
+  /** Reading an imported file, or why it couldn't be added. */
+  const [modelNote, setModelNote] = useState<{ text: string; error?: boolean } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  /** Where the import tile (3D model, SVG) was dropped (null: a free spot). */
+  const importAt = useRef<{ x: number; y: number } | null>(null)
+  /** Models added in this session: never pruned from storage while it is open. */
+  const addedModels = useRef(new Set<string>())
+  /** The 3D model and Import SVG tiles share one picker, offering only their kind of file; the file's extension decides how it is read. */
+  const openUpload = (at: { x: number; y: number } | null, kind: 'svg' | 'model') => {
+    importAt.current = at
+    const input = fileRef.current
+    if (!input) return
+    input.accept = kind === 'svg' ? SVG_ACCEPT : MODEL_ACCEPT
+    input.click()
+  }
   const past = useRef<Layout[]>([])
   const future = useRef<Layout[]>([])
   const dragBase = useRef<Layout | null>(null)
@@ -160,6 +296,10 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
   const viewer = useRef<ViewerHandle>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const layoutRef = useRef(layout)
+  const onSaveRef = useRef(onSave)
+  useLayoutEffect(() => {
+    onSaveRef.current = onSave
+  })
   useLayoutEffect(() => {
     layoutRef.current = layout
   }, [layout])
@@ -169,13 +309,46 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
     setLayout(next)
   }
 
-  const ev = useMemo(() => evaluate(layout), [layout])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ev = useMemo(() => evaluate(layout), [layout, modelsVersion])
   const L = (mm: number) => fmtLen(mm, units)
+  /** The cut file as Add to design exports it, Plan's changes applied. */
+  const cuts = useMemo(() => insertCuts(ev, layout, units), [ev, layout, units])
+  const cutsRef = useRef(cuts)
+  cutsRef.current = cuts
+  const changedCuts = cuts.filter((c) => c.override).length
+
+  // Uploaded models: their meshes come from IndexedDB once the dialog opens; models nothing uses
+  // any more are dropped from storage then (never one added since).
+  useEffect(() => {
+    let live = true
+    const l = layoutRef.current
+    const used = new Set(l.items.map((i) => i.item))
+    const wanted = (l.models ?? []).filter((m) => used.has(m.id) && !hasModelMesh(m.id))
+    void (async () => {
+      try {
+        const stored = await getModels(wanted.map((m) => m.id))
+        for (const s of stored) {
+          const m = wanted.find((w) => w.id === s.id)
+          if (m) registerModel(m, s.positions)
+        }
+        if (live && stored.length) setModelsVersion((v) => v + 1)
+        await pruneModels(new Set([...used, ...addedModels.current, ...modelsInSavedDesigns()]))
+      } catch {
+        /* no IndexedDB: uploaded models only last the session */
+      }
+      if (live) setModelsLoaded(true)
+    })()
+    return () => {
+      live = false
+    }
+  }, [])
 
   useEffect(() => {
     // Storage full or blocked: the layout just isn't remembered.
-    const next = JSON.stringify(layout)
-    if (readScoped(STORE_KEY) !== next) writeScoped(STORE_KEY, next)
+    const next = JSON.stringify(forSaving(layout))
+    if (onSaveRef.current) onSaveRef.current(next)
+    else if (readScoped(STORE_KEY) !== next) writeScoped(STORE_KEY, next)
   }, [layout])
 
   /** Apply a change as one undo step. */
@@ -216,14 +389,40 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const patchItem = useCallback(
-    (id: string, patch: Partial<Placed>, mode: 'commit' | 'live' | 'end' = 'commit') => {
+  /** Patch several items as one change. */
+  const patchItems = useCallback(
+    (patches: Record<string, Partial<Placed>>, mode: 'commit' | 'live' | 'end' = 'commit') => {
       const cur = layoutRef.current
-      const next = { ...cur, items: cur.items.map((i) => (i.uid === id ? { ...i, ...patch } : i)) }
+      const next = { ...cur, items: cur.items.map((i) => (patches[i.uid] ? { ...i, ...patches[i.uid] } : i)) }
       if (mode === 'commit') commit(next)
       else live(next, mode === 'end')
     },
     [commit, live],
+  )
+  const patchItem = useCallback(
+    (id: string, patch: Partial<Placed>, mode: 'commit' | 'live' | 'end' = 'commit') => patchItems({ [id]: patch }, mode),
+    [patchItems],
+  )
+  /**
+   * Move the items `ids` together so `lead` lands at x, y (clamped). The whole group stops at the
+   * walls, so the items keep their places relative to each other.
+   */
+  const moveItems = useCallback(
+    (ids: readonly string[], lead: string, x: number, y: number, mode: 'commit' | 'live' | 'end' = 'commit') => {
+      const cur = layoutRef.current
+      const it = cur.items.find((i) => i.uid === lead)
+      const group = cur.items.filter((i) => i.uid === lead || ids.includes(i.uid))
+      if (!it) return
+      // The shift every item allows: from the lowest wall to the highest, per axis.
+      const span = (vs: number[], clamp: (v: number) => number) => [Math.max(...vs.map((v) => clamp(-Infinity) - v)), Math.min(...vs.map((v) => clamp(Infinity) - v))]
+      const [x0, x1] = span(group.map((g) => g.x), clampX)
+      const [y0, y1] = span(group.map((g) => g.y), clampY)
+      const dx = Math.min(Math.max(x1, 0), Math.max(Math.min(x0, 0), x - it.x))
+      const dy = Math.min(Math.max(y1, 0), Math.max(Math.min(y0, 0), y - it.y))
+      const r = (v: number) => Math.round(v * 1e4) / 1e4
+      patchItems(Object.fromEntries(group.map((g) => [g.uid, { x: r(g.x + dx), y: r(g.y + dy) }])), mode)
+    },
+    [patchItems],
   )
   const setLayoutField = (patch: Partial<Layout>) => commit({ ...layoutRef.current, ...patch })
 
@@ -243,98 +442,322 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
       const cur = layoutRef.current
       const item = from ?? makePlaced(def, at ?? freeSpot(cur, def))
       commit({ ...cur, items: [...cur.items, item] })
-      setSelected(item.uid)
+      setSelected([item.uid])
     },
     [commit],
   )
-  const removeItem = useCallback(
-    (id: string) => {
+  /**
+   * Trace confirmed: each separate outline in the drawing becomes a traced item, laid out as it
+   * was drawn and centred where the Trace tile was dropped (or on the insert), in one undo step.
+   * A message keeps Trace open instead.
+   */
+  const addTraced = (r: TraceResult): string | void => {
+    const cur = layoutRef.current
+    const made = tracedFromResult(r, nextTracedNumber(cur), () => uid('tr'))
+    if (!made.length)
+      return r.mode === 'centerline'
+        ? 'No closed outline to cut: join up the drawn line, or switch the display to Shape shifted.'
+        : 'Nothing in this trace makes a closed outline to cut.'
+    registerTraced(made.map((m) => m.shape))
+    const o = traceAt.current ?? { x: 0, y: 0 }
+    const items = made.map((m) => makePlaced(getItem(m.shape.id)!, { x: clampX(o.x + m.at.x), y: clampY(o.y + m.at.y) }))
+    commit({ ...cur, traced: [...(cur.traced ?? []), ...made.map((m) => m.shape)], items: [...cur.items, ...items] })
+    // Everything traced is picked together, so it moves (and sinks) as one until clicked apart.
+    setSelected(items.map((i) => i.uid))
+  }
+  /** A model file chosen or dropped: it becomes an item at `at` (or a free spot), in one undo step. */
+  const addModelFile = async (file: File, at: { x: number; y: number } | null) => {
+    setModelNote({ text: `Loading ${file.name}…` })
+    try {
+      const { model, positions } = await readUploadedModel(file, () => uid('md'))
+      registerModel(model, positions)
+      addedModels.current.add(model.id)
+      let stored = true
+      try {
+        await putModel({ id: model.id, name: model.name, positions })
+      } catch {
+        stored = false
+      }
+      const def = getItem(model.id)!
       const cur = layoutRef.current
-      commit({ ...cur, items: cur.items.filter((i) => i.uid !== id) })
-      setSelected((s) => (s === id ? null : s))
+      const item = makePlaced(def, at ? { x: clampX(at.x), y: clampY(at.y) } : freeSpot(cur, def))
+      commit({ ...cur, models: [...(cur.models ?? []), model], items: [...cur.items, item] })
+      setSelected([item.uid])
+      setModelNote(stored ? null : { text: 'Added, but this browser couldn’t store the model: it will be gone after a reload.', error: true })
+    } catch (err) {
+      setModelNote({ text: err instanceof Error && err.message ? err.message : 'Couldn’t read that model. Use STL, OBJ, GLB or GLTF.', error: true })
+    }
+  }
+  /**
+   * An SVG file chosen or dropped: every cut shape in it becomes an item, as drawn and centred on
+   * `at` (or the insert), in one undo step. The note says what could not come in as pockets.
+   */
+  const addSvgFile = async (file: File, at: { x: number; y: number } | null) => {
+    setModelNote({ text: `Reading ${file.name}…` })
+    try {
+      const { made, note } = svgItemsFromImport(await importSVGFile(file), () => uid('sv'))
+      if (!made.length) {
+        setModelNote({ text: note ?? 'No shapes were found in this file.', error: true })
+        return
+      }
+      registerSvg(made.map((m) => m.shape))
+      const cur = layoutRef.current
+      const o = at ?? { x: 0, y: 0 }
+      const items = made.map((m) => makePlaced(getItem(m.shape.id)!, { x: clampX(o.x + m.at.x), y: clampY(o.y + m.at.y) }))
+      commit({ ...cur, svgShapes: [...(cur.svgShapes ?? []), ...made.map((m) => m.shape)], items: [...cur.items, ...items] })
+      // Every shape from the file is picked together, as it was drawn.
+      setSelected(items.map((i) => i.uid))
+      setModelNote(note ? { text: note } : null)
+    } catch (err) {
+      setModelNote({ text: 'Import failed: ' + (err instanceof Error && err.message ? err.message : 'couldn’t read that SVG.'), error: true })
+    }
+  }
+  // A file dragged anywhere over the page: the whole page tones down under "Drop a 3D model or an
+  // SVG", and the drop is taken wherever it lands — where it was dropped over the Systainer, else
+  // in a free spot. Trace handles its own drops (photos) while it is open.
+  const addModelFileRef = useRef(addModelFile)
+  addModelFileRef.current = addModelFile
+  const addSvgFileRef = useRef(addSvgFile)
+  addSvgFileRef.current = addSvgFile
+  useEffect(() => {
+    if (tracing) return
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    // dragenter / dragleave fire for every element crossed: count them to know when it left the page.
+    let depth = 0
+    const enter = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth++
+      setFileOver(true)
+    }
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      // Without this the browser would open the file itself.
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      setFileOver(true)
+    }
+    const leave = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth = Math.max(0, depth - 1)
+      if (depth === 0 || !e.relatedTarget) setFileOver(false)
+    }
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth = 0
+      setFileOver(false)
+      const f = e.dataTransfer?.files[0]
+      if (!f) return
+      const at = viewer.current?.pick(e.clientX, e.clientY) ?? null
+      if (/\.svg$/i.test(f.name)) void addSvgFileRef.current(f, at)
+      else void addModelFileRef.current(f, at)
+    }
+    window.addEventListener('dragenter', enter)
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragenter', enter)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+      setFileOver(false)
+    }
+  }, [tracing])
+
+  const removeItems = useCallback(
+    (ids: readonly string[]) => {
+      const cur = layoutRef.current
+      commit({ ...cur, items: cur.items.filter((i) => !ids.includes(i.uid)) })
+      setSelected((s) => s.filter((u) => !ids.includes(u)))
     },
     [commit],
   )
+  /** Copies of the items, selected in their place: several keep one shared offset, so they stay laid out as they were. */
   const duplicate = useCallback(
-    (id: string) => {
+    (ids: readonly string[]) => {
       const cur = layoutRef.current
-      const src = cur.items.find((i) => i.uid === id)
-      const def = src && getItem(src.item)
-      if (!src || !def) return
-      const p = posed(def, src.pose, itemParams(def, src.params))
-      const copy = {
+      const srcs = cur.items.filter((i) => ids.includes(i.uid) && getItem(i.item))
+      if (!srcs.length) return
+      const sizes = srcs.map((src) => {
+        const def = getItem(src.item)!
+        return posed(def, src.pose, itemParams(def, src.params))
+      })
+      const ox = Math.min(40, Math.max(...sizes.map((p) => p.w * 0.5 + 8)))
+      const oy = Math.min(40, Math.max(...sizes.map((p) => p.d * 0.5 + 8)))
+      const copies = srcs.map((src) => ({
         ...src,
         uid: uid('it'),
-        x: src.x + Math.min(40, p.w * 0.5 + 8),
-        y: src.y - Math.min(40, p.d * 0.5 + 8),
-        ...(def.randomSpin && { spinSeed: newSpinSeed() }),
-      }
-      commit({ ...cur, items: [...cur.items, copy] })
-      setSelected(copy.uid)
+        x: src.x + ox,
+        y: src.y - oy,
+        ...(getItem(src.item)!.randomSpin && { spinSeed: newSpinSeed() }),
+      }))
+      commit({ ...cur, items: [...cur.items, ...copies] })
+      setSelected(copies.map((c) => c.uid))
     },
     [commit],
   )
-  const flip = useCallback(
-    (id: string, to?: number) => {
-      const it = layoutRef.current.items.find((i) => i.uid === id)
-      const def = it && getItem(it.item)
-      if (!it || !def || def.poses.length < 2) return
-      patchItem(id, { pose: to ?? (it.pose + 1) % def.poses.length, depth: null })
+  /** The bit that cuts these items' on-line cuts: its diameter (the kerf) and, when picked from the library, its id. */
+  const setLineBit = useCallback(
+    (ids: readonly string[], dia: number, bitId: string | undefined) => {
+      const patches: Record<string, Partial<Placed>> = {}
+      for (const it of layoutRef.current.items) {
+        const def = ids.includes(it.uid) && getItem(it.item)
+        if (def && def.onLine) patches[it.uid] = { params: { ...itemParams(def, it.params), bit: dia }, lineBit: bitId }
+      }
+      if (Object.keys(patches).length) patchItems(patches)
     },
-    [patchItem],
+    [patchItems],
   )
-  const rotateBy = useCallback(
-    (id: string, deg: number) => {
-      const it = layoutRef.current.items.find((i) => i.uid === id)
-      if (it) patchItem(id, { rot: norm(it.rot + deg) })
+  /** Each item to its next orientation (or pose `to`); items with only one are left. */
+  const flip = useCallback(
+    (ids: readonly string[], to?: number) => {
+      const patches: Record<string, Partial<Placed>> = {}
+      for (const it of layoutRef.current.items) {
+        const def = ids.includes(it.uid) && getItem(it.item)
+        if (def && def.poses.length > 1) patches[it.uid] = { pose: to ?? (it.pose + 1) % def.poses.length, depth: null }
+      }
+      if (Object.keys(patches).length) patchItems(patches)
     },
-    [patchItem],
+    [patchItems],
+  )
+  /** Turn each item about its own centre. */
+  const rotateBy = useCallback(
+    (ids: readonly string[], deg: number) => {
+      const patches = Object.fromEntries(layoutRef.current.items.filter((i) => ids.includes(i.uid)).map((i) => [i.uid, { rot: norm(i.rot + deg) }]))
+      if (Object.keys(patches).length) patchItems(patches)
+    },
+    [patchItems],
   )
   /** New sizes for an item. Notches and cutouts keep a custom depth; an object keeps it unless its height changed. */
   const setParams = useCallback(
-    (id: string, params: Record<string, number>, mode: 'commit' | 'live' | 'end' = 'commit') => {
+    (id: string, params: Record<string, number>, mode: 'commit' | 'live' | 'end' = 'commit', at?: { x: number; y: number }) => {
       const it = layoutRef.current.items.find((i) => i.uid === id)
       const def = it && getItem(it.item)
       if (!it || !def) return
       const keep = def.notch || def.cutout || Math.abs(posed(def, it.pose, itemParams(def, it.params)).height - posed(def, it.pose, itemParams(def, params)).height) < 1e-6
-      patchItem(id, keep ? { params } : { params, depth: null }, mode)
+      // A handle resize moves the centre too (in the same step), so the opposite corner holds.
+      patchItem(id, { params, ...(!keep && { depth: null }), ...at }, mode)
     },
     [patchItem],
   )
   /** The toolbar's depth slider while a pointer holds it (one undo step per drag). */
-  const depthSlide = useRef<{ uid: string; changed: boolean } | null>(null)
+  const depthSlide = useRef<{ uids: string[]; changed: boolean } | null>(null)
   const endDepthSlide = useCallback(() => {
     const s = depthSlide.current
     depthSlide.current = null
-    const it = s?.changed && layoutRef.current.items.find((i) => i.uid === s.uid)
-    if (it) patchItem(it.uid, { depth: it.depth }, 'end')
-  }, [patchItem])
+    if (!s?.changed) return
+    const items = layoutRef.current.items.filter((i) => s.uids.includes(i.uid))
+    if (items.length) patchItems(Object.fromEntries(items.map((i) => [i.uid, { depth: i.depth }])), 'end')
+  }, [patchItems])
+
+  /**
+   * Plan's change to the selected cuts. One that makes the cut file differ from the layout asks
+   * first (once while the dialog is open): Design's views won't show it.
+   */
+  const patchCuts = (keys: string[], patch: CutPatch) => {
+    const cur = layoutRef.current
+    const next: Record<string, CutOverride> = { ...(cur.cuts ?? {}) }
+    let diverges = false
+    for (const c of cutsRef.current) {
+      if (!keys.includes(c.key)) continue
+      const o: CutOverride = { ...next[c.key] }
+      if (patch.type !== undefined) o.type = patch.type
+      if (patch.depth !== undefined) o.depth = Math.round((typeof patch.depth === 'function' ? patch.depth(c.shape.cut.depth ?? 0) : patch.depth) * 100) / 100
+      if (patch.offset !== undefined) o.offset = patch.offset
+      const changed = liveOverride(o, c.base)
+      if (changed) next[c.key] = changed
+      else delete next[c.key]
+      if (changed && JSON.stringify(changed) !== JSON.stringify(c.override ?? null)) diverges = true
+    }
+    const l = { ...cur, cuts: Object.keys(next).length ? next : undefined }
+    if (diverges && !cutWarned.current) setPendingCut(l)
+    else commit(l)
+  }
+  /** Put cuts back as the layout gives them. */
+  const resetCuts = (keys: string[]) => {
+    const cur = layoutRef.current
+    const next = Object.fromEntries(Object.entries(cur.cuts ?? {}).filter(([k]) => !keys.includes(k)))
+    commit({ ...cur, cuts: Object.keys(next).length ? next : undefined })
+  }
+
+  /** Switch step. Review shows the cut file, so nothing stays selected; only Design turns the gear. */
+  const goStep = useCallback((s: Step) => {
+    setStep(s)
+    if (s !== 'design') setSettingsOpen(false)
+    if (s === 'review') {
+      setSelected([])
+      setPlanSel([])
+    }
+    if (s !== 'design') setRingOn(false)
+  }, [])
+
+  /** Review's Add to design: the insert, as the SVG preview shows it, goes to the studio as one group. */
+  const addToDesign = () => {
+    const cur = layoutRef.current
+    onImport({ group: { name: `Systainer insert – ${sysSpec(cur.size).name}` }, shapes: insertShapes(evaluate(cur), cur, units) })
+    onClose()
+  }
 
   // Keyboard: captured ahead of the editor so Escape clears the selection before closing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Trace has the keyboard while it is open.
+      if (tracing) return
+      // The Plan warning holds the keyboard while it asks: Escape cancels it.
+      if (pendingCut) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          setPendingCut(null)
+        }
+        return
+      }
+      // The gear library holds Escape, even from its search box: it closes the library.
+      if (libraryOpen && e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setLibraryOpen(false)
+        return
+      }
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
       const mod = e.metaKey || e.ctrlKey
       const k = e.key.toLowerCase()
-      const sel = selected
+      // The settings popover holds Escape (as in Studio): it closes the popover, not the dialog.
+      if (settingsOpen && k === 'escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setSettingsOpen(false)
+        return
+      }
+      // Items gone since they were picked (undone, say) no longer count.
+      const sel = selected.filter((u) => layoutRef.current.items.some((i) => i.uid === u))
+      const has = sel.length > 0
+      const design = step === 'design'
       let handled = true
       if (mod && k === 'z') {
         if (e.shiftKey) redo()
         else undo()
       } else if (mod && k === 'y') redo()
-      else if (mod && k === 'd' && sel) duplicate(sel)
+      else if (mod && k === 'd' && has && design) duplicate(sel)
+      else if (mod && k === 'a' && step === 'plan') setPlanSel(cutsRef.current.map((c) => c.key))
       else if (mod) handled = false
+      else if (k === 'escape' && step === 'plan' && planSel.length) setPlanSel([])
       else if (k === 'escape') {
-        if (sel) setSelected(null)
+        if (has) setSelected([])
         else onClose()
-      } else if ((k === 'delete' || k === 'backspace') && sel) removeItem(sel)
-      else if (k === 'r' && sel) rotateBy(sel, e.shiftKey ? 90 : -90)
-      else if (k === 'f' && sel) flip(sel)
-      else if (k.startsWith('arrow') && sel) {
-        const it = layoutRef.current.items.find((i) => i.uid === sel)
+      } else if (k === '1' || k === '2' || k === '3') goStep(k === '1' ? 'design' : k === '2' ? 'plan' : 'review')
+      // Placing the gear is Design's; Plan only sets depths.
+      else if (!design) handled = false
+      else if ((k === 'delete' || k === 'backspace') && has) removeItems(sel)
+      else if (k === 'r' && has) rotateBy(sel, e.shiftKey ? 90 : -90)
+      else if (k === 'f' && has) flip(sel)
+      else if (k.startsWith('arrow') && has) {
+        const lead = sel[sel.length - 1]
+        const it = layoutRef.current.items.find((i) => i.uid === lead)
         const s = e.shiftKey ? 10 : 1
-        if (it) patchItem(sel, { x: it.x + (k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0), y: it.y + (k === 'arrowdown' ? -s : k === 'arrowup' ? s : 0) })
+        if (it) moveItems(sel, lead, it.x + (k === 'arrowleft' ? -s : k === 'arrowright' ? s : 0), it.y + (k === 'arrowdown' ? -s : k === 'arrowup' ? s : 0))
       } else handled = false
       if (handled) {
         e.preventDefault()
@@ -343,9 +766,51 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [selected, undo, redo, duplicate, removeItem, rotateBy, flip, patchItem, onClose])
+  }, [selected, undo, redo, duplicate, removeItems, rotateBy, flip, moveItems, onClose, tracing, step, goStep, pendingCut, planSel.length, settingsOpen, libraryOpen])
 
-  // Dragging a tile from the catalogue into the view (a plain click adds it in a free spot).
+  // Escape that Trace leaves unhandled (it backs out of its own sub-modes and intro first) closes
+  // it, as the studio's Escape closes Trace there. Bubble phase, so Trace's own handling runs first.
+  useEffect(() => {
+    if (!tracing) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')) return
+      e.preventDefault()
+      setTracing(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [tracing])
+
+  // The settings popover closes on an outside pointer-down (as in Studio's SettingsPopover); the
+  // mode tabs are exempt, so the Design tab's click can toggle it.
+  useEffect(() => {
+    if (!settingsOpen) return
+    const down = (e: PointerEvent) => {
+      if ((e.target as HTMLElement).closest('.settings-pop, .mode-switcher')) return
+      setSettingsOpen(false)
+    }
+    window.addEventListener('pointerdown', down, true)
+    return () => window.removeEventListener('pointerdown', down, true)
+  }, [settingsOpen])
+
+  // The gear library closes on a pointer-down outside it, as Studio's Make Shape popover does. The
+  // rail is exempt, so Add Gear's own click can toggle it.
+  useEffect(() => {
+    if (!libraryOpen) return
+    const down = (e: PointerEvent) => {
+      if ((e.target as HTMLElement).closest('.sys-library, .sys-rail')) return
+      setLibraryOpen(false)
+    }
+    window.addEventListener('pointerdown', down, true)
+    return () => window.removeEventListener('pointerdown', down, true)
+  }, [libraryOpen])
+  // The library and its rail are Design's.
+  useEffect(() => {
+    if (step !== 'design') setLibraryOpen(false)
+  }, [step])
+
+  // Dragging a tile from the gear library into the view (a plain click adds it in a free spot).
   const [dragging, setDragging] = useState<{ def: ItemDef; x: number; y: number } | null>(null)
   /** The tile being dragged, placed provisionally under the pointer so its cutout shows in the foam live. */
   const [preview, setPreview] = useState<Placed | null>(null)
@@ -371,21 +836,22 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
     warmed.current.add(def.id)
     setTimeout(() => evaluate({ ...layoutRef.current, items: [makePlaced(def, { x: 0, y: 0 })] }), 0)
   }
-  const dockRef = useRef<HTMLDivElement>(null)
   const onTileDown = (e: RPointerEvent, def: ItemDef) => {
     if (e.button !== 0) return
+    // The Trace, 3D model and SVG tiles drag like the others, but open Trace or a file picker where
+    // they land instead of placing a model there.
+    const trace = def === TRACE_TILE
+    const upload = def === UPLOAD_TILE || def === SVG_TILE
+    const kind = def === SVG_TILE ? 'svg' : 'model'
     const sx = e.clientX
     const sy = e.clientY
-    // The dock is a tall column beside the view on desktop, a strip under it on phones.
-    const dr = dockRef.current?.getBoundingClientRect()
-    const column = !!dr && dr.height > dr.width
     let started = false
-    warm(def)
+    if (!trace && !upload) warm(def)
     const trial = makePlaced(def, { x: 0, y: 0 })
     const move = (m: PointerEvent) => {
-      // Touch: a swipe along the dock scrolls it; only a pull across it, toward the view, drags.
-      const along = Math.abs(column ? m.clientY - sy : m.clientX - sx)
-      const across = Math.abs(column ? m.clientX - sx : m.clientY - sy)
+      // Touch: a swipe up or down scrolls the library; only a pull sideways, out of it, drags.
+      const along = Math.abs(m.clientY - sy)
+      const across = Math.abs(m.clientX - sx)
       if (!started && (m.pointerType === 'mouse' ? Math.hypot(along, across) > 5 : across > 10 && across > along)) started = true
       if (!started) return
       m.preventDefault()
@@ -393,7 +859,7 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
       const at = viewer.current?.pick(m.clientX, m.clientY)
       // The provisional item stands in for the ghost, so the foam is cut as it travels.
       viewer.current?.ghost(null)
-      showPreview(at ? { ...trial, x: at.x, y: at.y } : null)
+      if (!trace && !upload) showPreview(at ? { ...trial, x: at.x, y: at.y } : null)
     }
     const up = (u: PointerEvent) => {
       window.removeEventListener('pointermove', move)
@@ -403,58 +869,158 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
       setDragging(null)
       showPreview(null)
       if (u.type === 'pointercancel') return
-      if (!started) return addItem(def)
+      // As Studio's Make Shape: the library closes once something is added (a drop off the insert keeps it open).
+      if (!started) return addFromLibrary(def)
       const at = viewer.current?.pick(u.clientX, u.clientY)
-      if (at) addItem(def, at, { ...trial, x: at.x, y: at.y })
+      if (!at) return
+      setLibraryOpen(false)
+      if (trace) openTrace(at)
+      else if (upload) openUpload(at, kind)
+      else addItem(def, at, { ...trial, x: at.x, y: at.y })
     }
     window.addEventListener('pointermove', move, { passive: false })
     window.addEventListener('pointerup', up)
     window.addEventListener('pointercancel', up)
   }
 
-  const sel = layout.items.find((i) => i.uid === selected)
+  /** A library tile clicked (or Enter on it): added in a free spot, or what it opens opened. */
+  const addFromLibrary = (def: ItemDef) => {
+    setLibraryOpen(false)
+    if (def === TRACE_TILE) openTrace(null)
+    else if (def === SVG_TILE) openUpload(null, 'svg')
+    else if (def === UPLOAD_TILE) openUpload(null, 'model')
+    else addItem(def)
+  }
+
+  // The selection, less any item gone since it was picked (undone, say), in the order picked.
+  const selItems = selected.flatMap((u) => layout.items.filter((i) => i.uid === u))
+  const selIds = selItems.map((i) => i.uid)
+  const anySel = selItems.length > 0
+  /** One item alone: only then can it be flipped, turned and resized. */
+  const sel = selItems.length === 1 ? selItems[0] : undefined
   const selDef = sel && getItem(sel.item)
-  const selEv = sel && ev.items.find((e) => e.uid === sel.uid)
   const selPose = selDef && sel ? selDef.poses[sel.pose] ?? selDef.poses[0] : undefined
-  const selRange = selEv ? depthRange(selEv, ev) : null
+  /**
+   * The depth slider for the whole selection: it shifts every item's sink by the same amount, so
+   * their depths keep their distances from each other. Its value is their mean sink, and its ends
+   * are as far as the item nearest each limit lets the group go. One item alone: its own sink and range.
+   */
+  const groupDepth = (evs: PlacedEval[]) => {
+    if (!evs.length) return null
+    const value = evs.reduce((a, e) => a + e.sink, 0) / evs.length
+    const lo = Math.max(...evs.map((e) => depthRange(e, ev).min - e.sink))
+    const hi = Math.min(...evs.map((e) => depthRange(e, ev).max - e.sink))
+    const mixed = evs.some((e) => Math.abs(e.sink - evs[0].sink) > 0.005)
+    return { value, min: value + Math.min(0, lo), max: value + Math.max(0, hi), mixed, evs }
+  }
+  const selDepth = groupDepth(selIds.flatMap((u) => ev.items.filter((e) => e.uid === u)))
+  /** Slide the selection's depth so its mean sink is `to`. */
+  const slideDepth = (to: number) => {
+    if (!selDepth) return
+    const d = to - selDepth.value
+    // Stored depths are measured from the foam surface.
+    const patches = Object.fromEntries(selDepth.evs.map((e) => [e.uid, { depth: Math.round(placedDepth(e, ev, e.sink + d) * 100) / 100 }]))
+    const s = depthSlide.current
+    if (s && s.uids.join() === selIds.join()) {
+      s.changed = true
+      patchItems(patches, 'live')
+    } else patchItems(patches)
+  }
+  // The item card keeps the last selection while it slides back out after deselecting.
+  const lastShown = useRef<string[]>([])
+  if (anySel) lastShown.current = selIds
+  const shownItems = anySel ? selItems : lastShown.current.flatMap((u) => layout.items.filter((i) => i.uid === u))
+  const shownMulti = shownItems.length > 1
+  const shown = shownItems.length === 1 ? shownItems[0] : undefined
+  const shownDef = shown && getItem(shown.item)
+  const shownEv = shown && ev.items.find((e) => e.uid === shown.uid)
+  const shownRange = shownEv ? depthRange(shownEv, ev) : null
+  const shownDepth = shownMulti ? groupDepth(shownItems.flatMap((i) => ev.items.filter((e) => e.uid === i.uid))) : null
   const problems = ev.items.filter((e) => e.problems.length).length
-  const tiles = ITEMS.filter((d) => d.cats.includes(cat))
+  const missingModels = modelsLoaded ? layout.items.filter((i) => isUploaded(i.item) && !hasModelMesh(i.item)).length : 0
   const spec = sysSpec(layout.size)
+  // Review's summary: the pockets the cut file holds, and what still needs fixing before cutting.
+  const pocketCount = cuts.filter((c, i) => i > 0 && !c.line).length
+  const lineCount = cuts.filter((c) => c.line).length
+  const pocketDepths = [...new Set(cuts.slice(1).filter((c) => !c.line).map((c) => +(c.shape.cut.depth ?? 0).toFixed(2)))].sort((a, b) => a - b)
+  // Plan: the selection, less any cut that has gone with its item.
+  const planKeys = planSel.filter((k) => cuts.some((c) => c.key === k))
+  const planPanel = {
+    cuts,
+    selected: planKeys,
+    ev,
+    fit: layout.fit,
+    units,
+    onSelect: setPlanSel,
+    onPatch: patchCuts,
+    onReset: resetCuts,
+    onLayout: (patch: { bitId?: string; fit?: Fit }) => setLayoutField(patch),
+    onLineBit: (itemUids: string[], dia: number, bitId: string | undefined) => setLineBit(itemUids, dia, bitId),
+  }
+  const reviewIssues = problems + missingModels + (ev.lidRoom < 0 ? 1 : 0)
 
   return (
-    <div className="ss-dialog c3d-dialog sys-dialog" role="dialog" aria-label="Systainer Insert">
-      <div className="ss-dialog__header">
-        <h1 className="ss-dialog__title">Systainer Insert</h1>
-      </div>
-
+    <>
+    <div className={'ss-dialog c3d-dialog sys-dialog' + (menuButton ? ' has-launcher' : '')} role="dialog" aria-label="Systainer Insert">
+      {/* The Forma logo, where Studio has it; Plan's light sheet inverts it as Studio's Plan does. */}
+      {menuButton && (
+        <div className={step === 'plan' ? 'theme--plan sys-launcher-theme' : 'sys-launcher-theme'}>
+          <div className="app-launcher sys-launcher">{menuButton}</div>
+        </div>
+      )}
       <div className="ss-dialog__body">
         <div className="ss-dialog__main sys-main">
-          {/* The viewport: the 3D/2D stage (or the SVG preview) and its overlay. The catalogue dock
-              sits beside it (below it on phones), never over it. */}
-          <div className="sys-view">
-          <div className={'sys-stage' + (view === 'svg' ? ' is-hidden' : '')}>
+          {/* The viewport: the 3D/2D stage (or the SVG preview), its overlay, and Studio's left rail
+              with the gear library it opens. */}
+          <div className={'sys-view' + (step === 'plan' ? ' theme--plan is-plan' : '')}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept={MODEL_ACCEPT + ',' + SVG_ACCEPT}
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (!f) return
+              if (/\.svg$/i.test(f.name)) void addSvgFile(f, importAt.current)
+              else void addModelFile(f, importAt.current)
+            }}
+          />
+          {modelNote && (
+            <div className={'sys-model-note' + (modelNote.error ? ' is-error' : '')} role="status">
+              {modelNote.text}
+              {modelNote.error && (
+                <button type="button" className="sys-model-note__close" aria-label="Dismiss" onClick={() => setModelNote(null)}>
+                  <IconClose size={12} />
+                </button>
+              )}
+            </div>
+          )}
+          <div className={'sys-stage' + (step !== 'design' ? ' is-hidden' : '')}>
             <SystainerViewer
               ref={viewer}
               layout={viewLayout}
               ev={viewEv}
-              selected={selected}
-              view={view === '2d' ? '2d' : '3d'}
+              selected={selIds}
+              view={view}
               lidOpen={lidOpen}
               xray={xray}
               showItems={showItems}
-              ringOn={ringOn}
+              ringOn={ringOn && step === 'design'}
+              locked={step !== 'design'}
               toolbarRef={toolbarRef}
               onSelect={setSelected}
-              onMove={(id, x, y, done) => patchItem(id, { x: clampX(x), y: clampY(y) }, done ? 'end' : 'live')}
+              onMove={(id, x, y, done) => moveItems(selIds, id, x, y, done ? 'end' : 'live')}
               onRotate={(id, rot, done) => patchItem(id, { rot: norm(rot) }, done ? 'end' : 'live')}
-              onResize={(id, params, done) => setParams(id, params, done ? 'end' : 'live')}
+              onResize={(id, params, done, x, y) => setParams(id, params, done ? 'end' : 'live', { x, y })}
             />
-            {sel && selDef && showItems && view !== 'svg' && (
+            {anySel && showItems && step === 'design' && (
               <div ref={toolbarRef} className="sys-toolbar" style={{ visibility: 'hidden' }} onPointerDown={(e) => e.stopPropagation()}>
                 <div className="sys-toolbar__inner">
+                  {step === 'design' && (
                   <div className="sys-toolbar__row">
-                    {selDef.poses.length > 1 && (
-                      <button type="button" className="sys-tb-btn sys-tb-btn--flip" title="Flip to the next orientation (F)" onClick={() => flip(sel.uid)}>
+                    {sel && selDef && selDef.poses.length > 1 && (
+                      <button type="button" className="sys-tb-btn sys-tb-btn--flip" title="Flip to the next orientation (F)" onClick={() => flip(selIds)}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3" />
                           <path d="M18 3v4h-4M6 21v-4h4" />
@@ -462,20 +1028,28 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
                         <span>{selPose?.label}</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="sys-tb-btn"
-                      title="Rotate (drag the ring; ⇧R / R snap 90°)"
-                      aria-label="Rotate"
-                      aria-pressed={ringOn}
-                      onClick={() => setRingOn(!ringOn)}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M4 12a8 8 0 1 0 2.3-5.7" />
-                        <path d="M4 4v4h4" />
-                      </svg>
-                    </button>
-                    <span className="sys-toolbar__angle">{Math.round(sel.rot)}°</span>
+                    {sel ? (
+                      <>
+                        <button
+                          type="button"
+                          className="sys-tb-btn"
+                          title="Rotate (drag the ring; ⇧R / R snap 90°)"
+                          aria-label="Rotate"
+                          aria-pressed={ringOn}
+                          onClick={() => setRingOn(!ringOn)}
+                        >
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M4 12a8 8 0 1 0 2.3-5.7" />
+                            <path d="M4 4v4h4" />
+                          </svg>
+                        </button>
+                        <span className="sys-toolbar__angle">{Math.round(sel.rot)}°</span>
+                      </>
+                    ) : (
+                      <span className="sys-toolbar__angle" title="Shift-click gear to add it to the selection or take it out">
+                        {selItems.length} items
+                      </span>
+                    )}
                     <button
                       type="button"
                       className="sys-tb-btn"
@@ -490,60 +1064,70 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
                         <path d="M7.5 14.5 12 19l4.5-4.5" />
                       </svg>
                     </button>
-                    <button type="button" className="sys-tb-btn" title="Duplicate (⌘D)" aria-label="Duplicate" onClick={() => duplicate(sel.uid)}>
+                    <button type="button" className="sys-tb-btn" title="Duplicate (⌘D)" aria-label="Duplicate" onClick={() => duplicate(selIds)}>
                       <IconDuplicate size={16} />
                     </button>
-                    <button type="button" className="sys-tb-btn" title="Remove (Delete)" aria-label="Remove" onClick={() => removeItem(sel.uid)}>
+                    <button type="button" className="sys-tb-btn" title="Remove (Delete)" aria-label="Remove" onClick={() => removeItems(selIds)}>
                       <IconDelete size={18} />
                     </button>
                   </div>
-                  {selEv && selRange && depthOn && (
-                    <label className="sys-toolbar__depth" title={selDef.notch ? 'How deep it cuts' : 'How deep it sits in the foam'}>
-                      <span className="sys-toolbar__label">Depth</span>
-                      <input
-                        type="range"
-                        className="sys-depth"
-                        min={selRange.min}
-                        max={selRange.max}
-                        step={0.5}
-                        value={Math.min(selRange.max, Math.max(selRange.min, selEv.sink))}
-                        disabled={selRange.max - selRange.min < 0.5}
-                        aria-valuetext={L(selEv.sink)}
-                        style={{ '--p': `${(selRange.max > selRange.min ? (Math.min(selRange.max, Math.max(selRange.min, selEv.sink)) - selRange.min) / (selRange.max - selRange.min) : 1) * 100}%` } as CSSProperties}
-                        onPointerDown={() => {
-                          depthSlide.current = { uid: sel.uid, changed: false }
-                          // The release can land off the slider.
-                          window.addEventListener('pointerup', endDepthSlide, { once: true })
-                        }}
-                        onChange={(e) => {
-                          // Stored depths are measured from the foam surface.
-                          const v = Math.round(placedDepth(selEv, ev, +e.target.value) * 100) / 100
-                          const s = depthSlide.current
-                          if (s && s.uid === sel.uid) {
-                            s.changed = true
-                            patchItem(sel.uid, { depth: v }, 'live')
-                          } else patchItem(sel.uid, { depth: v })
-                        }}
-                        onBlur={endDepthSlide}
-                      />
-                      <span className="sys-toolbar__value">{L(selEv.sink)}</span>
-                    </label>
                   )}
+                  {selDepth && depthOn && (() => {
+                    const d = selDepth
+                    const v = Math.min(d.max, Math.max(d.min, d.value))
+                    const text = d.mixed ? 'Mixed' : L(d.evs[0].sink)
+                    return (
+                      <label
+                        className="sys-toolbar__depth"
+                        title={d.evs.length > 1 ? 'How deep the selection sits: the items move together, keeping their depths relative to each other' : d.evs[0].def.notch ? 'How deep it cuts' : 'How deep it sits in the foam'}
+                      >
+                        <span className="sys-toolbar__label">Depth</span>
+                        <input
+                          type="range"
+                          className="sys-depth"
+                          min={d.min}
+                          max={d.max}
+                          step={0.5}
+                          value={v}
+                          disabled={d.max - d.min < 0.5}
+                          aria-valuetext={text}
+                          style={{ '--p': `${(d.max > d.min ? (v - d.min) / (d.max - d.min) : 1) * 100}%` } as CSSProperties}
+                          onPointerDown={() => {
+                            depthSlide.current = { uids: selIds, changed: false }
+                            // The release can land off the slider.
+                            window.addEventListener('pointerup', endDepthSlide, { once: true })
+                          }}
+                          onChange={(e) => slideDepth(+e.target.value)}
+                          onBlur={endDepthSlide}
+                        />
+                        <span className="sys-toolbar__value">{text}</span>
+                      </label>
+                    )
+                  })()}
                 </div>
               </div>
             )}
           </div>
-          {view === 'svg' && <SvgPreview layout={layout} units={units} />}
+          {step === 'review' && <SvgPreview layout={layout} units={units} />}
+          {/* Plan: the cut file in Studio's Plan view, as Add to design will place it. */}
+          {step === 'plan' && <SystainerPlan cuts={cuts} selected={planKeys} cutAll={cutAll} units={units} onSelect={setPlanSel} />}
 
           <div className="c3d-overlay sys-overlay">
-            <div className="ss-seg c3d-viewtoggle" role="group" aria-label="View">
-              {(['3d', '2d', 'svg'] as const).map((v) => (
-                <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
-                  {v === 'svg' ? 'SVG' : v.toUpperCase()}
-                </button>
-              ))}
-            </div>
-            {view === '3d' && (
+            {step === 'design' && (
+              <div className="ss-seg c3d-viewtoggle" role="group" aria-label="View">
+                {(['3d', '2d'] as const).map((v) => (
+                  <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
+                    {v.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            )}
+            {step === 'plan' && (
+              <button type="button" className="ss-btn sys-cutpaths" aria-pressed={cutAll} onClick={() => setCutAll((c) => !c)} title="Show every cut’s tool band and cut path, not only the selection’s">
+                Cut paths
+              </button>
+            )}
+            {view === '3d' && step === 'design' && (
               <button type="button" className="ss-btn sys-lid" aria-pressed={!lidOpen} onClick={() => setLidOpen((o) => !o)} title="Shut the lid to check what stands proud">
                 {lidOpen ? 'Close lid' : 'Open lid'}
               </button>
@@ -559,215 +1143,437 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
             <span className="ss-muted sys-overlay__info">
               {spec.name} · {layout.items.length} item{layout.items.length === 1 ? '' : 's'}
               {problems > 0 && <span className="sys-badge-warn"> · {problems} to fix</span>}
+              {changedCuts > 0 && (
+                <span className="sys-badge-warn" title="Cuts changed in Plan: the cut file differs from the layout Design shows">
+                  {' '}
+                  · {changedCuts} cut{changedCuts === 1 ? '' : 's'} changed in Plan
+                </span>
+              )}
+              {missingModels > 0 && (
+                <span className="sys-badge-warn" title="Uploaded on another device or browser: its model file is stored there, not here. Upload it again here to see it.">
+                  {' '}
+                  · {missingModels} model{missingModels === 1 ? '' : 's'} not on this device
+                </span>
+              )}
             </span>
-            {view === '3d' && (
+            {view === '3d' && step === 'design' && (
               <button type="button" className="ss-btn sys-xray" aria-pressed={xray} onClick={() => setXray((x) => !x)} title="Ghost the walls: see the pockets from the side, and the gear through the shut lid">
                 <IconEye size={16} />
                 X-ray
               </button>
             )}
-            {view !== 'svg' && (
+            {/* The gear toggle and the steps hold the top right together, wrapping as one when the view is narrow. */}
+            <div className="sys-overlay__end">
+            {step === 'design' && (
               <button type="button" className="ss-btn sys-gear" aria-pressed={!showItems} onClick={() => setShowItems((s) => !s)} title="Hide the gear to see the cutouts alone">
                 <IconShapes size={16} />
                 {showItems ? 'Hide gear' : 'Show gear'}
               </button>
             )}
+            {/* Studio's mode switcher (editor/Chrome.tsx), same look: 1, 2, 3 switch too. The
+                selected Design tab carries Studio's settings chevron; clicking it again opens
+                the settings popover below. */}
+            <div className="mode-switcher sys-steps" role="group" aria-label="Step">
+              {STEPS.map((m, i) => {
+                const sel = m.id === step
+                // Studio gives Design and Plan a chevron on the selected tab; here Design has one.
+                const hasSettings = sel && m.id === 'design'
+                const open = hasSettings && settingsOpen
+                return (
+                  <button
+                    type="button"
+                    key={m.id}
+                    className={'mode-switcher__tab' + (sel ? ' is-selected' : '')}
+                    aria-pressed={sel}
+                    aria-expanded={hasSettings ? open : undefined}
+                    aria-haspopup={hasSettings ? 'dialog' : undefined}
+                    title={`${m.label} (${i + 1})`}
+                    onClick={() => {
+                      if (!sel) goStep(m.id)
+                      else if (hasSettings) setSettingsOpen(!open)
+                    }}
+                  >
+                    <span className="mode-switcher__icon" aria-hidden="true">
+                      {m.icon}
+                    </span>
+                    <span className="mode-switcher__text">{m.label}</span>
+                    {hasSettings && <IconChevronDown size={16} className={'icon mode-switcher__chev' + (open ? ' is-open' : '')} />}
+                  </button>
+                )
+              })}
+            </div>
+            {/* Studio's Design settings popover (editor/Chrome.tsx SettingsPopover), with the rows
+                this tool responds to. Outside click and Escape close it, as there. */}
+            {settingsOpen && (
+              <div className="settings-pop sys-settings" role="dialog" aria-label="Design settings">
+                <SettingsRow icon={<IconUnits size={20} />} label="Units">
+                  <UnitsSeg units={units} onChange={onUnitsChange} />
+                </SettingsRow>
+              </div>
+            )}
+            </div>
           </div>
 
-          {layout.items.length === 0 && view !== 'svg' && (
+          {/* Studio's left rail (editor/Chrome.tsx LeftRail): round tools with their names on hover.
+              While gear is selected it ladders off to the left, as Studio's does. */}
+          {step === 'design' && (
+            <nav className={'canvas-action-menu ladder sys-rail' + (anySel ? ' is-hidden' : '')} aria-label="Tools" aria-hidden={anySel} inert={anySel}>
+              <HoverButton style={rung(0)} label="Add Gear" className="rail-btn" active={libraryOpen} onClick={() => setLibraryOpen((o) => !o)}>
+                <IconShapes />
+              </HoverButton>
+              <HoverButton style={rung(1)} label="Trace" className="rail-btn" onClick={() => (setLibraryOpen(false), openTrace(null))}>
+                <IconTrace />
+              </HoverButton>
+              <HoverButton style={rung(2)} label="Import SVG" className="rail-btn" onClick={() => (setLibraryOpen(false), openUpload(null, 'svg'))}>
+                <IconImportFile />
+              </HoverButton>
+            </nav>
+          )}
+          {libraryOpen && step === 'design' && (
+            <SystainerLibrary cat={cat} onCat={setCat} dragging={!!dragging} onClose={() => setLibraryOpen(false)} onTileDown={onTileDown} onAdd={addFromLibrary} onWarm={warm} />
+          )}
+
+          {layout.items.length === 0 && step === 'design' && !libraryOpen && (
             <div className="sys-empty">
-              <strong>Drag gear from the catalogue into the Systainer</strong>
-              <span>Flip it with the toolbar, turn it with the blue ring. The pockets follow.</span>
+              <strong>Add gear to the Systainer</strong>
+              <span>Open Add Gear on the left and drag gear in. Flip it with the toolbar, turn it with the blue ring; the pockets follow.</span>
+              <span>Got something that isn’t listed? Trace a drawing of it, import an SVG, or bring in your own 3D model (or drop an STL, OBJ, GLB, GLTF or SVG file anywhere).</span>
             </div>
           )}
-          </div>
 
-          {view !== 'svg' && (
-            <div ref={dockRef} className="sys-dock" aria-label="Catalogue">
-              <div className="sys-dock__tabs" role="tablist">
-                {CATEGORIES.map((c) => (
-                  <button key={c.id} type="button" role="tab" aria-selected={cat === c.id} className={'sys-dock__tab' + (cat === c.id ? ' is-active' : '')} onClick={() => setCat(c.id)}>
-                    {c.label}
-                  </button>
-                ))}
-              </div>
-              <span className="sys-dock__hint ss-muted">Drag into the Systainer, or click to add</span>
-              <div className="sys-dock__strip">
-                {tiles.map((d) => (
-                  <Tile key={d.id} def={d} onPointerDown={onTileDown} onAdd={addItem} onWarm={warm} />
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <aside className="ss-dialog__side c3d-side sys-side">
-          <div className="c3d-section">
-            <div className="ss-section-title">systainer</div>
-            <div className="ss-seg sys-sizes" role="group" aria-label="Systainer size">
-              {SYS_SIZES.map((s) => (
-                <button key={s.size} type="button" aria-pressed={layout.size === s.size} onClick={() => setLayoutField({ size: s.size as SysSize, thickness: null })}>
-                  {s.name}
-                </button>
-              ))}
-            </div>
-            <span className="c3d-muted-note">
-              Festool T-Loc · {L(396)} × {L(296)} × {L(spec.height)} outside · {L(387.5)} × {L(284)} insert
-            </span>
-          </div>
-
-          <div className="c3d-section">
-            <div className="ss-section-title">insert</div>
-            <Field label={`thickness${layout.thickness == null ? ' (Shaper stock foam)' : ''}`}>
-              <div className="c3d-row">
-                <NumField label="Insert thickness" adorn="T" units={units} value={ev.thickness} onCommit={(v) => v > 0 && setLayoutField({ thickness: Math.round(v * 10) / 10 })} />
-                {layout.thickness != null && (
-                  <button type="button" className="dt-link sys-link" title={`Shaper's stock insert, ${L(SHAPER_FOAM)}`} onClick={() => setLayoutField({ thickness: null })}>
-                    stock
-                  </button>
-                )}
-                {layout.thickness !== fillThickness(layout.size) && (
-                  <button type="button" className="dt-link sys-link" title="Fill the base to the rim" onClick={() => setLayoutField({ thickness: fillThickness(layout.size) })}>
-                    fill
-                  </button>
-                )}
-              </div>
-            </Field>
-            <span className="c3d-muted-note">
-              Base is {L(baseDepth(layout.size))} deep. {ev.lidRoom >= 0 ? `${L(ev.lidRoom)} of room above the foam with the lid shut.` : 'Too thick for the lid to close.'} Every depth is measured down from the foam surface, so changing thickness carries the item and its pocket with that surface.
-            </span>
-            <Field label="fit">
-              <div className="ss-seg" role="group" aria-label="Fit">
-                {(['standard', 'roomy', 'loose'] as Fit[]).map((f) => (
-                  <button key={f} type="button" aria-pressed={layout.fit === f} onClick={() => setLayoutField({ fit: f })}>
-                    {f[0].toUpperCase() + f.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </Field>
-            <Field label="cutter">
-              <select className="ss-select" aria-label="Cutter" value={ev.bit.id} onChange={(e) => setLayoutField({ bitId: e.target.value })}>
-                {CUTTING_BITS.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-
-          {sel && selDef && selEv && (
-            <div className="c3d-section sys-selected">
-              <div className="ss-section-title">selected</div>
-              <div className="sys-selected__name">
-                {selDef.name}
-                {selDef.approx && (
-                  <span className="sys-approx" title="Size estimated, not from the maker. Check it against yours.">
-                    ≈ size
-                  </span>
-                )}
-              </div>
-              {selDef.note && <span className="c3d-muted-note">{selDef.note}</span>}
-              {selDef.poses.length > 1 && (
-                <Field label="orientation">
-                  <div className="sys-poses" role="group" aria-label="Orientation">
-                    {selDef.poses.map((p, i) => (
-                      <button key={p.id} type="button" aria-pressed={sel.pose === i} className="sys-pose" onClick={() => flip(sel.uid, i)}>
-                        {p.label}
+          {/* Settings cards, as Studio's floating shape panel: one per step (Design: the Systainer and
+              insert; Plan: how it is cut; Review: the checks and Add to design). Selecting an item
+              slides that item's card in from the right, over it. */}
+          <div className="sys-panel-dock" onPointerDown={(e) => e.stopPropagation()}>
+              {step === 'design' && (
+                <div className="ss-panel sys-panel" aria-label="Insert settings" inert={anySel}>
+                  <div className="ss-panel__header">systainer</div>
+                  <Field label="size">
+                    <select
+                      className="ss-select"
+                      aria-label="Systainer size"
+                      title={`Festool T-Loc · ${L(396)} × ${L(296)} × ${L(spec.height)} outside · ${L(387.5)} × ${L(284)} insert`}
+                      value={layout.size}
+                      onChange={(e) => setLayoutField({ size: Number(e.target.value) as SysSize, thickness: null })}
+                    >
+                      {SYS_SIZES.map((s) => (
+                        <option key={s.size} value={s.size}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label={layout.thickness == null ? 'thickness · stock foam' : 'thickness'}>
+                    <NumField label="Insert thickness" adorn="T" units={units} value={ev.thickness} onCommit={(v) => v > 0 && setLayoutField({ thickness: Math.round(v * 10) / 10 })} />
+                    <span
+                      className={'sys-panel__note' + (ev.lidRoom < 0 ? ' is-warn' : '')}
+                      title={`Base is ${L(baseDepth(layout.size))} deep. Every depth is measured down from the foam surface, so changing thickness carries each item and its pocket with that surface.`}
+                    >
+                      {ev.lidRoom >= 0 ? `${L(ev.lidRoom)} under the lid` : 'Lid won’t close'}
+                      {layout.thickness != null && (
+                        <button type="button" className="dt-link sys-link" title={`Shaper's stock insert, ${L(SHAPER_FOAM)}`} onClick={() => setLayoutField({ thickness: null })}>
+                          stock
+                        </button>
+                      )}
+                      {layout.thickness !== fillThickness(layout.size) && (
+                        <button type="button" className="dt-link sys-link" title="Fill the base to the rim" onClick={() => setLayoutField({ thickness: fillThickness(layout.size) })}>
+                          fill
+                        </button>
+                      )}
+                    </span>
+                  </Field>
+                  {changedCuts > 0 && (
+                    <div className="c3d-warn sys-plan-changed">
+                      {changedCuts} cut{changedCuts === 1 ? ' was' : 's were'} changed in Plan: the view here doesn’t show {changedCuts === 1 ? 'it' : 'them'}, so the insert will cut differently.
+                      <button type="button" className="dt-link sys-link" onClick={() => goStep('plan')}>
+                        see in Plan
                       </button>
-                    ))}
-                  </div>
-                </Field>
+                    </div>
+                  )}
+                  {layout.items.length > 0 && (
+                    <div className="ss-field">
+                      <div className="sys-panel__row">
+                        <span className="ss-label">in the insert</span>
+                        <button
+                          type="button"
+                          className="dt-link sys-link"
+                          onClick={() => {
+                            commit({ ...layout, items: [] })
+                            setSelected([])
+                          }}
+                        >
+                          clear all
+                        </button>
+                      </div>
+                      <ul className="sys-list">
+                        {ev.items.map((e) => (
+                          <li key={e.uid} className={'sys-list__row' + (selIds.includes(e.uid) ? ' is-selected' : '') + (e.problems.length ? ' has-problem' : '')}>
+                            <button
+                              type="button"
+                              className="sys-list__name"
+                              // Shift-click adds the row's item to the selection, or takes it out.
+                              onClick={(c) => setSelected(c.shiftKey ? (selIds.includes(e.uid) ? selIds.filter((u) => u !== e.uid) : [...selIds, e.uid]) : [e.uid])}
+                              title={e.problems.join(' ') || e.def.name}
+                            >
+                              {e.problems.length > 0 && <span className="sys-dot" aria-label="Needs attention" />}
+                              {e.def.short}
+                              <span className="ss-muted">{L(e.pockets[0]?.depth ?? 0)}</span>
+                            </button>
+                            <button type="button" className="sys-list__del" aria-label={`Remove ${e.def.short}`} onClick={() => removeItems([e.uid])}>
+                              <IconClose size={14} />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  <span className="sys-panel__credit" title="Sizes marked ≈ are estimates: check them against your own gear before cutting.">
+                    Systainer model: Festool T-Loc reference models (Printables, CC BY-NC-SA)
+                  </span>
+                </div>
               )}
-              <div className="c3d-two">
-                <Field label="turn">
-                  <NumField label="Turn" adorn="∠" kind="angle" units={units} value={sel.rot} onCommit={(v) => patchItem(sel.uid, { rot: norm(v) })} />
-                </Field>
-                <Field label={selDef.notch ? 'depth' : 'sits'}>
-                  <NumField label="Depth" adorn="D" units={units} value={selEv.sink} onCommit={(v) => v > 0 && patchItem(sel.uid, { depth: placedDepth(selEv, ev, v) })} />
-                </Field>
-              </div>
-              <span className="c3d-muted-note">
-                {selDef.notch
-                  ? sel.depth == null
-                    ? 'Depth follows the pocket it overlaps.'
-                    : 'Custom depth.'
-                  : selEv.above > 0.05
-                    ? `Stands ${L(selEv.above)} above the foam.`
-                    : 'Flush with the foam.'}
-                {selEv.pockets.length > 1 && ` Stepped pocket: ${selEv.pockets.map((p) => L(p.depth)).join(' / ')}.`}
-                {sel.depth != null && (
-                  <>
-                    {' '}
-                    <button type="button" className="dt-link sys-link" onClick={() => patchItem(sel.uid, { depth: null })}>
-                      auto
+              {step === 'plan' && (
+                <>
+                  {planKeys.length === 0 && <PlanSettingsPanel {...planPanel} />}
+                  {planKeys.length > 0 && <CutPropertiesPanel key={planKeys.join(',')} {...planPanel} />}
+                </>
+              )}
+              {step === 'review' && (
+                <div className="ss-panel sys-panel" aria-label="Review">
+                  <div className="ss-panel__header">review</div>
+                  <Field label="insert">
+                    <span className="sys-panel__note">
+                      {spec.name}, {L(ev.thickness)} foam
+                    </span>
+                    <span className="sys-panel__note">Outline cut {L(cuts[0].shape.cut.depth ?? 0)} deep</span>
+                    <span className="sys-panel__note">
+                      {pocketCount} pocket{pocketCount === 1 ? '' : 's'}
+                      {pocketDepths.length > 0 && `: ${pocketDepths.map(L).join(', ')}`}
+                    </span>
+                    {lineCount > 0 && (
+                      <span className="sys-panel__note">
+                        {lineCount} on-line cut{lineCount === 1 ? '' : 's'}, each with its own bit
+                      </span>
+                    )}
+                  </Field>
+                  <Field label="cutter">
+                    <span className="sys-panel__note">{ev.bit.name}</span>
+                  </Field>
+                  {changedCuts > 0 && (
+                    <div className="c3d-warn sys-plan-changed">
+                      {changedCuts} cut{changedCuts === 1 ? '' : 's'} changed in Plan: the cut file differs from the Design layout.
+                      <button type="button" className="dt-link sys-link" onClick={() => goStep('plan')}>
+                        check in Plan
+                      </button>
+                    </div>
+                  )}
+                  <Field label="checks">
+                    {reviewIssues === 0 ? (
+                      <span className="sys-review__ok">
+                        <IconCheck size={16} /> Ready to cut
+                      </span>
+                    ) : (
+                      <ul className="sys-review__issues">
+                        {ev.lidRoom < 0 && <li className="sys-review__issue">Lid won’t close: thin the insert in Design.</li>}
+                        {missingModels > 0 && (
+                          <li className="sys-review__issue">
+                            {missingModels} uploaded model{missingModels === 1 ? ' isn’t' : 's aren’t'} on this device, so {missingModels === 1 ? 'it has' : 'they have'} no pocket.
+                          </li>
+                        )}
+                        {ev.items
+                          .filter((e) => e.problems.length)
+                          .map((e) => (
+                            <li key={e.uid}>
+                              <button
+                                type="button"
+                                className="sys-review__issue sys-review__fix"
+                                title="Fix it in Design"
+                                onClick={() => {
+                                  goStep('design')
+                                  setSelected([e.uid])
+                                }}
+                              >
+                                <strong>{e.def.short}</strong> {e.problems.join(' ')}
+                              </button>
+                            </li>
+                          ))}
+                      </ul>
+                    )}
+                  </Field>
+                  <div className="sys-panel__actions sys-review__actions">
+                    <button type="button" className="ss-btn ss-btn--primary ss-btn--sm ss-btn--block" onClick={addToDesign} title="Add the insert's outline and pockets to your design as one group">
+                      <IconImportFile size={16} />
+                      Add to design
                     </button>
-                  </>
-                )}
-              </span>
-              {selDef.params && (
-                <div className="c3d-three">
-                  {selDef.params.map((pd) => (
+                  </div>
+                </div>
+              )}
+              {/* Several items: what they share. Their depth moves together on the toolbar's slider. */}
+              {shownMulti && shownDepth && step === 'design' && (
+                <div className={'ss-panel sys-panel sys-panel--item' + (anySel ? ' is-open' : '')} aria-label="Selection settings" aria-hidden={!anySel} inert={!anySel}>
+                  <div className="ss-panel__header sys-panel__header">
+                    <span className="sys-panel__title">{shownItems.length} items</span>
+                    <button type="button" className="sys-panel__close" aria-label="Back to the Systainer settings" title="Back to the Systainer settings (Esc)" onClick={() => setSelected([])}>
+                      <IconClose size={14} />
+                    </button>
+                  </div>
+                  <span className="sys-panel__note sys-panel__note--flush">
+                    {shownDepth.evs.map((e) => e.def.short).join(', ')}. Shift-click gear to add it or take it out.
+                  </span>
+                  <Field label="depth">
+                    <span className="sys-panel__note"><strong>{shownDepth.mixed ? 'Mixed' : L(shownDepth.evs[0].sink)}</strong></span>
+                    <span className="sys-panel__note">Moves them all together with the toolbar’s Depth slider, keeping their depths relative to each other.</span>
+                    {shownDepth.evs.some((e) => shownItems.find((i) => i.uid === e.uid)?.depth != null) && (
+                      <button
+                        type="button"
+                        className="dt-link sys-link"
+                        title="Back to each item’s automatic depth"
+                        onClick={() => patchItems(Object.fromEntries(shownItems.map((i) => [i.uid, { depth: null }])))}
+                      >
+                        auto
+                      </button>
+                    )}
+                  </Field>
+                  {shownDepth.evs
+                    .filter((e) => e.problems.length)
+                    .map((e) => (
+                      <div key={e.uid} className="c3d-warn">
+                        <strong>{e.def.short}</strong> {e.problems.join(' ')}
+                      </div>
+                    ))}
+                  <div className="sys-panel__actions">
+                    <button type="button" className="ss-btn ss-btn--sm" title="Duplicate (⌘D)" onClick={() => duplicate(shownItems.map((i) => i.uid))}>
+                      <IconDuplicate size={14} />
+                      Duplicate
+                    </button>
+                    <button type="button" className="ss-btn ss-btn--sm sys-panel__remove" title="Remove (Delete)" onClick={() => removeItems(shownItems.map((i) => i.uid))}>
+                      <IconDelete size={14} />
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              )}
+              {shown && shownDef && shownEv && shownRange && step === 'design' && (
+                <div className={'ss-panel sys-panel sys-panel--item' + (anySel ? ' is-open' : '')} aria-label={`${shownDef.name} settings`} aria-hidden={!anySel} inert={!anySel}>
+                  <div className="ss-panel__header sys-panel__header">
+                    <span className="sys-panel__title">{shownDef.name}</span>
+                    {shownDef.approx && (
+                      <span className="sys-approx" title="Size estimated, not from the maker. Check it against yours.">
+                        ≈ size
+                      </span>
+                    )}
+                    <button type="button" className="sys-panel__close" aria-label="Back to the Systainer settings" title="Back to the Systainer settings (Esc)" onClick={() => setSelected([])}>
+                      <IconClose size={14} />
+                    </button>
+                  </div>
+                  {shownDef.note && <span className="sys-panel__note sys-panel__note--flush">{shownDef.note}</span>}
+                  {shownDef.poses.length > 1 && step === 'design' && (
+                    <Field label="orientation">
+                      <div className="sys-poses" role="group" aria-label="Orientation">
+                        {shownDef.poses.map((p, i) => (
+                          <button key={p.id} type="button" aria-pressed={shown.pose === i} className="sys-pose" onClick={() => flip([shown.uid], i)}>
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </Field>
+                  )}
+                  {step === 'design' && (
+                  <Field label="rotation">
+                    <div className="sys-panel__pair">
+                      <NumField label="Rotation" adorn="A" kind="angle" units={units} value={shown.rot} step={1} onCommit={(v) => patchItem(shown.uid, { rot: norm(v) })} />
+                      <button type="button" className="sys-panel__icon-btn" aria-label="Turn 90°" title="Turn 90° (R)" onClick={() => rotateBy([shown.uid], 90)}>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M20 12a8 8 0 1 1-2.3-5.7" />
+                          <path d="M20 4v4h-4" />
+                        </svg>
+                      </button>
+                    </div>
+                  </Field>
+                  )}
+                  <Field label={shownDef.notch ? 'depth' : 'sits'}>
+                    <NumField
+                      label="Depth"
+                      adorn="D"
+                      units={units}
+                      value={shownEv.sink}
+                      onCommit={(v) => v > 0 && patchItem(shown.uid, { depth: placedDepth(shownEv, ev, Math.min(shownRange.max, Math.max(shownRange.min, v))) })}
+                      tag={
+                        // Auto or set, right in the box: on, it says the depth is automatic (typing a
+                        // depth sets it); off, a click goes back to automatic.
+                        shown.depth == null ? (
+                          <span className="sys-auto is-on" title={shownDef.notch ? 'Auto depth: follows the deepest pocket it overlaps. Type a depth to set your own.' : 'Auto depth. Type a depth to set your own.'}>
+                            Auto
+                          </span>
+                        ) : (
+                          <button type="button" className="sys-auto" title="Back to the automatic depth" onClick={() => patchItem(shown.uid, { depth: null })}>
+                            Auto
+                          </button>
+                        )
+                      }
+                    />
+                    <span className="sys-panel__note">
+                      {shownDef.notch
+                        ? shown.depth == null
+                          ? 'Auto: follows the deepest pocket it overlaps'
+                          : 'Set depth: stays put whatever it overlaps'
+                        : shownEv.above > 0.05
+                          ? `${L(shownEv.above)} above the foam`
+                          : 'Flush with the foam'}
+                    </span>
+                    <span className="sys-panel__note">
+                      {L(shownRange.min)} to {L(shownRange.max)}
+                    </span>
+                  </Field>
+                  {step === 'design' && shownDef.params?.filter((pd) => !(shownDef.onLine && pd.key === 'bit')).map((pd) => (
                     <Field key={pd.key} label={pd.label.toLowerCase()}>
                       <NumField
                         label={pd.label}
+                        adorn={pd.label[0].toUpperCase()}
                         units={units}
-                        value={itemParams(selDef, sel.params)[pd.key]}
-                        onCommit={(v) => v > 0 && setParams(sel.uid, { ...itemParams(selDef, sel.params), [pd.key]: Math.min(pd.max, Math.max(pd.min, v)) })}
+                        value={itemParams(shownDef, shown.params)[pd.key]}
+                        onCommit={(v) => v > 0 && setParams(shown.uid, { ...itemParams(shownDef, shown.params), [pd.key]: Math.min(pd.max, Math.max(pd.min, v)) })}
                       />
                     </Field>
                   ))}
+                  {step === 'design' && shownDef.onLine && shownEv.onLine && (
+                    <LineBitField
+                      dia={shownEv.onLine.bitDia}
+                      bitId={shown.lineBit}
+                      depth={shownEv.sink}
+                      units={units}
+                      onPick={(d, id) => setLineBit([shown.uid], d, id)}
+                    />
+                  )}
+                  {shownEv.pockets.length > 0 && !shownEv.onLine && (
+                    <Field label={shownEv.pockets.length > 1 ? 'stepped pocket' : 'pocket'}>
+                      <span className="sys-panel__note">{shownEv.pockets.map((p) => L(p.depth)).join(' / ')} deep</span>
+                    </Field>
+                  )}
+                  {shownEv.problems.map((p) => (
+                    <div key={p} className="c3d-warn">
+                      {p}
+                    </div>
+                  ))}
+                  {step === 'design' && (
+                  <div className="sys-panel__actions">
+                    <button type="button" className="ss-btn ss-btn--sm" title="Duplicate (⌘D)" onClick={() => duplicate([shown.uid])}>
+                      <IconDuplicate size={14} />
+                      Duplicate
+                    </button>
+                    <button type="button" className="ss-btn ss-btn--sm sys-panel__remove" title="Remove (Delete)" onClick={() => removeItems([shown.uid])}>
+                      <IconDelete size={14} />
+                      Remove
+                    </button>
+                  </div>
+                  )}
                 </div>
               )}
-              {selEv.problems.map((p) => (
-                <div key={p} className="c3d-warn">
-                  {p}
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className="c3d-section">
-            <div className="c3d-row c3d-row--between">
-              <div className="ss-section-title">in the insert</div>
-              {layout.items.length > 0 && (
-                <button
-                  type="button"
-                  className="dt-link sys-link"
-                  onClick={() => {
-                    commit({ ...layout, items: [] })
-                    setSelected(null)
-                  }}
-                >
-                  clear all
-                </button>
-              )}
-            </div>
-            {layout.items.length === 0 ? (
-              <span className="c3d-muted-note">Nothing yet. The insert outline alone still fits your Systainer.</span>
-            ) : (
-              <ul className="sys-list">
-                {ev.items.map((e) => (
-                  <li key={e.uid} className={'sys-list__row' + (e.uid === selected ? ' is-selected' : '') + (e.problems.length ? ' has-problem' : '')}>
-                    <button type="button" className="sys-list__name" onClick={() => setSelected(e.uid)} title={e.problems.join(' ') || e.def.name}>
-                      {e.problems.length > 0 && <span className="sys-dot" aria-label="Needs attention" />}
-                      {e.def.short}
-                      <span className="ss-muted">{L(e.pockets[0]?.depth ?? 0)}</span>
-                    </button>
-                    <button type="button" className="sys-list__del" aria-label={`Remove ${e.def.short}`} onClick={() => removeItem(e.uid)}>
-                      <IconClose size={14} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+          </div>
           </div>
 
-          <div className="c3d-muted-note">
-            Pockets follow each item’s shape below the foam and step down where it rests lower. Sizes marked ≈ are estimates: check them against your own gear before cutting. Systainer model: Festool T-Loc reference
-            models (Printables, CC BY-NC-SA).
-          </div>
-        </aside>
+        </div>
+
       </div>
 
       {dragging && (
@@ -776,6 +1582,33 @@ export default function SystainerDialog({ units, onClose }: SystainerDialogProps
         </div>
       )}
     </div>
+    {fileOver && (
+      <div className="sys-file-drop" aria-hidden="true">
+        <div className="sys-file-drop__card">
+          <IconImportFile size={44} />
+          <strong>Drop a 3D model or an SVG to bring it in</strong>
+          <span>STL, OBJ, GLB, GLTF or SVG. It goes in the Systainer where you drop it.</span>
+        </div>
+      </div>
+    )}
+    {pendingCut && (
+      <PlanChangeWarning
+        onCancel={() => setPendingCut(null)}
+        onConfirm={() => {
+          cutWarned.current = true
+          commit(pendingCut)
+          setPendingCut(null)
+        }}
+      />
+    )}
+    {tracing && (
+      <div className="sys-trace-layer">
+        <Suspense fallback={null}>
+          <TraceHub units={units} onClose={() => setTracing(false)} onConfirm={addTraced} confirmLabel="Add to insert" defaultMode="outline" />
+        </Suspense>
+      </div>
+    )}
+    </>
   )
 }
 

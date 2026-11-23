@@ -7,6 +7,10 @@
 //               the pin board stands upright and a straight bit clears around the pins.
 //  - Knapp:     the pin-and-cove drawer joint. Dowels are milled on the drawer front's end grain;
 //               the drawer side gets half-round coves with a hole through each, cut from its face.
+//  - Finger:    square fingers (a box joint). Board B stands upright and its sockets are pocketed
+//               from the end grain; board A is cut the same way (square fingers) or flat from its
+//               face, with the bit's round inside corners matched, relieved (dogbone, T-bone) or
+//               chiselled.
 //
 // Every joint lives in one plane, the joint plane (mm): `a` across the boards' width (0..width),
 // `c` across the pin board's thickness from its outer face (c = 0) to its inside face. The tail
@@ -20,7 +24,7 @@ import { BITS } from '../carve3d/bits'
 import * as R from './region'
 import { dovetailCuts, dovetailLayout, type DovetailParams } from './dovetail'
 
-export type JointKind = 'dovetail' | 'finepin' | 'knapp'
+export type JointKind = 'dovetail' | 'finepin' | 'knapp' | 'finger'
 
 // ---------------------------------------------------------------------------------------------
 // Bits
@@ -71,8 +75,12 @@ export interface Fit {
   gap: number
   /** Pins and tails stand this far proud of the faces they come through, for planing flush, mm. */
   proud: number
-  /** 'round': the mating part copies the round corners the bit leaves; 'chisel': square them by hand. */
-  corners: 'round' | 'chisel'
+  /**
+   * 'round': the mating part copies the round corners the bit leaves; 'chisel': square them by hand.
+   * Finger joints cut flat can also relieve the corners instead: 'dogbone' (overcut on the
+   * diagonal) or 'tbone' (overcut along the socket), so the mating fingers stay square.
+   */
+  corners: 'round' | 'chisel' | 'dogbone' | 'tbone'
 }
 
 export const DEFAULT_FIT = { mm: { gap: 0.1, proud: 0.5, corners: 'round' }, in: { gap: 0.004 * 25.4, proud: 0.02 * 25.4, corners: 'round' } } as const satisfies Record<string, Fit>
@@ -116,6 +124,8 @@ export interface BoardLayout {
   title: string
   /** Where the layout goes on the board, short. */
   sub: string
+  /** The board side the layout is drawn on (names the imported guide). Default: the tail board's face for every joint but the dovetail, end grain otherwise. */
+  view?: 'face' | 'end'
   guide: Contour
   cuts: LayoutCut[]
 }
@@ -624,6 +634,348 @@ export function knappJoint(d: KnappDraft, fmt: Fmt): JointModel {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Finger (box) joints
+//
+// Board A plays the tail board (lies across the joint plane, its fingers run through board B's
+// thickness along c), board B the pin board (stands upright, its fingers run through A along b).
+
+export type FingerBoard = 'a' | 'b'
+
+export interface FingerDraft {
+  width: number
+  /** Board A's thickness: board B's fingers are this long. */
+  aThick: number
+  /** Board B's thickness: board A's fingers are this long. */
+  bThick: number
+  /** Fingers across the width, both boards together. null = auto. */
+  count: number | null
+  /** The board with the finger at the first edge. An odd count puts it at both edges. */
+  start: FingerBoard
+  /** Inner finger width (the average of an A and a B finger); the edge fingers take up the rest. null = from the count. */
+  fingerWidth: number | null
+  /** Board A's fingers ÷ board B's, 1 = equal. */
+  ratio: number
+  /** Width of each edge finger. null = like the others. */
+  edgeWidth: number | null
+  /** −0.8…0.8: fingers grow toward the middle (> 0) or toward the edges (< 0). 0 = even. */
+  graduate: number
+  /** Board A upright, its sockets pocketed from the end grain (square fingers), or flat, its sockets cut through from the face. */
+  aCut: 'upright' | 'flat'
+  aBit: BitChoice
+  bBit: BitChoice
+  fit: Fit
+}
+
+export interface FingerResolved {
+  count: number
+  maxCount: number
+  /** Auto count for these settings (before any override). */
+  autoCount: number
+  /** Finger boundaries across the width: count + 1 values from 0 to the width. */
+  edges: number[]
+  owner: FingerBoard[]
+  widths: number[]
+  /** Average inner finger width (both fingers when there are only two). */
+  fingerWidth: number
+  /** The first edge finger's width. */
+  edgeWidth: number
+  /** Narrowest inner A finger (board B's bit cuts its socket) and inner B finger (board A's bit). */
+  minA: number
+  minB: number
+  /** Narrowest inner A / B finger the other board's bit can cut a socket for. */
+  needA: number
+  needB: number
+  /** Every finger is wide enough. */
+  fits: boolean
+  aBit: StraightBit
+  bBit: StraightBit
+}
+
+const MIN_FINGER = 0.5
+const MAX_FINGERS = 401
+const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0)
+
+/** Finger owners and widths for `n` fingers. */
+function fingerWidths(d: FingerDraft, n: number): { owner: FingerBoard[]; widths: number[] } {
+  const W = d.width
+  const rho = Math.min(5, Math.max(0.2, d.ratio || 1))
+  const grad = Math.min(0.8, Math.max(-0.8, d.graduate || 0))
+  const other: FingerBoard = d.start === 'a' ? 'b' : 'a'
+  const owner = Array.from({ length: n }, (_, k) => (k % 2 === 0 ? d.start : other))
+  // Relative widths: the A:B ratio (an A and a B finger average 1), then the graduation, −1 at the edges to +1 mid-board.
+  const base = owner.map((o, k) => (o === 'a' ? (2 * rho) / (1 + rho) : 2 / (1 + rho)) * (1 + grad * (n <= 2 ? 0 : 1 - 2 * Math.abs((2 * k) / (n - 1) - 1))))
+  if (n >= 3 && d.edgeWidth != null) {
+    const inner = base.slice(1, -1)
+    const s = (W - 2 * d.edgeWidth) / sum(inner)
+    return { owner, widths: [d.edgeWidth, ...inner.map((b) => b * s), d.edgeWidth] }
+  }
+  if (n >= 3 && d.fingerWidth != null) {
+    const inner = base.slice(1, -1).map((b) => b * d.fingerWidth!)
+    const e = (W - sum(inner)) / 2
+    return { owner, widths: [e, ...inner, e] }
+  }
+  const s = W / sum(base)
+  return { owner, widths: base.map((b) => b * s) }
+}
+
+export function resolveFinger(d: FingerDraft): FingerResolved {
+  const aBit = resolveBit(d.aBit)
+  const bBit = resolveBit(d.bBit)
+  const W = d.width
+  // A finger's socket is cut in the other board: A's sockets by B's bit (plus the glue gap each side), B's by A's.
+  const needA = Math.max(MIN_FINGER, bBit.diameter + SLOT_CLEARANCE - 2 * d.fit.gap)
+  const needB = Math.max(MIN_FINGER, aBit.diameter + SLOT_CLEARANCE)
+  const fitsN = (n: number) => {
+    const { owner, widths } = fingerWidths(d, n)
+    // Edge sockets run off the board's side, so any width cuts; inner ones need room for the bit.
+    return widths.every((w, k) => w >= MIN_FINGER - 1e-9 && (k === 0 || k === n - 1 || w >= (owner[k] === 'a' ? needA : needB) - 1e-9))
+  }
+  let maxCount = 2
+  for (let n = 3; n <= MAX_FINGERS; n++) if (fitsN(n)) maxCount = n
+
+  // Auto: odd (the same board at both edges), fingers about as wide as the boards are thick.
+  const target = d.fingerWidth ?? Math.max(d.aThick, d.bThick)
+  const odd = (x: number) => Math.max(3, 2 * Math.round((x - 1) / 2) + 1)
+  let autoCount: number
+  if (d.edgeWidth != null) autoCount = odd((W - 2 * d.edgeWidth) / target + 2)
+  else if (d.fingerWidth != null) {
+    // As many fingers as leave each edge finger at least half a finger wide.
+    autoCount = 3
+    for (let n = 5; n <= MAX_FINGERS; n += 2) {
+      if (fingerWidths(d, n).widths[0] >= target / 2 - 1e-9) autoCount = n
+      else break
+    }
+  } else autoCount = odd(W / target)
+  if (autoCount > maxCount) autoCount = maxCount >= 3 && maxCount % 2 === 0 ? maxCount - 1 : maxCount
+  const count = Math.max(2, Math.min(maxCount, d.count ?? autoCount))
+
+  const { owner, widths } = fingerWidths(d, count)
+  const edges = [0]
+  for (const w of widths) edges.push(edges[edges.length - 1] + w)
+  edges[count] = W
+  const inner = widths.slice(1, -1)
+  const innerOf = (o: FingerBoard) => inner.filter((_, k) => owner[k + 1] === o)
+  const minOf = (o: FingerBoard) => {
+    const ws = innerOf(o)
+    return ws.length ? Math.min(...ws) : Infinity
+  }
+  return {
+    count,
+    maxCount,
+    autoCount,
+    edges,
+    owner,
+    widths,
+    fingerWidth: inner.length ? sum(inner) / inner.length : W / count,
+    edgeWidth: widths[0],
+    minA: minOf('a'),
+    minB: minOf('b'),
+    needA,
+    needB,
+    fits: fitsN(count),
+    aBit,
+    bBit,
+  }
+}
+
+export function fingerJoint(d: FingerDraft, fmt: Fmt): JointModel {
+  const r = resolveFinger(d)
+  const W = d.width
+  const tA = d.aThick
+  const tB = d.bThick
+  const p = d.fit.proud
+  const g = d.fit.gap
+  const L = bodyLength(W)
+  const rA = r.aBit.diameter / 2
+  const rB = r.bBit.diameter / 2
+  const runA = rA + RUN_OUT
+  const N = r.count
+  const xs = r.edges
+  const upright = d.aCut === 'upright'
+  const corners = d.fit.corners
+  const chisel = !upright && corners === 'chisel'
+  const bone = !upright && (corners === 'dogbone' || corners === 'tbone')
+  const aBitId = r.aBit.id === CUSTOM_BIT ? undefined : r.aBit.id
+  const bBitId = r.bBit.id === CUSTOM_BIT ? undefined : r.bBit.id
+
+  // Board A's sockets (board B's fingers): across B's thickness and on out past A's end; the edge ones run off the side.
+  const bIdx = r.owner.flatMap((o, k) => (o === 'b' ? [k] : []))
+  const span = (k: number): [number, number] => [k === 0 ? -runA : xs[k], k === N - 1 ? W + runA : xs[k + 1]]
+  const sockets = bIdx.map((k) => {
+    const [l, rr] = span(k)
+    return R.rect(l, -p - runA, rr, tB)
+  })
+  // Corner relief for a flat cut: a bone a little larger than the bit, so the bit clears the corner itself.
+  const rBone = rA + 0.1
+  const s = Math.SQRT1_2 * rA
+  const bonesFor = (k: number): R.Region[] => {
+    if (!bone) return []
+    const [l, rr] = span(k)
+    const dog = corners === 'dogbone'
+    const out: R.Region[] = []
+    if (k > 0) out.push(dog ? R.stadium(l + s, tB - s, 0, rBone) : R.stadium(l + rA, tB, 0, rBone))
+    if (k < N - 1) out.push(dog ? R.stadium(rr - s, tB - s, 0, rBone) : R.stadium(rr - rA, tB, 0, rBone))
+    return out
+  }
+  const socketShapes = bIdx.map((k, i) => (bone ? R.union(sockets[i], ...bonesFor(k)) : sockets[i]))
+  const tailStock = R.rect(0, -p, W, tB + L)
+  const tailIdeal = R.diff(tailStock, R.union(...sockets))
+  // Upright, the sockets run out of both faces and have no inside corners in this plane: square.
+  const tailCut = upright ? tailIdeal : R.diff(tailStock, R.union(...socketShapes.map((sh) => R.opening(sh, rA))))
+  const tailFinal = chisel ? tailIdeal : tailCut
+
+  // Board B: clear around its fingers, to A's fingers as they will be (square past any relief), plus the glue gap.
+  const pinStock = R.rect(0, 0, W, tB)
+  // Round to match: A's corner fillets end tangent to B's inside face; running each pocket out
+  // sideways there (into the waste past the face) lets B's bit finish them without a cusp. It
+  // starts a glue gap past the face, so the pocket's offset brings it to the face, not into it.
+  const shoulders =
+    !upright && corners === 'round'
+      ? r.owner.flatMap((o, k) => {
+          if (o !== 'a') return []
+          const left = k === 0 ? rA + rB : Math.min(rA + rB, r.widths[k - 1] / 2 - 0.01)
+          const right = k === N - 1 ? rA + rB : Math.min(rA + rB, r.widths[k + 1] / 2 - 0.01)
+          return [R.rect(xs[k] - left, tB + g, xs[k + 1] + right, tB + g + rB + RUN_OUT)]
+        })
+      : []
+  const pocketLine = R.union(R.runOut(R.inter(bone ? tailIdeal : tailFinal, pinStock), R.bounds(pinStock), rB + RUN_OUT), ...shoulders)
+  const pocketCut = R.opening(R.offset(pocketLine, g), rB)
+  const pinFinal = R.diff(pinStock, pocketCut)
+
+  const warnings: string[] = []
+  if (d.count != null && d.count > r.maxCount) warnings.push(`Only ${r.maxCount} fingers fit with these bits and widths.`)
+  if (r.widths.some((w) => w < MIN_FINGER - 1e-9))
+    warnings.push(r.edgeWidth < MIN_FINGER ? 'The edge fingers come out too narrow. Use fewer fingers or a narrower finger width.' : 'The fingers do not fit across the board. Use fewer or narrower fingers.')
+  if (r.minB < r.needB - 1e-9) warnings.push(`Board B’s fingers (${fmt(r.minB)}) are too narrow for board A’s bit (${fmt(r.aBit.diameter)}) to cut their sockets. Use fewer fingers or a smaller bit.`)
+  if (r.minA < r.needA - 1e-9) warnings.push(`Board A’s fingers (${fmt(r.minA)}) are too narrow for board B’s bit (${fmt(r.bBit.diameter)}) to cut their sockets. Use fewer fingers or a smaller bit.`)
+  const collide = overlap(tailFinal, pinFinal)
+  if (r.fits && collide > COLLISION) warnings.push('Board B’s bit cannot clear between its fingers. Use a smaller bit or fewer fingers.')
+  const flip = !upright && tA > r.aBit.cutLength + 1e-9
+  if (upright && tB + p > r.aBit.cutLength + 1e-9) warnings.push(`Board A’s sockets (${fmt(tB + p)}) are deeper than its bit cuts (${fmt(r.aBit.cutLength)}).`)
+  if (!upright && tA > 2 * r.aBit.cutLength + 1e-9) warnings.push(`Board A is too thick for its bit even from both faces (${fmt(r.aBit.cutLength)} each).`)
+  if (tA + p > r.bBit.cutLength + 1e-9) warnings.push(`Board B’s sockets (${fmt(tA + p)}) are deeper than its bit cuts (${fmt(r.bBit.cutLength)}).`)
+  const ok = r.fits && !(collide > COLLISION) && R.area(pinFinal) > 0 && R.area(tailFinal) > 0
+
+  const socketName = (k: number, i: number) => (k === 0 || k === N - 1 ? `Board A · edge socket ${k === 0 ? 'L' : 'R'}` : `Board A · socket ${i + 1}`)
+  const aDepth = upright ? tB + p : flip ? tA / 2 + 0.5 : tA
+  const tailLayout: BoardLayout = upright
+    ? {
+        title: 'Board A',
+        sub: `end grain · ${fmt(tB + p)} deep`,
+        view: 'end',
+        guide: R.toContours(R.rect(0, 0, W, tA))[0],
+        cuts: bIdx.map((k, i) => {
+          const [l, rr] = span(k)
+          return {
+            name: socketName(k, i),
+            contours: R.toContours(R.rect(l, -runA, rr, tA + runA)),
+            type: 'pocket' as CutType,
+            depth: aDepth,
+            offset: 0,
+            bitDia: r.aBit.diameter,
+            bitId: aBitId,
+            note: `Straight bit, ${fmt(aDepth)} deep from the end grain; the socket runs out of both faces.`,
+          }
+        }),
+      }
+    : {
+        title: 'Board A',
+        sub: `face · ${fmt(tA)} through`,
+        view: 'face',
+        guide: R.toContours(R.rect(0, -p, W, tB + Math.max(12, tB)))[0],
+        cuts: socketShapes.map((sh, i) => ({
+          name: socketName(bIdx[i], i),
+          contours: R.toContours(sh),
+          type: 'pocket' as CutType,
+          depth: aDepth,
+          offset: 0,
+          bitDia: r.aBit.diameter,
+          bitId: aBitId,
+          note: flip ? 'Through the board from both faces: half depth from each.' : 'Through the board: back it with a spoilboard.',
+        })),
+      }
+  const pinPockets = R.pieces(pocketLine)
+  const pinLayout: BoardLayout = {
+    title: 'Board B',
+    sub: `end grain · ${fmt(tA + p)} deep`,
+    view: 'end',
+    guide: R.toContours(pinStock)[0],
+    cuts: pinPockets.map((pc, i) => ({
+      name: `Board B · socket ${i + 1}`,
+      contours: R.toContours(R.pieceRegion(pc)),
+      type: 'pocket' as CutType,
+      depth: tA + p,
+      offset: g,
+      bitDia: r.bBit.diameter,
+      bitId: bBitId,
+      note: `Straight bit, ${fmt(tA + p)} deep.`,
+    })),
+  }
+
+  const relief =
+    corners === 'dogbone'
+      ? ' Dogbones at the inside corners let board B’s square fingers seat fully.'
+      : corners === 'tbone'
+        ? ' T-bones at the inside corners let board B’s square fingers seat fully.'
+        : ''
+  const steps: CutStep[] = [
+    upright
+      ? {
+          board: 'tail',
+          title: 'Board A, upright',
+          bit: r.aBit.name,
+          text: `Clamp it end grain up. Pocket the ${plural(bIdx.length, 'socket')} ${fmt(aDepth)} deep. They run out of both faces, so the fingers come out square.`,
+        }
+      : {
+          board: 'tail',
+          title: 'Board A, flat',
+          bit: r.aBit.name,
+          text: flip
+            ? `Face up on a spoilboard. Pocket the sockets ${fmt(aDepth)} deep, then turn the board over (long edge stays put) and cut the mirror image from the other face.${relief}`
+            : `Face up on a spoilboard. Pocket the sockets right through (${fmt(tA)}). Each socket runs off the end, so the bit enters from outside the board.${relief}`,
+        },
+    ...(chisel ? [{ board: 'tail' as const, title: 'Square the corners', text: `Pare the socket corners square with a chisel: the bit leaves them ${fmt(rA)} round.` }] : []),
+    {
+      board: 'pin',
+      title: 'Board B, upright',
+      bit: r.bBit.name,
+      text: `Clamp it end grain up. Pocket between its fingers ${fmt(tA + p)} deep with a ${fmt(g)} offset (the glue gap).${
+        !upright && corners === 'round' ? ' Its finger shoulders come out round to match board A’s socket corners.' : ''
+      }`,
+    },
+    { board: 'both', title: 'Glue up', text: p > 0 ? `The fingers stand ${fmt(p)} proud: plane or sand them flush once the glue is dry.` : 'Glue and clamp; the faces finish flush.' },
+  ]
+
+  const even = Math.abs(r.edgeWidth - r.fingerWidth) < 0.05
+  const rho = Math.min(5, Math.max(0.2, d.ratio || 1))
+  return {
+    kind: 'finger',
+    names: { tail: 'Board A', pin: 'Board B' },
+    width: W,
+    length: L,
+    tail: { grain: 'c', layers: [{ b0: 0, b1: tA, region: tailFinal }] },
+    pin: {
+      grain: 'b',
+      layers: [
+        { b0: -p, b1: tA, region: pinFinal },
+        { b0: tA, b1: tA + L, region: pinStock },
+      ],
+    },
+    slide: tA + p + Math.max(18, W * 0.12),
+    layouts: { tail: tailLayout, pin: pinLayout },
+    steps,
+    warnings,
+    ok,
+    summary: `${plural(N, 'finger')} · ${fmt(r.fingerWidth)}${even ? '' : ` · edges ${fmt(r.edgeWidth)}`}${Math.abs(rho - 1) > 1e-6 ? ` · A:B ${+rho.toFixed(2)}` : ''}${d.graduate ? ' · graduated' : ''}`,
+    label: `Finger joint – ${plural(N, 'finger')}`,
+    info: {
+      tail: { bit: r.aBit.name, sockets: upright ? `${fmt(aDepth)} deep from the end` : flip ? `${fmt(aDepth)} from each face` : `${fmt(tA)} through` },
+      pin: { bit: r.bBit.name, 'sockets depth': fmt(tA + p), 'glue gap': fmt(g) },
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Dovetail bit (the original joint), in the same shape
 
 export function dovetailJoint(params: DovetailParams, bitName: string, bitId: string | undefined, fmt: Fmt): JointModel {
@@ -720,7 +1072,7 @@ export function jointParts(m: JointModel): ImportPart[] {
     const move = (k: Contour): Contour => ({ closed: k.closed, pts: k.pts.map((q) => ({ x: q.x, y: q.y - minY + top })) })
     const guide = move(lay.guide)
     const shapes: Shape[] = [
-      shapeFromWorld('rect', `${lay.title} · ${which === 'tail' && m.kind !== 'dovetail' ? 'face' : 'end'}`, [guide], {
+      shapeFromWorld('rect', `${lay.title} · ${lay.view ?? (which === 'tail' && m.kind !== 'dovetail' ? 'face' : 'end')}`, [guide], {
         cut: { type: 'guide', depth: null, offset: 0, bitDia: lay.cuts[0]?.bitDia ?? 3 },
         meta: { role: 'guide', note: `${lay.title}: ${lay.sub}` },
       }),
