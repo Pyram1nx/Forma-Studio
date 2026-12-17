@@ -40,3 +40,6 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     scope.postMessage({ id: msg.id, ok: false, error: String(err) })
   }
 }
+
+// Tell the page this script has loaded, so it knows the worker is usable (pipeline.ts).
+scope.postMessage({ ready: true })

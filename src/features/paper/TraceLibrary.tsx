@@ -10,14 +10,14 @@
 //
 // TraceLibraryGrid is the grid of cards with its action bar, shared by the hub and the account
 // home's Traces page.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import type { JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { JSX, MouseEvent as ReactMouseEvent } from 'react'
 import type { Units } from '../../model/types'
 import { fmtLen } from '../../model/factory'
 import * as Ic from '../../ui/icons'
 import type { TraceResult } from './TraceMode'
 import type { VectorMode } from './trace'
-import { deleteTrace, renameTrace, saveTrace, traceSignature, useTraces, type SavedTrace } from './traceStore'
+import { deleteTraces, renameTrace, restoreTraces, saveTrace, traceSignature, useTraces, type SavedTrace } from './traceStore'
 import './traceLibrary.css'
 
 const loadTraceMode = () => import('./TraceMode')
@@ -75,95 +75,227 @@ function describe(t: SavedTrace, units: Units): string {
 }
 
 const dateOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' })
+const plural = (n: number) => `${n} ${n === 1 ? 'trace' : 'traces'}`
+
+/** How long a delete can be undone from the bar. */
+const UNDO_MS = 8000
 
 export interface TraceLibraryGridProps {
   traces: SavedTrace[] | null
   units: Units
-  selectedId: string | null
-  onSelect: (id: string | null) => void
+  /** The picked traces' ids, in the order they were picked. */
+  selected: string[]
+  onSelect: (ids: string[]) => void
+  /** Select mode: every card is a checkbox, for importing or deleting several at once. */
+  selecting: boolean
+  onSelecting: (on: boolean) => void
   onNew: () => void
-  /** Use the trace in the host (double-click, or the primary button). Absent: manage only. */
-  onUse?: (t: SavedTrace) => void
+  /** Use traces in the host (double-click, or the primary button). Absent: manage only. */
+  onUse?: (ts: SavedTrace[]) => void
   useLabel?: string
-  /** A host's message about the selected trace (it found nothing it can use in it). */
+  /** A host's message about the picked traces (it found nothing it can use in them). */
   note?: string | null
-  query?: string
+  query: string
+  onQuery: (q: string) => void
+  /** Listen for the library's keys (Delete, Cmd/Ctrl+A). Off while something covers it. */
+  active?: boolean
 }
 
-export function TraceLibraryGrid({ traces, units, selectedId, onSelect, onNew, onUse, useLabel = 'Use trace', note, query = '' }: TraceLibraryGridProps): JSX.Element {
+export function TraceLibraryGrid({
+  traces,
+  units,
+  selected,
+  onSelect,
+  selecting,
+  onSelecting,
+  onNew,
+  onUse,
+  useLabel = 'Use trace',
+  note,
+  query,
+  onQuery,
+  active = true,
+}: TraceLibraryGridProps): JSX.Element {
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState('')
-  const [askDelete, setAskDelete] = useState(false)
-  const selected = traces?.find((t) => t.id === selectedId) ?? null
+  const [undo, setUndo] = useState<SavedTrace[] | null>(null)
+  const undoTimer = useRef<number | undefined>(undefined)
 
-  useEffect(() => {
-    setRenaming(false)
-    setAskDelete(false)
-  }, [selectedId])
-
-  // A selection that was deleted elsewhere goes away.
-  useEffect(() => {
-    if (traces && selectedId && !selected) onSelect(null)
-  }, [traces, selectedId, selected, onSelect])
+  const byId = useMemo(() => new Map((traces ?? []).map((t) => [t.id, t])), [traces])
+  const picked = selected.map((id) => byId.get(id)).filter((t): t is SavedTrace => !!t)
+  const single = !selecting && picked.length === 1 ? picked[0] : null
+  const pickedSet = new Set(selected)
 
   const q = query.trim().toLowerCase()
   const shown = (traces ?? []).filter((t) => !q || t.name.toLowerCase().includes(q))
+  const allShown = shown.length > 0 && shown.every((t) => pickedSet.has(t.id))
+
+  useEffect(() => setRenaming(false), [single?.id])
+
+  // Picks that were deleted (here or in another page) go away.
+  useEffect(() => {
+    if (traces && picked.length !== selected.length) onSelect(picked.map((t) => t.id))
+  }, [traces, picked, selected.length, onSelect])
+
+  useEffect(() => () => window.clearTimeout(undoTimer.current), [])
+
+  const toggle = (id: string) => onSelect(pickedSet.has(id) ? selected.filter((x) => x !== id) : [...selected, id])
+
+  const clickCard = (t: SavedTrace, e: ReactMouseEvent) => {
+    if (selecting) return toggle(t.id)
+    // Cmd/Ctrl/Shift-click starts a multiple selection from the trace already picked.
+    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+      onSelecting(true)
+      return toggle(t.id)
+    }
+    onSelect(single?.id === t.id && !onUse ? [] : [t.id])
+  }
+
+  const selectAll = () => onSelect(allShown ? selected.filter((id) => !shown.some((t) => t.id === id)) : [...new Set([...selected, ...shown.map((t) => t.id)])])
 
   const commitRename = () => {
-    if (selected) void renameTrace(selected.id, draft)
+    if (single) void renameTrace(single.id, draft)
     setRenaming(false)
   }
 
+  /** Delete the picked traces at once; the bar offers Undo for a few seconds. */
   const remove = () => {
-    if (!selected) return
-    const i = shown.findIndex((t) => t.id === selected.id)
-    const next = shown[i + 1] ?? shown[i - 1] ?? null
-    void deleteTrace(selected.id)
-    onSelect(next?.id ?? null)
+    if (!picked.length) return
+    const gone = picked
+    void deleteTraces(gone.map((t) => t.id))
+    onSelect([])
+    setUndo(gone)
+    window.clearTimeout(undoTimer.current)
+    undoTimer.current = window.setTimeout(() => setUndo(null), UNDO_MS)
   }
 
+  const restore = () => {
+    if (!undo) return
+    const back = undo
+    // Pick them again once they are back in the list (a pick of a missing trace is dropped).
+    void restoreTraces(back).then(() => {
+      onSelect(back.map((t) => t.id))
+      if (back.length > 1) onSelecting(true)
+    })
+    setUndo(null)
+    window.clearTimeout(undoTimer.current)
+  }
+
+  // Delete/Backspace deletes the picked traces; Cmd/Ctrl+A picks every shown trace.
+  const keys = useRef({ remove, selectAll, onSelecting, shown })
+  keys.current = { remove, selectAll, onSelecting, shown }
+  useEffect(() => {
+    if (!active) return
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        keys.current.remove()
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && keys.current.shown.length) {
+        e.preventDefault()
+        keys.current.onSelecting(true)
+        keys.current.selectAll()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [active])
+
+  const count = traces?.length ?? 0
+  const barOn = selecting || picked.length > 0 || !!undo
+  const n = picked.length
+
   return (
-    <div className="tlib-body">
-      <ul className="tlib-grid" role="listbox" aria-label="Saved traces">
+    <div className={'tlib-body' + (selecting ? ' is-selecting' : '')}>
+      {count > 0 && (
+        <div className="tlib-tools">
+          <label className="tlib-tools__search">
+            <Ic.IconSearch size={16} />
+            <input type="search" placeholder="Search traces" value={query} onChange={(e) => onQuery(e.target.value)} aria-label="Search traces" />
+          </label>
+          <span className="tlib-tools__count">{selecting ? `${n} of ${plural(count)} selected` : plural(count)}</span>
+          {selecting && (
+            <button type="button" className="tlib-chip" onClick={selectAll} disabled={!shown.length}>
+              {allShown ? 'Select none' : 'Select all'}
+            </button>
+          )}
+          <button
+            type="button"
+            className={'tlib-chip tlib-chip--toggle' + (selecting ? ' is-on' : '')}
+            aria-pressed={selecting}
+            onClick={() => {
+              if (selecting) onSelect(picked.length > 1 ? [] : selected)
+              onSelecting(!selecting)
+            }}
+          >
+            {selecting ? (
+              'Done'
+            ) : (
+              <>
+                <Ic.IconCheck size={15} /> Select
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      <ul className="tlib-grid" role="listbox" aria-label="Saved traces" aria-multiselectable={selecting}>
         <li>
-          <button type="button" className="tlib-card tlib-card--new" onClick={onNew}>
+          <button type="button" className="tlib-card tlib-card--new" onClick={onNew} disabled={selecting}>
             <span className="tlib-card__thumb tlib-card__thumb--new">
-              <Ic.IconPlus size={26} />
+              <span className="tlib-card__plus">
+                <Ic.IconPlus size={24} />
+              </span>
             </span>
             <span className="tlib-card__name">New trace</span>
             <span className="tlib-card__meta">Paper, Shaper Trace or any image</span>
           </button>
         </li>
-        {shown.map((t) => (
-          <li key={t.id}>
-            <button
-              type="button"
-              role="option"
-              aria-selected={t.id === selectedId}
-              className={'tlib-card' + (t.id === selectedId ? ' is-on' : '')}
-              onClick={() => onSelect(t.id === selectedId && !onUse ? null : t.id)}
-              onDoubleClick={() => onUse?.(t)}
-              title={onUse ? `Double-click to ${useLabel.toLowerCase()}` : undefined}
-            >
-              <span className="tlib-card__thumb">
-                <TracePreview result={t.result} />
-                {t.result.photo && <img className="tlib-card__photo" src={t.result.photo} alt="" draggable={false} />}
-              </span>
-              <span className="tlib-card__name">{t.name}</span>
-              <span className="tlib-card__meta">{describe(t, units)}</span>
-              <span className="tlib-card__meta">{dateOf(t.createdAt)}</span>
-            </button>
-          </li>
-        ))}
+        {shown.map((t) => {
+          const on = pickedSet.has(t.id)
+          return (
+            <li key={t.id}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={on}
+                className={'tlib-card' + (on ? ' is-on' : '')}
+                onClick={(e) => clickCard(t, e)}
+                onDoubleClick={() => !selecting && onUse?.([t])}
+                title={selecting ? undefined : onUse ? `Double-click to ${useLabel.toLowerCase()}` : undefined}
+              >
+                <span className="tlib-card__thumb">
+                  <TracePreview result={t.result} />
+                  {t.result.photo && <img className="tlib-card__photo" src={t.result.photo} alt="" draggable={false} />}
+                  <span
+                    className="tlib-card__check"
+                    aria-hidden="true"
+                    onClick={(e) => {
+                      // The tick (shown on hover) starts select mode from any card.
+                      if (selecting) return
+                      e.stopPropagation()
+                      onSelecting(true)
+                      if (!on) onSelect([...selected, t.id])
+                    }}
+                  >
+                    <Ic.IconCheck size={14} />
+                  </span>
+                </span>
+                <span className="tlib-card__name">{t.name}</span>
+                <span className="tlib-card__meta">{describe(t, units)}</span>
+                <span className="tlib-card__meta">{dateOf(t.createdAt)}</span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
-      {traces === null && <p className="tlib-hint">Loading your traces…</p>}
-      {traces?.length === 0 && (
-        <p className="tlib-hint">No saved traces yet. Start one with New trace.</p>
-      )}
+      {traces === null && <p className="tlib-hint">Loading traces…</p>}
+      {traces?.length === 0 && <p className="tlib-hint">No saved traces yet. Start one with New trace.</p>}
       {!!traces?.length && !shown.length && <p className="tlib-hint">No traces match “{query}”.</p>}
 
-      <div className={'tlib-bar' + (selected ? ' is-on' : '')} aria-hidden={!selected}>
-        {selected && (
+      <div className={'tlib-bar' + (barOn ? ' is-on' : '')} aria-hidden={!barOn}>
+        {single ? (
           <>
             <div className="tlib-bar__info">
               {renaming ? (
@@ -183,44 +315,59 @@ export function TraceLibraryGrid({ traces, units, selectedId, onSelect, onNew, o
                   }}
                 />
               ) : (
-                <strong className="tlib-bar__name">{selected.name}</strong>
+                <strong className="tlib-bar__name">{single.name}</strong>
               )}
-              <span className="tlib-bar__meta">{note ?? describe(selected, units)}</span>
+              <span className={'tlib-bar__meta' + (note ? ' is-note' : '')}>{note ?? describe(single, units)}</span>
             </div>
-            {askDelete ? (
-              <>
-                <span className="tlib-bar__ask">Delete this trace? This can’t be undone.</span>
-                <button type="button" className="ss-btn" onClick={() => setAskDelete(false)}>
-                  Keep
-                </button>
-                <button type="button" className="ss-btn tlib-bar__danger" onClick={remove}>
-                  <Ic.IconDelete size={16} /> Delete
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="ss-btn"
-                  onClick={() => {
-                    setDraft(selected.name)
-                    setRenaming(true)
-                  }}
-                >
-                  <Ic.IconPencil size={16} /> Rename
-                </button>
-                <button type="button" className="ss-btn" onClick={() => setAskDelete(true)}>
-                  <Ic.IconDelete size={16} /> Delete
-                </button>
-                {onUse && (
-                  <button type="button" className="ss-btn ss-btn--primary" onClick={() => onUse(selected)}>
-                    <Ic.IconCheck size={16} /> {useLabel}
-                  </button>
-                )}
-              </>
+            <button
+              type="button"
+              className="ss-btn"
+              onClick={() => {
+                setDraft(single.name)
+                setRenaming(true)
+              }}
+            >
+              <Ic.IconPencil size={16} /> Rename
+            </button>
+            <button type="button" className="ss-btn tlib-bar__danger" onClick={remove}>
+              <Ic.IconDelete size={16} /> Delete
+            </button>
+            {onUse && (
+              <button type="button" className="ss-btn ss-btn--primary" onClick={() => onUse([single])}>
+                <Ic.IconCheck size={16} /> {useLabel}
+              </button>
             )}
           </>
-        )}
+        ) : undo && !n ? (
+          <>
+            <div className="tlib-bar__info">
+              <strong className="tlib-bar__name">{undo.length === 1 ? `Deleted “${undo[0].name}”` : `Deleted ${plural(undo.length)}`}</strong>
+            </div>
+            <button type="button" className="ss-btn" onClick={restore}>
+              <Ic.IconUndo size={16} /> Undo
+            </button>
+          </>
+        ) : selecting || n > 0 ? (
+          <>
+            <div className="tlib-bar__info">
+              <strong className="tlib-bar__name">
+                <span className="tlib-bar__count">{n}</span> {n === 1 ? 'trace' : 'traces'} selected
+              </strong>
+              <span className={'tlib-bar__meta' + (note ? ' is-note' : '')}>
+                {note ?? (n ? (onUse ? `${useLabel} together, or delete them.` : 'Delete them in one go.') : 'Click traces to select them.')}
+              </span>
+            </div>
+            <button type="button" className="ss-btn tlib-bar__danger" onClick={remove} disabled={!n}>
+              <Ic.IconDelete size={16} /> Delete{n > 1 ? ` ${n}` : ''}
+            </button>
+            {onUse && (
+              <button type="button" className="ss-btn ss-btn--primary" onClick={() => onUse(picked)} disabled={!n}>
+                <Ic.IconCheck size={16} /> {useLabel}
+                {n > 1 ? ` (${n})` : ''}
+              </button>
+            )}
+          </>
+        ) : null}
       </div>
     </div>
   )
@@ -246,7 +393,8 @@ export interface TraceHubProps {
 export default function TraceHub({ units, onClose, onConfirm, confirmLabel = 'Add to design', defaultMode, startNew = false }: TraceHubProps): JSX.Element {
   const traces = useTraces()
   const [view, setView] = useState<'library' | 'new'>(startNew ? 'new' : 'library')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [selecting, setSelecting] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
@@ -258,17 +406,20 @@ export default function TraceHub({ units, onClose, onConfirm, confirmLabel = 'Ad
   // Fetch Trace while the library is up, so New trace opens without a blank moment.
   useEffect(() => void loadTraceMode(), [])
 
-  const select = (id: string | null) => {
-    setSelectedId(id)
+  const select = useCallback((ids: string[]) => {
+    setSelected(ids)
     setNote(null)
-  }
+  }, [])
 
   /** Confirm in a new trace: keep it, then hand it to the host. */
   const confirmNew = (r: TraceResult): string | void => {
     const sig = traceSignature(r)
     if (!saved.current.has(sig)) {
       saved.current.add(sig)
-      void saveTrace(r).then((t) => setSelectedId(t.id))
+      void saveTrace(r).then((t) => {
+        setSelecting(false)
+        setSelected([t.id])
+      })
     }
     if (!onConfirm) return
     const msg = onConfirm(r)
@@ -282,33 +433,43 @@ export default function TraceHub({ units, onClose, onConfirm, confirmLabel = 'Ad
     else setView('library')
   }
 
-  const use = (t: SavedTrace) => {
-    if (!onConfirm) return
-    const msg = onConfirm(t.result)
-    if (msg) {
-      setSelectedId(t.id)
-      setNote(msg)
-    } else onClose()
+  /** Hand the picked traces to the host, one after another. Closes once any of them was taken. */
+  const use = (ts: SavedTrace[]) => {
+    if (!onConfirm || !ts.length) return
+    let took = 0
+    let msg: string | null = null
+    for (const t of ts) {
+      const m = onConfirm(t.result)
+      if (m) msg ??= m
+      else took++
+    }
+    if (took) return onClose()
+    setSelected(ts.map((t) => t.id))
+    setNote(ts.length > 1 ? `None of these can be used here. ${msg}` : msg)
   }
 
   // Escape: a new trace backs out to the library once Trace has nothing of its own to close
   // (it handles its sub-modes and intro in the window's capture phase, before this); the library
-  // clears its search, then closes. Document capture: after Trace, before the host's handlers.
+  // clears its search, then select mode or the pick, then closes. Document capture: after Trace,
+  // before the host's handlers.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
+      // Renaming: the field's own Escape cancels the rename.
+      if ((e.target as HTMLElement | null)?.classList?.contains('tlib-bar__rename')) return
       e.preventDefault()
       e.stopPropagation()
       if (view === 'new') return closeNew()
       if (query) setQuery('')
-      else if (selectedId) select(null)
+      else if (selecting) {
+        setSelecting(false)
+        select([])
+      } else if (selected.length) select([])
       else onClose()
     }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
   })
-
-  const count = traces?.length ?? 0
 
   return (
     <>
@@ -318,24 +479,16 @@ export default function TraceHub({ units, onClose, onConfirm, confirmLabel = 'Ad
         </button>
         <div className="tlib__scroll">
           <header className="tlib__head">
-            <div className="tlib__kicker">Your</div>
-            <h1 className="tlib__title">TRACES</h1>
-            <p className="tlib__sub">
-              {count ? `${count} saved. ` : ''}
-              {onConfirm ? 'Pick a trace to use it again, or trace a new drawing.' : 'Every trace you make is kept here for any feature to use.'}
-            </p>
-            {count > 0 && (
-              <label className="tlib__search">
-                <Ic.IconSearch size={16} />
-                <input type="search" placeholder="Search traces" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search traces" />
-              </label>
-            )}
+            <h1 className="tlib__title forma-wordmark">TRACE</h1>
+            <p className="tlib__sub">{onConfirm ? 'Pick saved traces to use again, or trace a new drawing.' : 'Every trace you make is kept here for any feature to use.'}</p>
           </header>
           <TraceLibraryGrid
             traces={traces}
             units={units}
-            selectedId={selectedId}
+            selected={selected}
             onSelect={select}
+            selecting={selecting}
+            onSelecting={setSelecting}
             onNew={() => {
               accepted.current = false
               setView('new')
@@ -344,6 +497,8 @@ export default function TraceHub({ units, onClose, onConfirm, confirmLabel = 'Ad
             useLabel={confirmLabel}
             note={note}
             query={query}
+            onQuery={setQuery}
+            active={view === 'library'}
           />
         </div>
       </div>

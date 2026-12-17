@@ -99,18 +99,63 @@ window. A design that is already open in the studio is switched to in place. In 
 browser the same screens are pages: `/` is the home page, `/account` the account and saved
 designs, and `/studio` the editor.
 
-### Releases and updates
+### Installing
 
-- Pushing a tag such as `v0.2.0` runs `.github/workflows/release.yml`. It builds macOS
-  (Apple Silicon and Intel), Windows and Linux, and publishes a GitHub Release.
-- The release notes come from the matching `## <version>` section of `CHANGELOG.md`.
-- The app checks the latest release every time it opens. If there is a newer version it
-  shows the release notes on request and asks before downloading and installing.
+Download the installer for your system from the
+[latest release](https://github.com/Pyram1nx/Forma-Studio/releases/latest):
+
+| System | File |
+| --- | --- |
+| macOS, Apple Silicon (M1 and newer) | `Forma-Studio_<version>_aarch64.dmg` |
+| macOS, Intel | `Forma-Studio_<version>_x64.dmg` |
+| Windows 10 and 11 | `Forma-Studio_<version>_x64-setup.exe` |
+| Linux, any distribution | `Forma-Studio_<version>_amd64.AppImage` (make it executable, then run it) |
+| Debian, Ubuntu | `Forma-Studio_<version>_amd64.deb` |
+| Fedora, openSUSE | `Forma-Studio-<version>-1.x86_64.rpm` |
+
+Everything in the app, Trace included, works without an internet connection. Only account
+sync and the update check go online.
+
+Until the app is signed with an Apple Developer ID, macOS may say it can't check the app
+for malware, or that it is damaged. Open it with right-click → **Open**, or run
+`xattr -cr "/Applications/Forma Studio.app"` once. Windows may show SmartScreen: choose
+**More info → Run anyway**.
+
+### Updates
+
+The app checks for a new version a few seconds after it opens and every six hours while
+it stays open (Settings → Updates turns this off, and has **Check now**; the studio's app
+menu has **Check for Updates**). When there is one, it asks once, and an **Update to
+x.y.z** button stays in the home sidebar and the studio toolbar. One click downloads the
+update, checks its signature, saves every open design, installs it over the running app and
+opens the new version. No installer to download by hand.
+
+- **macOS**: the app replaces itself and restarts.
+- **Windows**: the installer runs without questions (per-user install, no administrator)
+  and opens the new version.
+- **Linux**: the AppImage replaces itself. The `.deb` and `.rpm` installs update with their
+  own package, so the system asks for your password (`pkexec`).
+
+### Releases (maintainer)
+
+- `node scripts/set-version.mjs X.Y.Z` sets the version in `package.json`,
+  `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`. Add a `## X.Y.Z` section to
+  `CHANGELOG.md`; it becomes the release notes shown in the update prompt.
+- Pushing the tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds macOS (Apple
+  Silicon and Intel), Windows and Linux, writes `latest.json` with an entry for every
+  platform and installer type (`scripts/updater-manifest.mjs`), and publishes the GitHub
+  Release only once every build has finished, so installed apps never see a half-made
+  release.
+- Running the workflow by hand from the Actions tab is a dry run: the same builds, kept as
+  workflow artifacts for a week, with nothing published.
 - Update packages are signed with a Tauri updater key. The private key is stored only as
-  the `TAURI_SIGNING_PRIVATE_KEY` repository secret. The public key is in
-  `src-tauri/tauri.conf.json`.
-- Before a release, bump `version` in `src-tauri/tauri.conf.json` and `package.json`,
-  and add a changelog section.
+  the `TAURI_SIGNING_PRIVATE_KEY` repository secret (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+  if it has one). The public key is in `src-tauri/tauri.conf.json`. Losing the private key
+  means installed apps can no longer update.
+- Optional macOS signing and notarisation: set the secrets `APPLE_CERTIFICATE` (base64
+  `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` and, for notarisation,
+  `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_P8` (the `.p8` file's text).
+  Without them the Mac app is signed ad hoc.
 
 ### Saving and accounts
 

@@ -30,6 +30,45 @@ export interface Prefs {
    * does; 'pan' swaps the two. Ctrl/cmd + scroll stays zoom either way (it is pinch on a trackpad).
    */
   mouseNav: 'zoom' | 'pan'
+  /** How the Systainer tool's 3D view navigates (its Design settings' Navigation section). */
+  sysNav: SysNav
+}
+
+/** The Systainer viewer's navigation settings. */
+export interface SysNav {
+  /**
+   * A trackpad's or Magic Mouse's two-finger scroll: 'orbit' turns the 3D view (the 2D view
+   * pans), 'pan' slides it, 'zoom' zooms. ⇧ + scroll pans and ⌘/⌃ + scroll zooms either way.
+   */
+  scroll: 'orbit' | 'pan' | 'zoom'
+  /** A mouse wheel's roll: zoom or pan. */
+  wheel: 'zoom' | 'pan'
+  /** Drags and scrolls turn the 3D view the other way. */
+  invertOrbit: boolean
+  /** Zoom toward the pointer instead of the view's centre. */
+  zoomToPointer: boolean
+  /** The 3D view glides to a stop after an orbit. */
+  smooth: boolean
+  /** Orbit and zoom speed; panning keeps the view under the pointer at any speed. */
+  speed: NavSpeed
+}
+
+export type NavSpeed = 'slow' | 'normal' | 'fast'
+export const NAV_SPEED: Record<NavSpeed, number> = { slow: 0.5, normal: 1, fast: 2 }
+
+export const DEFAULT_SYS_NAV: SysNav = { scroll: 'orbit', wheel: 'zoom', invertOrbit: false, zoomToPointer: false, smooth: true, speed: 'normal' }
+
+function parseSysNav(v: unknown): SysNav {
+  const n = (v && typeof v === 'object' ? v : {}) as Partial<SysNav>
+  const d = DEFAULT_SYS_NAV
+  return {
+    scroll: n.scroll === 'pan' || n.scroll === 'zoom' ? n.scroll : 'orbit',
+    wheel: n.wheel === 'pan' ? 'pan' : 'zoom',
+    invertOrbit: bool(n.invertOrbit, d.invertOrbit),
+    zoomToPointer: bool(n.zoomToPointer, d.zoomToPointer),
+    smooth: bool(n.smooth, d.smooth),
+    speed: n.speed === 'slow' || n.speed === 'fast' ? n.speed : 'normal',
+  }
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -45,6 +84,7 @@ export const DEFAULT_PREFS: Prefs = {
   bitDia: DEFAULT_CUT.bitDia,
   depth: DEFAULT_CUT.depth,
   mouseNav: 'zoom',
+  sysNav: DEFAULT_SYS_NAV,
 }
 
 const KEY = SYNCED_SETTINGS.prefs
@@ -75,6 +115,7 @@ export function parsePrefs(raw: string | null): Prefs {
       bitDia: positive(p.bitDia) ?? d.bitDia,
       depth: positive(p.depth) ?? null,
       mouseNav: p.mouseNav === 'pan' ? 'pan' : 'zoom',
+      sysNav: parseSysNav(p.sysNav),
     }
   } catch {
     return DEFAULT_PREFS

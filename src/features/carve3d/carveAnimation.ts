@@ -240,6 +240,50 @@ export class CarveAnimation {
     this.onProgress?.(0)
   }
 
+  /**
+   * Jump to a fraction (0..1) of the route length, cutting everything before it. Going backwards
+   * rewinds to uncut stock and re-cuts up to the point. Keeps the play/pause state.
+   */
+  seek(fraction: number): void {
+    if (this.disposed || !Number.isFinite(fraction)) return
+    const f = Math.min(1, Math.max(0, fraction))
+    const last = this.route.length - 1
+    const target = f * this.total
+    const wasRunning = this.running
+    if (this.cum[Math.min(this.seg, Math.max(0, last))] + this.t > target) this.reset()
+    this.jMin = Infinity
+    this.jMax = -Infinity
+    while (this.seg < last) {
+      const L = this.segLen[this.seg]
+      const left = target - (this.cum[this.seg] + this.t)
+      if (left <= 1e-9) break
+      const d = Math.min(L - this.t, left)
+      const cutting = !this.route[this.seg + 1].rapid
+      const n = cutting ? Math.max(1, Math.ceil(d / this.stepLen)) : 1
+      const t0 = this.t
+      for (let k = 1; k <= n; k++) {
+        this.t = t0 + (d * k) / n
+        this.placeAt(this.t)
+        if (cutting) this.stamp()
+      }
+      if (L - this.t <= 1e-9) {
+        this.seg++
+        this.t = 0
+      }
+    }
+    this.placeAt(this.t)
+    if (this.jMax >= this.jMin) syncHeightfieldGeometry(this.geometry, this.hf, [this.jMin - 1, this.jMax + 1])
+    this.pending = 0
+    this.credit = 0
+    this.dustLife.fill(0)
+    this.dustPos.fill(PARK)
+    this.dustDirty = true
+    this.finished = this.seg >= last
+    this.running = wasRunning && !this.finished
+    this.bitGroup.position.set(this.cx, this.cy, this.cz)
+    this.onProgress?.(this.progress)
+  }
+
   /** Advance by dt seconds (clamped). Call once per rendered frame. */
   update(dt: number): void {
     if (this.disposed) return

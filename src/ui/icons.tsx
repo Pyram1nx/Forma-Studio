@@ -135,6 +135,8 @@ export const IconInfoOutline = F(
   <path fillRule="evenodd" clipRule="evenodd" d="M1.33325 8.00016C1.33325 4.32016 4.31992 1.3335 7.99992 1.3335C11.6799 1.3335 14.6666 4.32016 14.6666 8.00016C14.6666 11.6802 11.6799 14.6668 7.99992 14.6668C4.31992 14.6668 1.33325 11.6802 1.33325 8.00016ZM8.66659 7.3335V11.3335H7.33325V7.3335H8.66659ZM7.99992 13.3335C5.05992 13.3335 2.66659 10.9402 2.66659 8.00016C2.66659 5.06016 5.05992 2.66683 7.99992 2.66683C10.9399 2.66683 13.3333 5.06016 13.3333 8.00016C13.3333 10.9402 10.9399 13.3335 7.99992 13.3335ZM8.66659 4.66683V6.00016H7.33325V4.66683H8.66659Z" />,
   '0 0 16 16',
 )
+// Warning triangle: the unsaved-progress warning (editor/UnsavedWarning).
+export const IconWarning = I(<><path d="M12 3.75 2.8 19.75h18.4Z" /><path d="M12 9.5v4.5" /><path d="M12 17h.01" /></>)
 export const IconLock = I(<><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>)
 export const IconUnlock = I(<><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>)
 // Linked dimensions: Studio's aspect-ratio chain (the unlinked state is IconUnlink).
@@ -181,6 +183,18 @@ export const IconSystainer = I(<><path d="M3.5 8.5h17v11h-17Z" /><path d="M3.5 1
 export const IconTape = I(<><path d="M3 8.5h18v7H3Z" /><path d="M6 11h3M6 13h3M11 11h2M11 13h2M15 11h3M15 13h3" /></>)
 export const IconPaper = I(<><path d="M6 3.5h8.5L18 7v13.5H6Z" /><path d="M14 3.5V7.5h4" /><path d="M8.5 14c1.5-3 3-3 4 0s2.5 2.5 3-1" /></>)
 export const IconHelp = F(<path fillRule="evenodd" clipRule="evenodd" d="M2.5 12C2.5 6.48 6.98 2 12.5 2C18.02 2 22.5 6.48 22.5 12C22.5 17.52 18.02 22 12.5 22C6.98 22 2.5 17.52 2.5 12ZM13.5 16V18H11.5V16H13.5ZM12.5 20C8.09 20 4.5 16.41 4.5 12C4.5 7.59 8.09 4 12.5 4C16.91 4 20.5 7.59 20.5 12C20.5 16.41 16.91 20 12.5 20ZM8.5 10C8.5 7.79 10.29 6 12.5 6C14.71 6 16.5 7.79 16.5 10C16.5 11.2829 15.71 11.9733 14.9408 12.6455C14.211 13.2833 13.5 13.9046 13.5 15H11.5C11.5 13.1787 12.4421 12.4566 13.2704 11.8217C13.9202 11.3236 14.5 10.8792 14.5 10C14.5 8.9 13.6 8 12.5 8C11.4 8 10.5 8.9 10.5 10H8.5Z" />, '0 0 25 24')
+/** Orbit: an ellipse round a centre dot with an arrowhead, for 3D-view navigation. */
+export const IconOrbit = I(<><ellipse cx="12" cy="12" rx="9" ry="4.5" /><path d="m15.5 5.5 2.5 2-3 1.2" /><circle cx="12" cy="12" r="1.5" /></>)
+/** A trackpad with two finger dots, for the two-finger scroll setting. */
+export const IconTrackpad = I(<><rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="10" cy="11" r="1" /><circle cx="14" cy="11" r="1" /><path d="M12 15.5v-2" /></>)
+/** Two opposing arrows, for inverting a direction. */
+export const IconSwapDir = I(<><path d="M4 8.5h14M14.5 5 18 8.5 14.5 12" /><path d="M20 15.5H6M9.5 12 6 15.5 9.5 19" /></>)
+/** A pointer over a magnifier's plus, for zoom to pointer. */
+export const IconZoomPointer = I(<><circle cx="10" cy="10" r="6" /><path d="M10 7.5v5M7.5 10h5" /><path d="m14.5 14.5 5.5 5.5" /></>)
+/** A gauge, for navigation speed. */
+export const IconSpeed = I(<><path d="M4.5 17a8 8 0 1 1 15 0" /><path d="m12 13 4-4.5" /><circle cx="12" cy="13" r="1.2" /></>)
+/** A curve easing to rest, for the smooth (damped) orbit. */
+export const IconGlide = I(<><path d="M3.5 18c5 0 6-12 17-12" /><path d="M3.5 21h17" /></>)
 export const IconKeyboard = I(<><rect x="3" y="6" width="18" height="12" rx="2" /><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8" /></>)
 export const IconUser = I(<><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" /></>)
 /** Three sliders: the account's Settings (presets) page. */

@@ -409,6 +409,14 @@
 .ui-viewport.mode-review {
   background: var(--canvas-bg);
 }
+/* Back in Design from Plan or Review, the sheet cross-fades over 0.2s. Only the viewport fades:
+   its Plan / Review background thins out over the layer's (app.css .ui-layer), which has already
+   taken the design colour. In Design that background is transparent, which a light/dark switch
+   never changes, so nothing here chases the token fade. */
+.ui-viewport.mode-design {
+  background: transparent;
+  transition: background 0.2s;
+}
 .rv-bg {
   fill: var(--canvas-bg);
 }
@@ -557,4 +565,24 @@
   stroke: var(--blue-050);
   stroke-width: 2;
   pointer-events: none;
+}
+
+/* Reference images (features/refimage): a thin frame over the picture, blue when hovered or selected. */
+.cv-refimg image {
+  pointer-events: none;
+}
+.cv-refimg__frame {
+  stroke: var(--gray-400, #b9bcc4);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+}
+.cv-refimg__frame.is-hover {
+  stroke: var(--blue-050);
+  stroke-width: 2px;
+  stroke-dasharray: none;
+}
+.cv-refimg__frame.is-selected {
+  stroke: var(--sel-stroke);
+  stroke-width: 2px;
+  stroke-dasharray: none;
 }

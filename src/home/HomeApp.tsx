@@ -20,7 +20,8 @@ const TapeGenerator = lazy(() => import('../features/tape/TapeGenerator'))
 import { openDesignInStudio } from '../desktop/windows'
 import * as Ic from '../ui/icons'
 import DesignPreview from '../ui/DesignPreview'
-import UpdatePrompt from '../desktop/UpdatePrompt'
+import UpdatePrompt, { UpdateButton } from '../desktop/UpdatePrompt'
+import { onPrepareRestart } from '../desktop/updater'
 import '../styles/home.css'
 
 export type Page = 'designs' | 'systainers' | 'joints' | 'tape' | 'traces' | 'bits' | 'settings' | 'account'
@@ -88,6 +89,9 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
     // Saved in another window (the studio), pulled from the account, or deleted.
     return subscribeDesigns(() => setDesigns(listRecent()))
   }, [])
+
+  // Restarting into an update: write any save still in flight first.
+  useEffect(() => onPrepareRestart(persistPendingNow), [])
 
   useEffect(() => {
     void countLocalDesignsToCopy().then(setToCopy)
@@ -164,6 +168,7 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
             </div>
           ))}
         </nav>
+        <UpdateButton className="update-button--side" />
         <button className="home__account-chip" onClick={() => setPage('account')}>
           <span className="home__avatar" aria-hidden="true">
             {session ? session.email.charAt(0).toUpperCase() : '?'}
@@ -248,7 +253,7 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
           </section>
         )}
       </main>
-      <UpdatePrompt checkOnLaunch />
+      <UpdatePrompt />
     </div>
   )
 }

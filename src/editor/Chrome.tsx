@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { confirmDiscard, openTool } from './fileActions'
+import { openTool } from './fileActions'
 import { groupAction, selectionHasReference, useStore } from '../state/store'
 import * as Ic from '../ui/icons'
 import { HoverButton } from '../ui/HoverButton'
 import { LogoMenuButton } from '../ui/LogoMenuButton'
 import { MM_PER_IN, SNAP_KINDS, type DocSettings, type Mode, type SnapKind, type Units } from '../model/types'
-import { importSVGFile } from '../io/svgImport'
-import { parseDoc, pickFile } from '../io/projectFile'
+import { pickAndImport } from './fileImport'
 import { shapesBBox } from '../geometry/transform'
 import { gridSizeMm } from './grid'
+import { UpdateButton } from '../desktop/UpdatePrompt'
 
 /** Unsaved work needs confirmation before it is replaced (New / Open / Recent / Import of a design file). */
 
@@ -98,23 +98,7 @@ export function LeftRail() {
       setTimeout(() => document.getElementById('shape-search')?.focus(), 30)
     }
   }
-  const importFile = async () => {
-    // The picker takes focus and gives no outside pointer-down, so close the popover first.
-    st().setPopover(null)
-    try {
-      const f = await pickFile('.svg,image/svg+xml,.forma,.formastudio,.shaperstudio,.json')
-      if (/\.(forma|formastudio|shaperstudio|json)$/i.test(f.name)) {
-        if (!confirmDiscard()) return
-        st().setDoc(parseDoc(await f.text()))
-        return
-      }
-      const payload = await importSVGFile(f)
-      if (!payload.shapes.length) st().showToast('No paths found in that SVG')
-      else st().importPayload(payload)
-    } catch (e) {
-      if ((e as Error).message !== 'No file') st().showToast('Import failed: ' + (e as Error).message)
-    }
-  }
+  const importFile = () => void pickAndImport()
   return (
     <>
     <MobileCreate
@@ -233,6 +217,7 @@ export function TopRight() {
   const st = useStore.getState
   return (
     <div className="top-right">
+      <UpdateButton className="update-button--toolbar" />
       <HoverButton
         label={hasSel ? 'Zoom to Selection' : 'Recenter'}
         className="ui-round"
@@ -531,16 +516,18 @@ export function ActionBar() {
   const textShape = selection.length === 1 ? shapes.find((s) => s.id === selection[0]) : undefined
   // ShapeShifter applies to two or more shapes, or to a single result of an earlier merge (to re-edit it).
   // Locked text can't be re-typeset.
+  const onlyImages = useStore((s) => s.selection.length > 0 && s.selection.every((id) => s.doc.shapes.find((x) => x.id === id)?.kind === 'image'))
   const live = {
+    onlyImages,
     groupAct,
-    canShapeShift: selection.length >= 2 || !!textShape?.meta?.shifterOf?.length,
+    canShapeShift: (selection.length >= 2 || !!textShape?.meta?.shifterOf?.length) && !shapes.some((s) => s.kind === 'image' && selection.includes(s.id)),
     isText: textShape?.kind === 'text' && !textShape.locked,
   }
   // The desktop bar stays mounted so it can ladder out; it keeps the last selection's tools while it leaves.
   const frozen = useRef(live)
   if (visible) frozen.current = live
   if (mode !== 'design') return null
-  const { canShapeShift, isText } = frozen.current
+  const { canShapeShift, isText, onlyImages: imagesOnly } = frozen.current
   const st = useStore.getState
   const groupItem =
     frozen.current.groupAct === 'group'
@@ -563,7 +550,7 @@ export function ActionBar() {
         fabIcon={<IconWrench />}
         items={[
           ...(canShapeShift ? [{ label: 'ShapeShifter', icon: <Ic.IconShapeShifter />, onClick: () => st().enterShapeShifter() }] : []),
-          { label: 'Offset', icon: <Ic.IconOffset />, onClick: () => st().openDialog('offset') },
+          ...(imagesOnly ? [] : [{ label: 'Offset', icon: <Ic.IconOffset />, onClick: () => st().openDialog('offset') }]),
           { label: 'Mirror', icon: <Ic.IconMirrorH />, onClick: () => st().mirrorSelected('h') },
           ...(groupItem ? [groupItem] : []),
         ]}
@@ -585,7 +572,7 @@ export function ActionBar() {
     )}
     {/* Tools fly up one at a time, left to right, when something is selected, and drop away the same way. */}
     <div className={'action-bar ladder' + (visible ? '' : ' is-hidden')} role="toolbar" aria-label="Selection actions" aria-hidden={!visible} inert={!visible}>
-      <HoverButton style={next()} label="Offset" labelSide="top" className="ui-round ui-round--dark" onClick={() => st().openDialog('offset')}>
+      <HoverButton style={next()} label="Offset" labelSide="top" className="ui-round ui-round--dark" collapsed={imagesOnly} onClick={() => st().openDialog('offset')}>
         <Ic.IconOffset />
       </HoverButton>
       <HoverButton

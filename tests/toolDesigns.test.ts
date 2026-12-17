@@ -110,3 +110,25 @@ describe('tool designs', () => {
     expect(td.legacyToolState('joinery')).toBeNull()
   })
 })
+
+describe('systainer customization in saved designs', () => {
+  it('keeps the look (part and shape colours, lid art) through storage and a .forma file', async () => {
+    const { cleanLook } = await import('../src/features/systainer/look')
+    const look = {
+      colors: { lid: '#57a639', handle: '#18171c' },
+      art: {
+        top: [{ id: 'a1', kind: 'svg' as const, svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>', aspect: 1, name: 'logo', x: 0, y: -50, h: 20, colors: { 0: '#db011c' } }],
+        front: [],
+      },
+    }
+    const layout = JSON.stringify({ size: 105, items: [], look })
+    const d = td.newToolDesign('systainer', layout, 'Kit')
+    expect(td.putToolDesign('systainer', d)).toBe(true)
+    // Browser storage.
+    const stored = td.getToolDesign('systainer', d.id)!
+    expect(cleanLook(JSON.parse(stored.data!).look)).toEqual(look)
+    // Saved to the computer and opened again.
+    const opened = td.parseToolFile('systainer', td.serializeToolFile('systainer', stored))
+    expect(cleanLook(JSON.parse(opened.data!).look)).toEqual(look)
+  })
+})

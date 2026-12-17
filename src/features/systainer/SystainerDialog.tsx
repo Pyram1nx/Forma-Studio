@@ -9,13 +9,14 @@ import { offsetContours } from '../../geometry/offset'
 import { pointInContours } from '../../geometry/transform'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../../storage/space'
 import { importSVGFile } from '../../io/svgImport'
-import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconImportFile, IconRedo, IconReviewMode, IconShapes, IconTrace, IconUnits, IconUndo } from '../../ui/icons'
+import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconGlide, IconImportFile, IconMouse, IconRedo, IconReviewMode, IconShapes, IconSpeed, IconSwapDir, IconTrace, IconTrackpad, IconUnits, IconUndo, IconZoomPointer } from '../../ui/icons'
+import { usePrefs, type SysNav } from '../../state/prefs'
 import { NumField } from '../../editor/Panels'
 import { Field } from '../carve3d/fields'
 import { getItem, itemParams, type CategoryId, type ItemDef } from './catalog'
 import { defaultLayout, depthRange, fillThickness, insertCuts, liveCuts, liveOverride, SHAPER_FOAM, evaluate, insertShapes, placedDepth, posed, type CutOverride, type Fit, type Layout, type Placed, type PlacedEval } from './layout'
 import { baseDepth, insertOutline, SYS_SIZES, sysSpec, type SysSize } from './systainerModel'
-import SystainerViewer, { type ViewerHandle, type ViewMode } from './SystainerViewer'
+import SystainerViewer, { type ViewAngle, type ViewerHandle, type ViewMode } from './SystainerViewer'
 import SystainerPlan from './SystainerPlan'
 import LineBitField from './LineBitField'
 import { CutPropertiesPanel, PlanChangeWarning, PlanSettingsPanel, type CutPatch } from './SystainerPlanPanel'
@@ -27,6 +28,13 @@ import type { TraceResult } from '../paper/TraceMode'
 import { hasModelMesh, isUploaded, MODEL_ACCEPT, readUploadedModel, registerModel, UPLOAD_TILE, type UploadedModel } from './uploaded'
 import { getModels, pruneModels, putModel } from './modelStore'
 import { listToolDesigns } from '../toolDesigns'
+import { useDarkFade } from '../../state/theme'
+import { artBytes, artFor, cleanLook, MAX_ART_BYTES, LID_FIELDS, LOOK_PARTS, partColor, withArt, withColor, type LidPlace, type LookPart, type SysLook } from './look'
+import ColorChooser from './ColorChooser'
+import { colorPopOpen } from './colorPresets'
+import LidArtEditor, { LidArtThumb } from './LidArtEditor'
+import PresetLibrary from './PresetLibrary'
+import { BRAND_PRESETS, presetLook, presetOf, type BrandPreset } from './brandPresets'
 import '../carve3d/carve3d.css'
 import './systainer.css'
 
@@ -100,6 +108,50 @@ function UnitsSeg({ units, onChange }: { units: Units; onChange: (u: Units) => v
   )
 }
 
+/** A segmented control for one of the Navigation settings. */
+function NavSeg<K extends keyof SysNav>({ k, label, options }: { k: K; label: string; options: [SysNav[K], string, string?][] }) {
+  const value = usePrefs((s) => s.sysNav[k])
+  return (
+    <div className="ss-seg" role="group" aria-label={label}>
+      {options.map(([v, text, title]) => (
+        <button key={String(v)} type="button" aria-pressed={value === v} title={title} onClick={() => usePrefs.getState().set({ sysNav: { ...usePrefs.getState().sysNav, [k]: v } })}>
+          {text}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Studio's switch (editor/Chrome.tsx Switch) for one of the Navigation settings' flags. */
+function NavSwitch({ k, label }: { k: 'invertOrbit' | 'zoomToPointer' | 'smooth'; label: string }) {
+  const on = usePrefs((s) => s.sysNav[k])
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className={'ss-switch' + (on ? ' is-on' : '')}
+      onClick={() => usePrefs.getState().set({ sysNav: { ...usePrefs.getState().sysNav, [k]: !on } })}
+    />
+  )
+}
+
+/** The Navigation section's camera shortcuts. */
+const VIEW_ANGLE_BUTTONS: { angle: ViewAngle; label: string; title: string }[] = [
+  { angle: 'reset', label: 'Reset', title: 'Back to the opening view' },
+  { angle: 'front', label: 'Front', title: 'Look at the latch side' },
+  { angle: 'side', label: 'Side', title: 'Look from the right' },
+  { angle: 'top', label: 'Top', title: 'Look straight down in 3D' },
+]
+
+/** Customize's camera shortcuts: the lid top, the front label panel, and the case all round. */
+const CUSTOM_VIEWS: { angle: ViewAngle; label: string; title: string }[] = [
+  { angle: 'reset', label: '3D', title: 'The case all round' },
+  { angle: 'top', label: 'Top', title: 'Look down on the lid top' },
+  { angle: 'front', label: 'Front', title: 'Look at the front label panel and the catch' },
+]
+
 /** A fresh random spin for each roll of a newly placed tape item (see ItemDef.randomSpin). */
 const newSpinSeed = () => Math.floor(Math.random() * 0x7fffffff)
 
@@ -135,7 +187,7 @@ function loadSaved(raw: string | null): Layout | null {
     const fit: Fit = l.fit === 'roomy' || l.fit === 'loose' ? l.fit : 'standard'
     const models = Array.isArray(l.models) ? l.models.filter((m: UploadedModel) => m && typeof m.id === 'string' && m.natural > 0) : []
     // Uploaded models' meshes load from IndexedDB after this (see the dialog), so their items stay.
-    return { ...defaultLayout(), ...l, fit, traced, svgShapes, models, items: l.items.filter((i) => getItem(i.item) || isUploaded(i.item)) }
+    return { ...defaultLayout(), ...l, fit, traced, svgShapes, models, look: cleanLook(l.look), items: l.items.filter((i) => getItem(i.item) || isUploaded(i.item)) }
   } catch {
     return null
   }
@@ -231,6 +283,16 @@ function SvgPreview({ layout, units }: { layout: Layout; units: Units }) {
   )
 }
 
+/** Customize's mark on the rail: a painter's palette. */
+const IconCustomize = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z" />
+    <circle cx="7.5" cy="11.5" r="1" fill="currentColor" />
+    <circle cx="9.5" cy="7.5" r="1" fill="currentColor" />
+    <circle cx="14.5" cy="7.5" r="1" fill="currentColor" />
+  </svg>
+)
+
 export default function SystainerDialog({ units, onUnitsChange, onClose, onImport, saved, onSave, menuButton }: SystainerDialogProps) {
   const [layout, setLayout] = useState<Layout>(() => loadSaved(saved === undefined ? readScoped(STORE_KEY) : saved) ?? defaultLayout())
   /** The selected items, the latest picked last. Shift-click adds to it; only selected gear drags. */
@@ -260,6 +322,18 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   const cutWarned = useRef(false)
   /** The shared Trace flow is open over the insert, scanning a drawing to cut. */
   const [tracing, setTracing] = useState(false)
+  /**
+   * Customize: a view of its own, entered from Design's rail. The brand presets take the left, the
+   * Systainer's colours and lid art the right, the shut case the middle; Done (or Esc) leaves it.
+   */
+  const [customizing, setCustomizing] = useState(false)
+  /** The lid as it was before Customize shut it, opened again on the way out. */
+  const lidBefore = useRef<boolean | null>(null)
+  /** The lid art editor is open on one of the two fields. */
+  const [artPlace, setArtPlace] = useState<LidPlace | null>(null)
+  /** The art editor's snapping (Studio's Smart Alignment magnet); kept while the dialog is open. */
+  const [artSnap, setArtSnap] = useState(true)
+  const dark = useDarkFade() > 0.5
   /** Where the Trace tile was dropped: the traced drawing is centred there (null: on the insert). */
   const traceAt = useRef<{ x: number; y: number } | null>(null)
   const openTrace = (at: { x: number; y: number } | null) => {
@@ -294,7 +368,8 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   const [hist, setHist] = useState({ past: 0, future: 0 })
   const syncHist = () => setHist({ past: past.current.length, future: future.current.length })
   const viewer = useRef<ViewerHandle>(null)
-  const toolbarRef = useRef<HTMLDivElement>(null)
+  /** Studio's selection action bar, at the bottom of the view. */
+  const barRef = useRef<HTMLDivElement>(null)
   const layoutRef = useRef(layout)
   const onSaveRef = useRef(onSave)
   useLayoutEffect(() => {
@@ -520,7 +595,8 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   const addSvgFileRef = useRef(addSvgFile)
   addSvgFileRef.current = addSvgFile
   useEffect(() => {
-    if (tracing) return
+    // The lid art editor takes its own drops (SVG art for the lid, not gear).
+    if (tracing || artPlace) return
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
     // dragenter / dragleave fire for every element crossed: count them to know when it left the page.
     let depth = 0
@@ -563,7 +639,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
       window.removeEventListener('drop', drop)
       setFileOver(false)
     }
-  }, [tracing])
+  }, [tracing, artPlace])
 
   const removeItems = useCallback(
     (ids: readonly string[]) => {
@@ -681,6 +757,37 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
     commit({ ...cur, cuts: Object.keys(next).length ? next : undefined })
   }
 
+  /** Into Customize: nothing selected, the 3D view with the lid shut so both label fields show. */
+  const enterCustomize = () => {
+    setLibraryOpen(false)
+    setSettingsOpen(false)
+    setSelected([])
+    setRingOn(false)
+    setView('3d')
+    lidBefore.current = lidOpen
+    setLidOpen(false)
+    setCustomizing(true)
+    viewer.current?.look('reset')
+  }
+  /** Out of Customize, the lid as it was. */
+  const leaveCustomize = () => {
+    setCustomizing(false)
+    if (lidBefore.current != null) setLidOpen(lidBefore.current)
+    lidBefore.current = null
+  }
+  /** Dress the case as a brand's (null: Forma's own look again): one undo step. */
+  const pickPreset = async (p: BrandPreset | null) => {
+    if (!p) {
+      if (layoutRef.current.look) commit({ ...layoutRef.current, look: undefined })
+      return
+    }
+    const look = await presetLook(p)
+    if (p.logo && !look.art?.top?.length) setModelNote({ text: `Couldn’t load the ${p.brand} logo: the case has its colours without it.`, error: true })
+    commit({ ...layoutRef.current, look })
+  }
+  /** The preset the design wears (null: Forma's own look; undefined: colours of its own). */
+  const curPreset = layout.look ? presetOf(layout.look)?.id : null
+
   /** Switch step. Review shows the cut file, so nothing stays selected; only Design turns the gear. */
   const goStep = useCallback((s: Step) => {
     setStep(s)
@@ -689,7 +796,10 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
       setSelected([])
       setPlanSel([])
     }
-    if (s !== 'design') setRingOn(false)
+    if (s !== 'design') {
+      setRingOn(false)
+      setCustomizing(false)
+    }
   }, [])
 
   /** Review's Add to design: the insert, as the SVG preview shows it, goes to the studio as one group. */
@@ -702,8 +812,8 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   // Keyboard: captured ahead of the editor so Escape clears the selection before closing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Trace has the keyboard while it is open.
-      if (tracing) return
+      // Trace has the keyboard while it is open, and so have the lid art editor and an open palette.
+      if (tracing || artPlace || colorPopOpen()) return
       // The Plan warning holds the keyboard while it asks: Escape cancels it.
       if (pendingCut) {
         if (e.key === 'Escape') {
@@ -744,6 +854,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
       else if (mod && k === 'a' && step === 'plan') setPlanSel(cutsRef.current.map((c) => c.key))
       else if (mod) handled = false
       else if (k === 'escape' && step === 'plan' && planSel.length) setPlanSel([])
+      else if (k === 'escape' && customizing) leaveCustomize()
       else if (k === 'escape') {
         if (has) setSelected([])
         else onClose()
@@ -766,7 +877,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [selected, undo, redo, duplicate, removeItems, rotateBy, flip, moveItems, onClose, tracing, step, goStep, pendingCut, planSel.length, settingsOpen, libraryOpen])
+  }, [selected, undo, redo, duplicate, removeItems, rotateBy, flip, moveItems, onClose, tracing, step, goStep, pendingCut, planSel.length, settingsOpen, libraryOpen, artPlace, customizing])
 
   // Escape that Trace leaves unhandled (it backs out of its own sub-modes and intro first) closes
   // it, as the studio's Escape closes Trace there. Bubble phase, so Trace's own handling runs first.
@@ -896,10 +1007,6 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   const selItems = selected.flatMap((u) => layout.items.filter((i) => i.uid === u))
   const selIds = selItems.map((i) => i.uid)
   const anySel = selItems.length > 0
-  /** One item alone: only then can it be flipped, turned and resized. */
-  const sel = selItems.length === 1 ? selItems[0] : undefined
-  const selDef = sel && getItem(sel.item)
-  const selPose = selDef && sel ? selDef.poses[sel.pose] ?? selDef.poses[0] : undefined
   /**
    * The depth slider for the whole selection: it shifts every item's sink by the same amount, so
    * their depths keep their distances from each other. Its value is their mean sink, and its ends
@@ -936,6 +1043,27 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   const shownEv = shown && ev.items.find((e) => e.uid === shown.uid)
   const shownRange = shownEv ? depthRange(shownEv, ev) : null
   const shownDepth = shownMulti ? groupDepth(shownItems.flatMap((i) => ev.items.filter((e) => e.uid === i.uid))) : null
+  // The selection bar shows the same items as the card, so it too keeps the last selection's
+  // tools while it ladders out after deselecting.
+  const barVisible = anySel && step === 'design'
+  /** Flip, to the pose after the one shown: one item with more than one orientation. */
+  const barFlip = shown && shownDef && shownDef.poses.length > 1 ? shownDef.poses[(shown.pose + 1) % shownDef.poses.length] ?? shownDef.poses[0] : undefined
+  /** The depth slider for everything shown: its value, clamped to what it can reach, and its reading. */
+  const barDepth = groupDepth(shownItems.flatMap((i) => ev.items.filter((e) => e.uid === i.uid)))
+  const barDepthValue = barDepth ? Math.min(barDepth.max, Math.max(barDepth.min, barDepth.value)) : 0
+  const barDepthText = barDepth ? (barDepth.mixed ? 'Mixed' : L(barDepth.evs[0].sink)) : ''
+  // The bar wraps on a narrow view. Its height tells the settings card and the model note how far
+  // to stand above it (systainer.css reads --sys-bar-h).
+  useLayoutEffect(() => {
+    const bar = barRef.current
+    const view = bar?.parentElement
+    if (!bar || !view) return
+    const fit = () => view.style.setProperty('--sys-bar-h', `${bar.offsetHeight}px`)
+    const ro = new ResizeObserver(fit)
+    ro.observe(bar)
+    fit()
+    return () => ro.disconnect()
+  }, [step])
   const problems = ev.items.filter((e) => e.problems.length).length
   const missingModels = modelsLoaded ? layout.items.filter((i) => isUploaded(i.item) && !hasModelMesh(i.item)).length : 0
   const spec = sysSpec(layout.size)
@@ -972,7 +1100,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
         <div className="ss-dialog__main sys-main">
           {/* The viewport: the 3D/2D stage (or the SVG preview), its overlay, and Studio's left rail
               with the gear library it opens. */}
-          <div className={'sys-view' + (step === 'plan' ? ' theme--plan is-plan' : '')}>
+          <div className={'sys-view' + (step === 'plan' ? ' theme--plan is-plan' : '') + (barVisible ? ' has-bar' : '') + (customizing && step === 'design' ? ' is-customizing' : '')}>
           <input
             ref={fileRef}
             type="file"
@@ -1008,112 +1136,89 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
               showItems={showItems}
               ringOn={ringOn && step === 'design'}
               locked={step !== 'design'}
-              toolbarRef={toolbarRef}
-              onSelect={setSelected}
+              onSelect={customizing ? () => {} : setSelected}
+              look={layout.look}
               onMove={(id, x, y, done) => moveItems(selIds, id, x, y, done ? 'end' : 'live')}
               onRotate={(id, rot, done) => patchItem(id, { rot: norm(rot) }, done ? 'end' : 'live')}
               onResize={(id, params, done, x, y) => setParams(id, params, done ? 'end' : 'live', { x, y })}
             />
-            {anySel && showItems && step === 'design' && (
-              <div ref={toolbarRef} className="sys-toolbar" style={{ visibility: 'hidden' }} onPointerDown={(e) => e.stopPropagation()}>
-                <div className="sys-toolbar__inner">
-                  {step === 'design' && (
-                  <div className="sys-toolbar__row">
-                    {sel && selDef && selDef.poses.length > 1 && (
-                      <button type="button" className="sys-tb-btn sys-tb-btn--flip" title="Flip to the next orientation (F)" onClick={() => flip(selIds)}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3" />
-                          <path d="M18 3v4h-4M6 21v-4h4" />
-                        </svg>
-                        <span>{selPose?.label}</span>
-                      </button>
-                    )}
-                    {sel ? (
-                      <>
-                        <button
-                          type="button"
-                          className="sys-tb-btn"
-                          title="Rotate (drag the ring; ⇧R / R snap 90°)"
-                          aria-label="Rotate"
-                          aria-pressed={ringOn}
-                          onClick={() => setRingOn(!ringOn)}
-                        >
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M4 12a8 8 0 1 0 2.3-5.7" />
-                            <path d="M4 4v4h4" />
-                          </svg>
-                        </button>
-                        <span className="sys-toolbar__angle">{Math.round(sel.rot)}°</span>
-                      </>
-                    ) : (
-                      <span className="sys-toolbar__angle" title="Shift-click gear to add it to the selection or take it out">
-                        {selItems.length} items
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      className="sys-tb-btn"
-                      title="Show the depth slider"
-                      aria-label="Depth"
-                      aria-pressed={depthOn}
-                      onClick={() => setDepthOn(!depthOn)}
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M4 5h16" />
-                        <path d="M12 5v14" />
-                        <path d="M7.5 14.5 12 19l4.5-4.5" />
-                      </svg>
-                    </button>
-                    <button type="button" className="sys-tb-btn" title="Duplicate (⌘D)" aria-label="Duplicate" onClick={() => duplicate(selIds)}>
-                      <IconDuplicate size={16} />
-                    </button>
-                    <button type="button" className="sys-tb-btn" title="Remove (Delete)" aria-label="Remove" onClick={() => removeItems(selIds)}>
-                      <IconDelete size={18} />
-                    </button>
-                  </div>
-                  )}
-                  {selDepth && depthOn && (() => {
-                    const d = selDepth
-                    const v = Math.min(d.max, Math.max(d.min, d.value))
-                    const text = d.mixed ? 'Mixed' : L(d.evs[0].sink)
-                    return (
-                      <label
-                        className="sys-toolbar__depth"
-                        title={d.evs.length > 1 ? 'How deep the selection sits: the items move together, keeping their depths relative to each other' : d.evs[0].def.notch ? 'How deep it cuts' : 'How deep it sits in the foam'}
-                      >
-                        <span className="sys-toolbar__label">Depth</span>
-                        <input
-                          type="range"
-                          className="sys-depth"
-                          min={d.min}
-                          max={d.max}
-                          step={0.5}
-                          value={v}
-                          disabled={d.max - d.min < 0.5}
-                          aria-valuetext={text}
-                          style={{ '--p': `${(d.max > d.min ? (v - d.min) / (d.max - d.min) : 1) * 100}%` } as CSSProperties}
-                          onPointerDown={() => {
-                            depthSlide.current = { uids: selIds, changed: false }
-                            // The release can land off the slider.
-                            window.addEventListener('pointerup', endDepthSlide, { once: true })
-                          }}
-                          onChange={(e) => slideDepth(+e.target.value)}
-                          onBlur={endDepthSlide}
-                        />
-                        <span className="sys-toolbar__value">{text}</span>
-                      </label>
-                    )
-                  })()}
-                </div>
-              </div>
-            )}
           </div>
+          {/* Studio's selection action bar (editor/Chrome.tsx ActionBar), with the selected gear's
+              quick settings: Flip, Rotate with its angle, Depth, Duplicate and Remove. Several
+              items can't be flipped or turned, so their count stands in. As there, the bar stays
+              mounted and holds the last selection's tools while it ladders out, and a tool that no
+              longer applies sinks away before its slot closes. */}
+          {step === 'design' && (
+            <div ref={barRef} className={'action-bar ladder sys-bar' + (barVisible ? '' : ' is-hidden')} role="toolbar" aria-label="Selection actions" aria-hidden={!barVisible} inert={!barVisible}>
+              <HoverButton style={rung(0)} label={barFlip ? `Flip to ${barFlip.label}` : 'Flip'} labelSide="top" className="ui-round ui-round--dark" collapsed={!barFlip} title="Flip to the next orientation (F)" onClick={() => flip(selIds)}>
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3" />
+                  <path d="M18 3v4h-4M6 21v-4h4" />
+                </svg>
+              </HoverButton>
+              <div className={'sys-pill sys-pill--angle is-open' + (shown ? '' : ' is-collapsed')} style={rung(1)} inert={!shown}>
+                <HoverButton label="Rotate" labelSide="top" className="ui-round ui-round--dark" active={ringOn} pressed={ringOn} title="Rotate (drag the ring; ⇧R / R snap 90°)" onClick={() => setRingOn(!ringOn)}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 12a8 8 0 1 0 2.3-5.7" />
+                    <path d="M4 4v4h4" />
+                  </svg>
+                </HoverButton>
+                {/* Room for three digits, so the bar doesn't shift as an angle passes 9° or 99°. */}
+                <span className="sys-pill__text">{Math.round(shown?.rot ?? 0)}°</span>
+              </div>
+              <div className={'sys-pill sys-pill--count is-open' + (shownMulti ? '' : ' is-collapsed')} style={rung(2)} inert={!shownMulti}>
+                <span className="sys-pill__text" title="Shift-click gear to add it to the selection or take it out">
+                  {shownItems.length} items
+                </span>
+              </div>
+              <div className={'sys-pill sys-pill--depth' + (depthOn ? ' is-open' : '')} style={rung(3)}>
+                <HoverButton label="Depth" labelSide="top" className="ui-round ui-round--dark" active={depthOn} pressed={depthOn} title={depthOn ? 'Hide the depth slider' : 'Show the depth slider'} onClick={() => setDepthOn(!depthOn)}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 5h16" />
+                    <path d="12 5v14" />
+                    <path d="7.5 14.5 12 19l4.5-4.5" />
+                  </svg>
+                </HoverButton>
+                {barDepth && (
+                  <label className="sys-pill__slider" title={barDepth.evs.length > 1 ? 'How deep the selection sits: the items move together, keeping their depths relative to each other' : barDepth.evs[0].def.notch ? 'How deep it cuts' : 'How deep it sits in the foam'}>
+                    <span className="sys-pill__label">Depth</span>
+                    <input
+                      type="range"
+                      className="sys-depth"
+                      aria-label="Depth"
+                      min={barDepth.min}
+                      max={barDepth.max}
+                      step={0.5}
+                      value={barDepthValue}
+                      disabled={barDepth.max - barDepth.min < 0.5}
+                      aria-valuetext={barDepthText}
+                      style={{ '--p': `${(barDepth.max > barDepth.min ? (barDepthValue - barDepth.min) / (barDepth.max - barDepth.min) : 1) * 100}%` } as CSSProperties}
+                      onPointerDown={() => {
+                        depthSlide.current = { uids: selIds, changed: false }
+                        // The release can land off the slider.
+                        window.addEventListener('pointerup', endDepthSlide, { once: true })
+                      }}
+                      onChange={(e) => slideDepth(+e.target.value)}
+                      onBlur={endDepthSlide}
+                    />
+                    <span className="sys-pill__value">{barDepthText}</span>
+                  </label>
+                )}
+              </div>
+              <HoverButton style={rung(4)} label="Duplicate" labelSide="top" className="ui-round ui-round--dark" title="Duplicate (⌘D)" onClick={() => duplicate(selIds)}>
+                <IconDuplicate />
+              </HoverButton>
+              <HoverButton style={rung(5)} label="Remove" labelSide="top" className="ui-round ui-round--dark" title="Remove (Delete)" onClick={() => anySel && removeItems(selIds)}>
+                <IconDelete />
+              </HoverButton>
+            </div>
+          )}
           {step === 'review' && <SvgPreview layout={layout} units={units} />}
           {/* Plan: the cut file in Studio's Plan view, as Add to design will place it. */}
           {step === 'plan' && <SystainerPlan cuts={cuts} selected={planKeys} cutAll={cutAll} units={units} onSelect={setPlanSel} />}
 
           <div className="c3d-overlay sys-overlay">
-            {step === 'design' && (
+            {step === 'design' && !customizing && (
               <div className="ss-seg c3d-viewtoggle" role="group" aria-label="View">
                 {(['3d', '2d'] as const).map((v) => (
                   <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>
@@ -1127,7 +1232,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 Cut paths
               </button>
             )}
-            {view === '3d' && step === 'design' && (
+            {view === '3d' && step === 'design' && !customizing && (
               <button type="button" className="ss-btn sys-lid" aria-pressed={!lidOpen} onClick={() => setLidOpen((o) => !o)} title="Shut the lid to check what stands proud">
                 {lidOpen ? 'Close lid' : 'Open lid'}
               </button>
@@ -1140,6 +1245,21 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 <IconRedo size={18} />
               </button>
             </div>
+            {customizing && step === 'design' && (
+              <div className="sys-custom-bar">
+                <span className="sys-custom-bar__title">Customize</span>
+                <div className="ss-seg sys-custom-bar__views" role="group" aria-label="Look at">
+                  {CUSTOM_VIEWS.map((b) => (
+                    <button key={b.angle} type="button" title={b.title} onClick={() => viewer.current?.look(b.angle)}>
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="ss-btn sys-custom-bar__lid" aria-pressed={!lidOpen} onClick={() => setLidOpen((o) => !o)} title="Open the lid to see the case’s inside colour">
+                  {lidOpen ? 'Close lid' : 'Open lid'}
+                </button>
+              </div>
+            )}
             <span className="ss-muted sys-overlay__info">
               {spec.name} · {layout.items.length} item{layout.items.length === 1 ? '' : 's'}
               {problems > 0 && <span className="sys-badge-warn"> · {problems} to fix</span>}
@@ -1156,7 +1276,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 </span>
               )}
             </span>
-            {view === '3d' && step === 'design' && (
+            {view === '3d' && step === 'design' && !customizing && (
               <button type="button" className="ss-btn sys-xray" aria-pressed={xray} onClick={() => setXray((x) => !x)} title="Ghost the walls: see the pockets from the side, and the gear through the shut lid">
                 <IconEye size={16} />
                 X-ray
@@ -1164,7 +1284,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
             )}
             {/* The gear toggle and the steps hold the top right together, wrapping as one when the view is narrow. */}
             <div className="sys-overlay__end">
-            {step === 'design' && (
+            {step === 'design' && !customizing && (
               <button type="button" className="ss-btn sys-gear" aria-pressed={!showItems} onClick={() => setShowItems((s) => !s)} title="Hide the gear to see the cutouts alone">
                 <IconShapes size={16} />
                 {showItems ? 'Hide gear' : 'Show gear'}
@@ -1173,6 +1293,11 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
             {/* Studio's mode switcher (editor/Chrome.tsx), same look: 1, 2, 3 switch too. The
                 selected Design tab carries Studio's settings chevron; clicking it again opens
                 the settings popover below. */}
+            {customizing && step === 'design' && (
+              <button type="button" className="ss-btn ss-btn--primary sys-custom-done" title="Back to the insert (Esc)" onClick={leaveCustomize}>
+                Done
+              </button>
+            )}
             <div className="mode-switcher sys-steps" role="group" aria-label="Step">
               {STEPS.map((m, i) => {
                 const sel = m.id === step
@@ -1209,15 +1334,89 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 <SettingsRow icon={<IconUnits size={20} />} label="Units">
                   <UnitsSeg units={units} onChange={onUnitsChange} />
                 </SettingsRow>
+                {/* Navigation: camera shortcuts, then how the mouse and trackpad drive the view
+                    (account-wide prefs, so every Systainer design navigates the same way). */}
+                <div className="sys-settings__head">Navigation</div>
+                <div className="sys-settings__views" role="group" aria-label="Camera">
+                  {VIEW_ANGLE_BUTTONS.map((b) => (
+                    <button
+                      key={b.angle}
+                      type="button"
+                      className="ss-btn ss-btn--sm"
+                      title={b.angle === 'reset' && view === '2d' ? 'Recentre the 2D view' : b.title}
+                      onClick={() => {
+                        // The angles are the 3D view's; Reset recentres whichever view is up.
+                        if (b.angle !== 'reset' && view === '2d') setView('3d')
+                        viewer.current?.look(b.angle)
+                      }}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+                <SettingsRow icon={<IconTrackpad size={20} />} label="Trackpad">
+                  <NavSeg
+                    k="scroll"
+                    label="Two-finger scroll"
+                    options={[
+                      ['orbit', 'Orbit', 'Two-finger scroll turns the 3D view (pans the 2D one)'],
+                      ['pan', 'Pan', 'Two-finger scroll slides the view'],
+                      ['zoom', 'Zoom', 'Two-finger scroll zooms'],
+                    ]}
+                  />
+                </SettingsRow>
+                <SettingsRow icon={<IconMouse size={20} />} label="Mouse wheel">
+                  <NavSeg
+                    k="wheel"
+                    label="Mouse wheel"
+                    options={[
+                      ['zoom', 'Zoom', 'Rolling the wheel zooms'],
+                      ['pan', 'Pan', 'Rolling the wheel pans'],
+                    ]}
+                  />
+                </SettingsRow>
+                <SettingsRow icon={<IconSpeed size={20} />} label="Speed">
+                  <NavSeg
+                    k="speed"
+                    label="Orbit and zoom speed"
+                    options={[
+                      ['slow', '½×', 'Slow'],
+                      ['normal', '1×', 'Normal'],
+                      ['fast', '2×', 'Fast'],
+                    ]}
+                  />
+                </SettingsRow>
+                <SettingsRow icon={<IconSwapDir size={20} />} label="Invert orbit">
+                  <NavSwitch k="invertOrbit" label="Invert orbit" />
+                </SettingsRow>
+                <SettingsRow icon={<IconZoomPointer size={20} />} label="Zoom to pointer">
+                  <NavSwitch k="zoomToPointer" label="Zoom to pointer" />
+                </SettingsRow>
+                <SettingsRow icon={<IconGlide size={20} />} label="Smooth orbit">
+                  <NavSwitch k="smooth" label="Smooth orbit" />
+                </SettingsRow>
+                <p className="sys-settings__hint">Middle-drag orbits, right-drag pans. ⇧ + scroll pans; ⌘ or Ctrl + scroll and pinch always zoom.</p>
               </div>
             )}
             </div>
           </div>
 
           {/* Studio's left rail (editor/Chrome.tsx LeftRail): round tools with their names on hover.
-              While gear is selected it ladders off to the left, as Studio's does. */}
-          {step === 'design' && (
-            <nav className={'canvas-action-menu ladder sys-rail' + (anySel ? ' is-hidden' : '')} aria-label="Tools" aria-hidden={anySel} inert={anySel}>
+              While gear is selected it ladders off to the left, as Studio's does. A click takes its
+              focus back off the tool: left there, the next key pressed (⇧ + scroll to pan, ⌘Z) turns
+              it into a keyboard focus, which names the tool again (systainer.css, Left rail). */}
+          {step === 'design' && customizing && <PresetLibrary current={curPreset} onPick={(p) => void pickPreset(p)} />}
+          {step === 'design' && !customizing && (
+            <nav
+              className={'canvas-action-menu ladder sys-rail' + (anySel ? ' is-hidden' : '')}
+              aria-label="Tools"
+              aria-hidden={anySel}
+              inert={anySel}
+              onClick={(e) => {
+                // A pointer's click; the keyboard's (and code's) carries no detail.
+                if (e.detail > 0) (e.target as HTMLElement).closest('button')?.blur()
+              }}
+            >
               <HoverButton style={rung(0)} label="Add Gear" className="rail-btn" active={libraryOpen} onClick={() => setLibraryOpen((o) => !o)}>
                 <IconShapes />
               </HoverButton>
@@ -1227,13 +1426,21 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
               <HoverButton style={rung(2)} label="Import SVG" className="rail-btn" onClick={() => (setLibraryOpen(false), openUpload(null, 'svg'))}>
                 <IconImportFile />
               </HoverButton>
+              <HoverButton
+                style={rung(3)}
+                label="Customize"
+                className="rail-btn"
+                onClick={enterCustomize}
+              >
+                <IconCustomize />
+              </HoverButton>
             </nav>
           )}
           {libraryOpen && step === 'design' && (
             <SystainerLibrary cat={cat} onCat={setCat} dragging={!!dragging} onClose={() => setLibraryOpen(false)} onTileDown={onTileDown} onAdd={addFromLibrary} onWarm={warm} />
           )}
 
-          {layout.items.length === 0 && step === 'design' && !libraryOpen && (
+          {layout.items.length === 0 && step === 'design' && !libraryOpen && !customizing && (
             <div className="sys-empty">
               <strong>Add gear to the Systainer</strong>
               <span>Open Add Gear on the left and drag gear in. Flip it with the toolbar, turn it with the blue ring; the pockets follow.</span>
@@ -1245,7 +1452,56 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
               insert; Plan: how it is cut; Review: the checks and Add to design). Selecting an item
               slides that item's card in from the right, over it. */}
           <div className="sys-panel-dock" onPointerDown={(e) => e.stopPropagation()}>
-              {step === 'design' && (
+              {step === 'design' && customizing && (
+                <div className="ss-panel sys-panel sys-look" aria-label="Customize">
+                  <div className="sys-panel__row sys-look__header">
+                    <span className="ss-panel__header">your systainer</span>
+                  </div>
+                  <span className="ss-muted sys-look__preset">
+                    {curPreset === null ? 'Forma’s own look' : curPreset ? `${BRAND_PRESETS.find((b) => b.id === curPreset)?.brand} preset` : 'Your own colours'}
+                  </span>
+                  <Field label="colours">
+                    <ul className="sys-look__colors">
+                      {LOOK_PARTS.map((p) => {
+                        const picked = layout.look?.colors?.[p.id]
+                        const setColor = (c: string | null, done: boolean | null) => {
+                          const next = { ...layoutRef.current, look: withColor(layoutRef.current.look, p.id as LookPart, c) }
+                          if (done == null) commit(next)
+                          else live(next, done)
+                        }
+                        return (
+                          <li key={p.id} className="sys-look__color" title={p.title}>
+                            <span className="sys-look__name">{p.label}</span>
+                            {picked && (
+                              <button type="button" className="dt-link sys-link" title="Back to the default colour" onClick={() => setColor(null, null)}>
+                                reset
+                              </button>
+                            )}
+                            <ColorChooser label={p.label} value={partColor(layout.look, p.id, dark)} onPick={(c, done) => setColor(c, done)} onReset={picked ? () => setColor(null, null) : undefined} resetLabel="default colour" />
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </Field>
+                  <Field label="lid art">
+                    {(['top', 'front'] as const).map((place) => (
+                      <button key={place} type="button" className="sys-look__art" title={`Lay out the art on the ${LID_FIELDS[place].label.toLowerCase()}`} onClick={() => setArtPlace(place)}>
+                        <LidArtThumb place={place} layers={artFor(layout.look, place)} lid={partColor(layout.look, 'lid', dark)} lettering={partColor(layout.look, 'lettering', dark)} />
+                        <span className="sys-look__art-label">
+                          {LID_FIELDS[place].label}
+                          <span className="ss-muted">{layout.look?.art?.[place] ? 'custom' : 'FORMA'}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </Field>
+                  {layout.look && (
+                    <button type="button" className="dt-link sys-link sys-look__reset" onClick={() => commit({ ...layoutRef.current, look: undefined })}>
+                      reset everything
+                    </button>
+                  )}
+                </div>
+              )}
+              {step === 'design' && !customizing && (
                 <div className="ss-panel sys-panel" aria-label="Insert settings" inert={anySel}>
                   <div className="ss-panel__header">systainer</div>
                   <Field label="size">
@@ -1427,10 +1683,10 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                       <button
                         type="button"
                         className="dt-link sys-link"
-                        title="Back to each item’s automatic depth"
+                        title={shownDepth.evs.every((e) => e.def.autoDepth) ? 'Back to the depths from your SVG file' : 'Back to each item’s automatic depth'}
                         onClick={() => patchItems(Object.fromEntries(shownItems.map((i) => [i.uid, { depth: null }])))}
                       >
-                        auto
+                        {shownDepth.evs.every((e) => e.def.autoDepth) ? 'file depths' : 'auto'}
                       </button>
                     )}
                   </Field>
@@ -1491,7 +1747,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                     </div>
                   </Field>
                   )}
-                  <Field label={shownDef.notch ? 'depth' : 'sits'}>
+                  <Field label={shownDef.notch || shownDef.fillsCut ? 'depth' : 'sits'}>
                     <NumField
                       label="Depth"
                       adorn="D"
@@ -1502,12 +1758,12 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                         // Auto or set, right in the box: on, it says the depth is automatic (typing a
                         // depth sets it); off, a click goes back to automatic.
                         shown.depth == null ? (
-                          <span className="sys-auto is-on" title={shownDef.notch ? 'Auto depth: follows the deepest pocket it overlaps. Type a depth to set your own.' : 'Auto depth. Type a depth to set your own.'}>
-                            Auto
+                          <span className="sys-auto is-on" title={shownDef.autoDepth?.on ?? (shownDef.notch ? 'Auto depth: follows the deepest pocket it overlaps. Type a depth to set your own.' : 'Auto depth. Type a depth to set your own.')}>
+                            {shownDef.autoDepth?.label ?? 'Auto'}
                           </span>
                         ) : (
-                          <button type="button" className="sys-auto" title="Back to the automatic depth" onClick={() => patchItem(shown.uid, { depth: null })}>
-                            Auto
+                          <button type="button" className="sys-auto" title={shownDef.autoDepth?.back ?? 'Back to the automatic depth'} onClick={() => patchItem(shown.uid, { depth: null })}>
+                            {shownDef.autoDepth?.label ?? 'Auto'}
                           </button>
                         )
                       }
@@ -1525,7 +1781,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                       {L(shownRange.min)} to {L(shownRange.max)}
                     </span>
                   </Field>
-                  {step === 'design' && shownDef.params?.filter((pd) => !(shownDef.onLine && pd.key === 'bit')).map((pd) => (
+                  {step === 'design' && shownDef.params?.filter((pd) => !(shownDef.onLine && pd.key === 'bit') && !(shownDef.fillsCut && pd.key === 'h')).map((pd) => (
                     <Field key={pd.key} label={pd.label.toLowerCase()}>
                       <NumField
                         label={pd.label}
@@ -1590,6 +1846,27 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
           <span>STL, OBJ, GLB, GLTF or SVG. It goes in the Systainer where you drop it.</span>
         </div>
       </div>
+    )}
+    {artPlace && (
+      <LidArtEditor
+        place={artPlace}
+        layers={artFor(layout.look, artPlace)}
+        units={units}
+        lid={partColor(layout.look, 'lid', dark)}
+        lettering={partColor(layout.look, 'lettering', dark)}
+        snap={artSnap}
+        onSnap={setArtSnap}
+        budget={MAX_ART_BYTES - artBytes(artFor(layout.look, artPlace === 'top' ? 'front' : 'top'))}
+        onCancel={() => setArtPlace(null)}
+        onDone={(layers) => {
+          const cur = layoutRef.current
+          // Back to exactly the default lettering: nothing to keep.
+          const isDefault = JSON.stringify(layers) === JSON.stringify(artFor(undefined, artPlace))
+          const look: SysLook | undefined = withArt(cur.look, artPlace, isDefault ? null : layers)
+          if (JSON.stringify(look) !== JSON.stringify(cur.look)) commit({ ...cur, look })
+          setArtPlace(null)
+        }}
+      />
     )}
     {pendingCut && (
       <PlanChangeWarning

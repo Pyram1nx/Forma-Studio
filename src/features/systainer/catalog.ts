@@ -144,6 +144,17 @@ export interface ItemDef {
   notch?: boolean
   /** A shaped cutout (bit slots): drawn as a ghost, and other items may sit in it. */
   cutout?: boolean
+  /**
+   * The model is the cut itself, not an object that sits in it (an imported SVG shape): its top
+   * stays on the foam's top face and its height is the cut's depth, so changing the depth stretches
+   * it down rather than moving it. Its `h` param is only the depth it starts at (Auto), not shown.
+   */
+  fillsCut?: boolean
+  /**
+   * What the depth box's Auto tag says instead, and its tooltips while on and as the way back (an
+   * SVG shape: the depth the file gave it).
+   */
+  autoDepth?: { label: string; on: string; back: string }
   /** Editable sizes (custom shapes). */
   params?: ParamDef[]
   /**

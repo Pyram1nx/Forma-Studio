@@ -107,6 +107,16 @@ function svgDef(t: SvgShape): ItemDef {
       ? `From your SVG: ${lineCount === 1 ? 'a line' : `${lineCount} lines`} cut on line${t.regions?.length ? ` with the ${typeLabel[t.cutType]} area round ${lineCount === 1 ? 'it' : 'them'}` : ''}${t.depth != null ? `, ${t.depth} mm deep` : ''}. The kerf shown is the bit's: change the bit to see how it cuts.`
       : `From your SVG, cut as drawn: ${typeLabel[t.cutType]}${typeof t.slot === 'number' ? `, a ${+t.slot.toFixed(1)} mm slot along each line` : ''}${t.depth != null ? `, ${t.depth} mm deep` : ''}. Set how deep it cuts.`,
     cutout: true,
+    // It is the cut: its top on the foam's face, as deep as the cut goes (the depth stretches it, never moves it).
+    fillsCut: true,
+    // Its automatic depth is the one the file gave it, so the way back says so.
+    ...(t.depth != null && {
+      autoDepth: {
+        label: 'File',
+        on: `The depth from your SVG file (${+t.depth.toFixed(2)} mm). Type a depth to set your own.`,
+        back: `Back to the depth from your SVG file (${+t.depth.toFixed(2)} mm)`,
+      },
+    }),
     // Holes in a shape leave their foam standing (as long as the cutter fits round them).
     islands: true,
     params: [

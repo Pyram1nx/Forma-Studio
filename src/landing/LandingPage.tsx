@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import * as Ic from '../ui/icons'
+import { REPO_URL } from '../ui/repo'
 import '../styles/landing.css'
 
 // Grid order matches the layout: top-left, top-middle, wide bottom, tall right.
@@ -86,7 +87,6 @@ const SHOWCASE = [
   },
 ] as const
 
-const REPO_URL ='https://github.com/Pyram1nx/Forma-Studio'
 const RELEASES_URL = REPO_URL + '/releases/latest'
 
 const FAQ = [

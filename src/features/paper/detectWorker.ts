@@ -26,3 +26,6 @@ scope.onmessage = (e: MessageEvent<DetectRequest>) => {
     scope.postMessage({ id, ok: false, error: String(err) })
   }
 }
+
+// Tell the page this script has loaded, so it knows the worker is usable (detectClient.ts).
+scope.postMessage({ ready: true })

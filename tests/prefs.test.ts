@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DEFAULT_PREFS, newShapeCut, parsePrefs, usePrefs } from '../src/state/prefs'
+import { DEFAULT_PREFS, DEFAULT_SYS_NAV, newShapeCut, parsePrefs, usePrefs } from '../src/state/prefs'
 import { DEFAULT_CUT } from '../src/model/types'
 import { createBasic, createTemplate } from '../src/editor/shapeFactory'
 
@@ -21,6 +21,13 @@ describe('parsePrefs', () => {
     expect(p.gridSize).toBeUndefined()
     const q = parsePrefs(JSON.stringify({ cutType: 'inside', bitDia: 6.35, depth: 12 }))
     expect([q.cutType, q.bitDia, q.depth]).toEqual(['inside', 6.35, 12])
+  })
+
+  it('reads the Systainer navigation settings, defaulting each bad or missing one', () => {
+    expect(parsePrefs('{}').sysNav).toEqual(DEFAULT_SYS_NAV)
+    expect(parsePrefs(JSON.stringify({ sysNav: 'nope' })).sysNav).toEqual(DEFAULT_SYS_NAV)
+    const n = parsePrefs(JSON.stringify({ sysNav: { scroll: 'zoom', wheel: 'spin', invertOrbit: true, smooth: 'yes', speed: 'fast' } })).sysNav
+    expect(n).toEqual({ ...DEFAULT_SYS_NAV, scroll: 'zoom', invertOrbit: true, speed: 'fast' })
   })
 })
 

@@ -1,4 +1,5 @@
-// Runs the ink and vectorise steps in a module worker when one is available.
+// Runs the ink and vectorise steps in a module worker when one is available and loads
+// in time (WORKER_LOAD_MS).
 // A new job cancels the one in flight (its promise rejects with CancelledError),
 // so slider changes never queue up stale work. Falls back to the main thread,
 // where the work yields to the UI between steps.
@@ -16,14 +17,34 @@ export class CancelledError extends Error {
 
 let worker: Worker | null = null
 let workerBroken = false
+/** True once the current worker has said its script loaded (worker.ts posts { ready }). */
+let workerLoaded = false
 let nextId = 1
 let pending: { id: number; reject: (e: Error) => void; kill: () => void } | null = null
+
+/**
+ * How long a new worker gets to load. A worker whose script never arrives (a desktop
+ * webview that doesn't serve it, an offline page) may never fire an error, which would
+ * leave the trace waiting forever, so after this the job moves to the main thread.
+ */
+const WORKER_LOAD_MS = 5000
+
+function dropWorker(broken: boolean) {
+  worker?.terminate()
+  worker = null
+  workerLoaded = false
+  if (broken) workerBroken = true
+}
 
 function getWorker(): Worker | null {
   if (workerBroken || typeof Worker === 'undefined') return null
   if (!worker) {
     try {
-      worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+      const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+      w.addEventListener('message', (e: MessageEvent) => {
+        if (e.data?.ready && worker === w) workerLoaded = true
+      })
+      worker = w
     } catch {
       workerBroken = true
       return null
@@ -50,6 +71,7 @@ function dispatch<T>(req: WorkerRequest, transfer: Transferable[]): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = req.id
     const onMsg = (e: MessageEvent) => {
+      if (e.data.ready) clearTimeout(loadTimer)
       if (e.data.id !== id) return
       cleanup()
       pending = null
@@ -57,27 +79,28 @@ function dispatch<T>(req: WorkerRequest, transfer: Transferable[]): Promise<T> {
       else reject(new Error(e.data.error))
     }
     const onErr = () => {
+      clearTimeout(loadTimer)
       cleanup()
       pending = null
-      workerBroken = true
-      worker?.terminate()
-      worker = null
+      dropWorker(true)
       reject(new Error('worker failed'))
     }
     const cleanup = () => {
       w.removeEventListener('message', onMsg)
       w.removeEventListener('error', onErr)
     }
+    // Not loaded yet: give up on the worker if it hasn't loaded in time.
+    const loadTimer = workerLoaded ? undefined : setTimeout(() => !workerLoaded && onErr(), WORKER_LOAD_MS)
     w.addEventListener('message', onMsg)
     w.addEventListener('error', onErr)
     pending = {
       id,
       reject,
       kill: () => {
+        clearTimeout(loadTimer)
         cleanup()
         // Terminating drops the whole worker, which is the only real cancel for a busy thread.
-        worker?.terminate()
-        worker = null
+        dropWorker(false)
       },
     }
     w.postMessage(req, transfer)

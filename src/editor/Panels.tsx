@@ -16,6 +16,7 @@ import { suggestBits, useBitLibrary } from '../features/bitlibrary/library'
 import FontSelect from './FontSelect'
 import { IconEditText } from './fontIcons'
 import { isPenShape, openPenEdit } from './canvas/usePen'
+import { openRefImage } from '../features/refimage/refImageJob'
 import { isMixed, presetLabel, radiusValues, RADIUS_PRESETS, VERTEX_KINDS } from './radius'
 
 /** Display a length in doc units (number only). */
@@ -452,6 +453,7 @@ const kindLabel = (s: Shape) => {
   if (s.kind === 'rect') return s.params?.r ? 'rounded rectangle' : 'rectangle'
   if (s.kind === 'slice') return '3d slice'
   if (s.kind === 'sketch') return 'sketch'
+  if (s.kind === 'image') return 'reference image'
   return s.kind
 }
 
@@ -572,6 +574,7 @@ export function DesignPanel() {
   if (isText) tabs.push({ id: 'font', label: 'Font', icon: <IconEditText width={20} height={20} /> })
   if (!tpl) tabs.push({ id: 'size', label: 'Size', icon: <MIcoSize /> })
   if (single?.kind === 'polygon') tabs.push({ id: 'sides', label: 'Sides', icon: <MIcoHash /> })
+  if (single?.kind === 'image') tabs.push({ id: 'image', label: 'Image', icon: <Ic.IconImportFile size={20} /> })
   if (single && VERTEX_KINDS.includes(single.kind)) tabs.push({ id: 'radius', label: 'Radius', icon: <MIcoCorner /> })
   if (tpl) tabs.push({ id: 'params', label: 'Shape', icon: <MIcoHash /> })
   if (tpl?.params.some((p) => p.radiusRow)) tabs.push({ id: 'radius', label: 'Radius', icon: <MIcoCorner /> })
@@ -635,6 +638,24 @@ export function DesignPanel() {
             </button>
           </div>
         </Field>
+        )}
+        {single?.kind === 'image' && (
+          <>
+            <button className="ss-btn ss-btn--sm ss-btn--block" data-tab="image" onClick={() => openRefImage({ kind: 'edit', shapeId: single.id })}>
+              <Ic.IconImportFile size={14} />
+              <span>Crop &amp; Size</span>
+            </button>
+            <Field label="opacity" tab="image">
+              <SliderParam
+                label="Opacity"
+                value={Number(single.params?.opacity ?? 0.6)}
+                min={0.1}
+                max={1}
+                step={0.05}
+                onCommit={(v, c) => mut(c, () => st().updateShapes([single.id], (s) => ({ ...s, params: { ...s.params, opacity: v } })))}
+              />
+            </Field>
+          </>
         )}
         {single?.kind === 'polygon' && (
           <Field label="sides" tab="sides">

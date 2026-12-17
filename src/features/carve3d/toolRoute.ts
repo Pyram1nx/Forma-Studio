@@ -2,7 +2,7 @@
 // (mm, Z up). Clearing is contour-parallel. Each ring keeps the bit centre a fixed distance
 // outside the layer's forbidden region, so waste is eaten from the outside in and the finishing
 // pass hugs the model last, where the bit has the least material to chew through.
-import type { Contour } from '../../model/types'
+import type { Contour, Pt } from '../../model/types'
 import { boolean, offsetContours, signedArea } from '../../geometry/offset'
 import type { Bit } from './bits'
 import type { CarvePlan } from './carvePlan'
@@ -30,19 +30,106 @@ function netArea(cs: Contour[]): number {
   return Math.abs(a)
 }
 
+interface Rect {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+}
+
+const rectOf = (cs: Contour[]): Rect => {
+  const r = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity }
+  for (const c of cs)
+    for (const p of c.pts) {
+      r.x0 = Math.min(r.x0, p.x)
+      r.x1 = Math.max(r.x1, p.x)
+      r.y0 = Math.min(r.y0, p.y)
+      r.y1 = Math.max(r.y1, p.y)
+    }
+  return r
+}
+
+/** Part of segment a→b inside the rectangle as parameters [t0, t1] (Liang–Barsky), or null. */
+function clipSegment(a: Pt, b: Pt, r: Rect): [number, number] | null {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  let t0 = 0
+  let t1 = 1
+  for (const [p, q] of [
+    [-dx, a.x - r.x0],
+    [dx, r.x1 - a.x],
+    [-dy, a.y - r.y0],
+    [dy, r.y1 - a.y],
+  ]) {
+    if (Math.abs(p) < 1e-12) {
+      if (q < 0) return null
+      continue
+    }
+    const t = q / p
+    if (p < 0) t0 = Math.max(t0, t)
+    else t1 = Math.min(t1, t)
+    if (t0 > t1) return null
+  }
+  return [t0, t1]
+}
+
+/**
+ * The runs of a closed loop that lie over the stock rectangle. A loop wholly inside comes back
+ * whole (closed); one that leaves the stock comes back as open runs, so the bit never travels
+ * the part of a ring that is out in the air beside the block.
+ */
+export function clipLoopToRect(c: Contour, r: Rect): Contour[] {
+  const n = c.pts.length
+  if (n < 2) return []
+  if (c.pts.every((p) => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1)) return [c]
+  const lerp = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
+  const runs: Pt[][] = []
+  let cur: Pt[] | null = null
+  const segs = c.closed ? n : n - 1
+  for (let i = 0; i < segs; i++) {
+    const a = c.pts[i]
+    const b = c.pts[(i + 1) % n]
+    const t = clipSegment(a, b, r)
+    if (!t) {
+      cur = null
+      continue
+    }
+    const p = lerp(a, b, t[0])
+    const q = lerp(a, b, t[1])
+    if (!cur || t[0] > 1e-9) {
+      cur = [p]
+      runs.push(cur)
+    }
+    cur.push(q)
+    if (t[1] < 1 - 1e-9) cur = null
+  }
+  // A closed loop whose first run starts at its first point continues its last run.
+  if (c.closed && runs.length > 1) {
+    const first = runs[0]
+    const last = runs[runs.length - 1]
+    const a = last[last.length - 1]
+    if (Math.hypot(a.x - first[0].x, a.y - first[0].y) < 1e-9) {
+      runs.pop()
+      runs[0] = [...last, ...first.slice(1)]
+    }
+  }
+  return runs.filter((pts) => pts.length >= 2).map((pts) => ({ closed: false, pts }))
+}
+
 /**
  * Contour-parallel rings around a layer's forbidden region F, outermost first. Ring k is the
- * boundary of F grown by k·step, clipped to the stock. The first k whose growth covers the whole
- * stock gives nothing new, so it ends the sequence.
+ * boundary of F grown by k·step, cut back to the stock (`stockRect`): what lies beside the block
+ * is air. The first k whose growth covers the whole (bit-grown) stock gives nothing new, so it
+ * ends the sequence.
  */
-function clearingRings(toolpath: Contour[], stock: Contour[], step: number): Contour[][] {
+function clearingRings(toolpath: Contour[], stock: Contour[], stockRect: Rect, step: number): Contour[][] {
   if (!toolpath.length) return []
   const stockArea = netArea(stock)
   const rings: Contour[][] = []
   for (let k = 1; k <= MAX_RINGS; k++) {
-    const clipped = boolean('intersection', offsetContours(toolpath, k * step), stock)
-    if (netArea(clipped) >= stockArea - 1e-3) break
-    const ring = clipped.filter((c) => c.pts.length >= 3)
+    const grown = offsetContours(toolpath, k * step)
+    if (netArea(boolean('intersection', grown, stock)) >= stockArea - 1e-3) break
+    const ring = grown.filter((c) => c.pts.length >= 3).flatMap((c) => clipLoopToRect(c, stockRect))
     if (ring.length) rings.push(ring)
   }
   return rings.reverse()
@@ -64,8 +151,9 @@ function cutLoop(out: RoutePoint[], c: Contour, tipZ: number, safeZ: number): vo
   out.push({ x: x0, y: y0, z: tipZ + APPROACH, rapid: true })
   out.push({ x: x0, y: y0, z: tipZ, rapid: false })
   for (let i = 1; i < n; i++) out.push({ x: pts[i].x, y: -pts[i].y, z: tipZ, rapid: false })
-  out.push({ x: x0, y: y0, z: tipZ, rapid: false })
-  out.push({ x: x0, y: y0, z: safeZ, rapid: true })
+  if (c.closed) out.push({ x: x0, y: y0, z: tipZ, rapid: false })
+  const end = out[out.length - 1]
+  out.push({ x: end.x, y: end.y, z: safeZ, rapid: true })
 }
 
 /**
@@ -73,7 +161,7 @@ function cutLoop(out: RoutePoint[], c: Contour, tipZ: number, safeZ: number): vo
  * whose start is nearest the bit, which keeps the rapid travel short.
  */
 function cutContours(out: RoutePoint[], contours: Contour[], tipZ: number, safeZ: number): void {
-  const todo = contours.filter((c) => c.pts.length >= 3)
+  const todo = contours.filter((c) => c.pts.length >= (c.closed ? 3 : 2))
   while (todo.length) {
     let pick = 0
     if (out.length) {
@@ -104,13 +192,14 @@ export function buildRoute(plan: CarvePlan, bit: Bit): RoutePoint[] {
   const safeZ = plan.modelH + SAFE_CLEARANCE
   const out: RoutePoint[] = []
   const grownStock = offsetContours(plan.stock, R)
+  const stockRect = rectOf(plan.stock)
   const rings = plan.rings !== false
 
   for (const layer of plan.layers) {
     const tipZ = plan.modelH - layer.depth
     const step = Math.max(MIN_STEPOVER, 1.4 * layer.sideOffset)
-    if (rings) for (const ring of clearingRings(layer.toolpath, grownStock, step)) cutContours(out, ring, tipZ, safeZ)
-    cutContours(out, layer.toolpath, tipZ, safeZ)
+    if (rings) for (const ring of clearingRings(layer.toolpath, grownStock, stockRect, step)) cutContours(out, ring, tipZ, safeZ)
+    cutContours(out, layer.path, tipZ, safeZ)
   }
 
   if (plan.throughCut && plan.outline.length) {

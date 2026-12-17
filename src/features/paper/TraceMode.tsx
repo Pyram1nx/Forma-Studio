@@ -422,10 +422,10 @@ function bwCanvas(img: ImageData): HTMLCanvasElement {
 /* Sub-components                                                      */
 /* ------------------------------------------------------------------ */
 
-type Size = { w: number; h: number }
+export type Size = { w: number; h: number }
 
 /** Centred box with the image aspect ratio; children get its pixel size. `bare` drops the card look. */
-function Stage({ aspect, bare, children }: { aspect: number; bare?: boolean; children: (size: Size) => ReactNode }) {
+export function Stage({ aspect, bare, children }: { aspect: number; bare?: boolean; children: (size: Size) => ReactNode }) {
   const { ref, size } = useFit(aspect)
   return (
     <div className="trace-stage" ref={ref}>
@@ -440,7 +440,7 @@ function Stage({ aspect, bare, children }: { aspect: number; bare?: boolean; chi
  * Paints a canvas (photo / preview) at its native resolution. Painted before
  * the browser paints, so a view that replaces another never flashes empty.
  */
-function CanvasView({ src, className, style }: { src: HTMLCanvasElement; className?: string; style?: CSSProperties }) {
+export function CanvasView({ src, className, style }: { src: HTMLCanvasElement; className?: string; style?: CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const c = ref.current
@@ -584,7 +584,7 @@ function TraceSlider({ value, min, max, onChange, label, dots }: { value: number
 }
 
 /** Magnifier: zoomed view of the photo around the point being dragged. */
-function Loupe({ src, at }: { src: HTMLCanvasElement; at: Pt }) {
+export function Loupe({ src, at }: { src: HTMLCanvasElement; at: Pt }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const c = ref.current

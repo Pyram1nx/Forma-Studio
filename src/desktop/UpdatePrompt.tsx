@@ -1,90 +1,124 @@
-import { useEffect, useState } from 'react'
-import { check, type Update } from '@tauri-apps/plugin-updater'
-import { relaunch } from '@tauri-apps/plugin-process'
+import { useEffect } from 'react'
 import { isDesktop } from './runtime'
-import { useStore } from '../state/store'
+import { checkForUpdates, dismissPrompt, installUpdate, setAutoCheck, startUpdateChecks, useUpdater, CHECK_UPDATES_EVENT } from './updater'
+import * as Ic from '../ui/icons'
+import '../styles/desktop.css'
 
-/** Dispatched on window by the app menu to run a check that reports "up to date" too. */
-export const CHECK_UPDATES_EVENT = 'formastudio:check-updates'
+export { CHECK_UPDATES_EVENT }
+
+/** "Downloading 42%", "Installing…" and so on, for buttons and the prompt. */
+function busyLabel(phase: string, progress: number | null): string | null {
+  if (phase === 'downloading') return progress == null ? 'Downloading…' : `Downloading ${Math.round(progress * 100)}%`
+  if (phase === 'installing') return 'Installing…'
+  return null
+}
 
 /**
- * Checks GitHub Releases for a newer version when the app opens (desktop only). When one
- * exists, asks the user first, with the release notes available on request. Pass
- * checkOnLaunch={false} in windows that open after launch, so only one window checks.
+ * Runs this window's update checks (desktop only) and asks once per new version whether
+ * to install it. Manual checks from the menu report their outcome through `report`.
  */
-export default function UpdatePrompt({ checkOnLaunch = true }: { checkOnLaunch?: boolean }) {
-  const [update, setUpdate] = useState<Update | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState('')
+export default function UpdatePrompt({ report }: { report?: (message: string) => void }) {
+  const u = useUpdater()
 
-  useEffect(() => {
-    if (!isDesktop()) return
-    let cancelled = false
-    const run = async (manual: boolean) => {
-      try {
-        const found = await check()
-        if (cancelled) return
-        if (found) setUpdate(found)
-        else if (manual) useStore.getState().showToast('Forma Studio is up to date')
-      } catch (e) {
-        // A failed check (offline, release not public yet) should not interrupt the editor.
-        console.warn('Update check failed', e)
-        if (manual && !cancelled) useStore.getState().showToast('Could not check for updates')
-      }
-    }
-    if (checkOnLaunch) void run(false)
-    const onManual = () => void run(true)
-    window.addEventListener(CHECK_UPDATES_EVENT, onManual)
-    return () => {
-      cancelled = true
-      window.removeEventListener(CHECK_UPDATES_EVENT, onManual)
-    }
-  }, [checkOnLaunch])
+  useEffect(() => startUpdateChecks(report), [report])
 
-  if (!update) return null
-
-  const install = async () => {
-    setError('')
-    setBusy('Downloading…')
-    let total = 0
-    let got = 0
-    try {
-      await update.downloadAndInstall((ev) => {
-        if (ev.event === 'Started') total = ev.data.contentLength ?? 0
-        if (ev.event === 'Progress') {
-          got += ev.data.chunkLength
-          if (total) setBusy(`Downloading ${Math.min(100, Math.round((got / total) * 100))}%`)
-        }
-        if (ev.event === 'Finished') setBusy('Installing…')
-      })
-      await relaunch()
-    } catch (e) {
-      setBusy(null)
-      setError('The update could not be installed: ' + (e as Error).message)
-    }
-  }
+  if (!isDesktop() || !u.prompt || !u.version) return null
+  const busy = busyLabel(u.phase, u.progress)
 
   return (
     <div className="modal-backdrop">
       <div className="modal-card update-card" role="dialog" aria-modal="true" aria-label="Update available">
         <div className="modal-card__head">Update available</div>
         <p>
-          Forma Studio {update.version} is ready to download. You have version {update.currentVersion}. Download and install it now?
+          Forma Studio {u.version} is available{u.current ? `. You have ${u.current}` : ''}. Installing it takes a moment: the app saves your designs, updates
+          itself and opens again.
         </p>
         <details className="update-card__notes">
-          <summary>Release notes</summary>
-          <div className="update-card__body">{update.body?.trim() || 'No release notes were published for this version.'}</div>
+          <summary>What’s new</summary>
+          <div className="update-card__body">{u.notes || 'No release notes were published for this version.'}</div>
         </details>
-        {error && <p className="update-card__error">{error}</p>}
+        {busy && (
+          <div className="update-card__progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={u.progress == null ? undefined : Math.round(u.progress * 100)}>
+            <span style={{ width: `${Math.round((u.progress ?? 1) * 100)}%` }} className={u.progress == null ? 'is-indeterminate' : undefined} />
+          </div>
+        )}
+        {u.phase === 'error' && u.error && <p className="update-card__error">The update could not be installed. {u.error}</p>}
         <div className="update-card__actions">
-          <button className="ss-btn" disabled={!!busy} onClick={() => setUpdate(null)}>
+          <button className="ss-btn" disabled={!!busy} onClick={dismissPrompt}>
             Later
           </button>
-          <button className="ss-btn ss-btn--primary" disabled={!!busy} onClick={install}>
-            {busy ?? 'Download and install'}
+          <button className="ss-btn ss-btn--primary" disabled={!!busy} onClick={() => void installUpdate()}>
+            {busy ?? (u.phase === 'error' ? 'Try again' : 'Update now')}
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * One-click update: shows only while a newer version is waiting. Clicking it downloads,
+ * installs and restarts straight away, with the progress in the button.
+ */
+export function UpdateButton({ className = '' }: { className?: string }) {
+  const phase = useUpdater((s) => s.phase)
+  const version = useUpdater((s) => s.version)
+  const progress = useUpdater((s) => s.progress)
+  if (!isDesktop() || !version || !(phase === 'available' || phase === 'downloading' || phase === 'installing' || phase === 'error')) return null
+  const busy = busyLabel(phase, progress)
+  return (
+    <button
+      type="button"
+      className={'update-button ' + className}
+      disabled={!!busy}
+      onClick={() => void installUpdate()}
+      title={`Install Forma Studio ${version} and restart`}
+    >
+      <Ic.IconDownload size={16} />
+      <span>{busy ?? (phase === 'error' ? 'Retry update' : `Update to ${version}`)}</span>
+    </button>
+  )
+}
+
+/** Settings card: this version, the last check, Check Now and the automatic-check switch. */
+export function UpdatesSettings() {
+  const u = useUpdater()
+  if (!isDesktop()) return null
+  const checking = u.phase === 'checking'
+  const status =
+    u.phase === 'checking'
+      ? 'Checking…'
+      : u.phase === 'uptodate'
+        ? 'You have the latest version.'
+        : u.phase === 'error'
+          ? u.error
+          : u.version
+            ? `Version ${u.version} is ready to install.`
+            : u.checkedAt
+              ? 'You have the latest version.'
+              : 'Not checked yet.'
+  return (
+    <div className="update-settings">
+      <div className="update-settings__row">
+        <span className="update-settings__text">
+          <span className="update-settings__label">Forma Studio {u.current ?? ''}</span>
+          <span className="update-settings__hint" role="status">
+            {status}
+          </span>
+        </span>
+        <span className="update-settings__actions">
+          <UpdateButton />
+          {!u.version && (
+            <button type="button" className="ss-btn" disabled={checking} onClick={() => void checkForUpdates(true)}>
+              Check now
+            </button>
+          )}
+        </span>
+      </div>
+      <label className="update-settings__auto">
+        <input type="checkbox" checked={u.auto} onChange={(e) => setAutoCheck(e.target.checked)} />
+        Check for updates automatically
+      </label>
     </div>
   )
 }

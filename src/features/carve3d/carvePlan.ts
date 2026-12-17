@@ -23,7 +23,7 @@
 // enough around it.
 import type { Contour, Pt, Shape, Units } from '../../model/types'
 import { fmtLen, shapeFromWorld } from '../../model/factory'
-import { boolean, offsetContours, signedArea } from '../../geometry/offset'
+import { boolean, offsetContours, signedArea, splitRegions } from '../../geometry/offset'
 import { coneHeight, radiusAtHeight, type Bit } from './bits'
 import { sliceDetailed, yieldFrame, type SliceResult } from './slicer'
 
@@ -34,6 +34,21 @@ export interface TabSettings {
   width: number
   /** Height of material left at the bridge, mm. */
   height: number
+  /**
+   * Let the planner pick the number of bridges from the outline's length (count is ignored) and
+   * place them (see bridgeLayout.ts). Default false.
+   */
+  auto?: boolean
+  /**
+   * Bridge centres the user placed, model-frame x/y (mm). They win over count and auto: the
+   * multi-sided planner snaps each onto the cut-out path. Default: none.
+   */
+  spots?: [number, number][]
+  /**
+   * Arc-length centres of the bridges along the main (largest) loop of the cut-out's centre path,
+   * from its first point. Resolved by the planner from the above; when set, `count` is its length.
+   */
+  at?: number[]
 }
 
 export interface CarveSettings {
@@ -51,6 +66,11 @@ export interface CarveSettings {
   /** Depth the plan starts at (a previous stage already carved above it), mm. Default 0. */
   startDepth?: number
   /**
+   * The whole block below the plan top, mm, when this plan only carves part of it (a stage of
+   * a multi-sided setup). Previews draw the block this deep. Default: the carve depth.
+   */
+  blockDepth?: number
+  /**
    * Radial stock to leave on every wall, mm (a roughing pass leaves it for the finishing bit).
    * The bit centre keeps this much further from the material. Default 0.
    */
@@ -63,8 +83,20 @@ export interface CarveSettings {
   keepOut?: KeepOut[]
   /** Outline for the through-cut. Default: the union of the layer sections. */
   throughOutline?: Contour[]
+  /**
+   * The through-cut's centre path already split at the bridges (see bridgeSplit). The
+   * multi-sided planner passes it so the bridges the other faces leave standing are exactly
+   * where the cut-out leaves them. Default: split here.
+   */
+  throughSplit?: { through: Contour[]; tabs: Contour[] }
   /** Depth of the through-cut, mm. Default: the carve depth. */
   throughDepth?: number
+  /**
+   * Depth each bridge piece of the through-cut is cut to, mm, parallel to the split's tabs (the
+   * multi-sided planner seats every bridge at the part's own edge). Default: the through depth
+   * less the bridge height for all of them (bridges at the far side).
+   */
+  bridgeDepths?: number[]
   /** Prepended to every shape name, e.g. "Top · Rough" for a multi-sided plan. */
   labelPrefix?: string
   /**
@@ -79,6 +111,56 @@ export interface CarveSettings {
   rings?: boolean
   /** Identifies the inputs this plan was made from. The dialog compares it with its current key. */
   key?: string
+  /**
+   * Plans of the coarser bits that already ran on this face, in the same frame (rest machining).
+   * Pockets then cover only the rest material: what none of those bits could reach. Toolpaths
+   * are unchanged — the walls still need this bit's pass to take off the allowance left there.
+   */
+  rest?: CarvePlan[]
+  /** false = plain step-downs, no extra layers at the model's flat faces. Default true. */
+  flats?: boolean
+  /**
+   * Look for waste this bit (and the `rest` plans before it) cannot reach: slots, holes and
+   * acute corners narrower than the bit. Set on a face's finest straight moment. Default false.
+   */
+  reachCheck?: boolean
+  /**
+   * Regions (design space) whose waste falls out by itself: through-openings the cut-out cuts all
+   * the way round, through the whole block, as inside loops. Once that loop is cut the plug inside
+   * drops out, so toolpaths and pockets that lie wholly inside one are left out. Default: none.
+   */
+  dropOut?: Contour[]
+  /**
+   * Manual depth passes, mm (for an Origin without Auto Pass): every cut is repeated as a stack of
+   * shapes, each one `passStep` deeper than the one before, down to its own depth. The user steps
+   * through the stack with Origin's select button and cuts each in turn. 0 / undefined = one shape
+   * per cut at its final depth (Auto Pass steps down by itself).
+   */
+  passStep?: number
+  /**
+   * false = no bridge-release cut (the channel cut from the face opposite the cut-out only goes
+   * down to the bridges; the release is the cut-out's). Default true.
+   */
+  release?: boolean
+}
+
+/** An on-line cut as it goes into the files: the loops cut to one depth. */
+export interface CarveCut {
+  /** Tip depth below the plan top, mm. */
+  depth: number
+  /** 1-based layer whose path this is (the deepest layer of a stack of identical paths). */
+  layer: number
+  contours: Contour[]
+}
+
+/** Waste no bit of the face reached (see CarveSettings.reachCheck). */
+export interface Unreached {
+  /** Separate areas at the layer that has the most of them. */
+  count: number
+  /** Width of the narrowest of them, mm: a bit this wide or finer would get in. */
+  width: number
+  /** Depth of the layer the narrowest one was found at, mm. */
+  depth: number
 }
 
 export interface KeepOut {
@@ -100,8 +182,13 @@ export interface CarveLayer {
   openLoops: number
   /** Real slice outline S(d), design space (y down). */
   guide: Contour[]
-  /** Centre path, design space. */
+  /**
+   * Region the bit centre must stay out of (its boundary is the centre path), design space. Can
+   * hold loops far off the stock — the outer edge of a kept frame — so draw and cut `path`.
+   */
   toolpath: Contour[]
+  /** The centre path the bit actually follows: the loops of `toolpath` that touch the stock. */
+  path: Contour[]
 }
 
 export interface CarvePlan {
@@ -124,16 +211,32 @@ export interface CarvePlan {
   carveDepth: number
   /** Depth of the through-cut, mm (the carve depth unless set otherwise). */
   throughDepth: number
+  /** The whole block below the plan top, mm, when deeper than this plan carves (see CarveSettings). */
+  blockDepth?: number
   /** Stock block footprint, design space. */
   stock: Contour[]
   /** Union of all kept contours: the model's footprint, design space. */
   outline: Contour[]
   /** True when the piece is cut out along the outline. */
   throughCut: boolean
-  /** Through-cut split: pieces cut all the way, bridges cut to `bridgeDepth`. Null without a through-cut. */
-  tabs: { through: Contour[]; bridges: Contour[]; bridgeDepth: number } | null
+  /**
+   * Through-cut split (bit centre paths): pieces cut all the way, bridges cut to their own depth
+   * (`bridgeDepths[k]`; `bridgeDepth` is the shallowest). `release` is the bridge-release cut:
+   * per bridge a closed there-and-back path over it, cut to `releaseDepth` to take the bridge
+   * away (see releasePaths). Null without a through-cut.
+   */
+  tabs: { through: Contour[]; bridges: Contour[]; bridgeDepth: number; bridgeDepths: number[]; release: Contour[]; releaseDepth: number } | null
   /** false = outline-only plan: the animation follows the outlines without ring-clearing. */
   rings: boolean
+  /** Waste left standing because it is narrower than the bits (only with reachCheck). */
+  unreached?: Unreached | null
+  /**
+   * The on-line toolpaths as they are cut: a path that runs unchanged through several layers
+   * comes once, at the deepest of them, and paths inside drop-out openings are left out. What the
+   * preview draws; `layers[].path` keeps every layer's full path (the animation and the finished
+   * surface step down layer by layer, as Auto Pass does).
+   */
+  cuts: CarveCut[]
 }
 
 /** Thrown when a run is cancelled through the AbortSignal. */
@@ -163,6 +266,14 @@ export function carveDepth(modelH: number, stockT: number): number {
   return Math.max(0, Math.min(modelH, stockT))
 }
 
+/**
+ * How deep the stock under the plan top is, mm: what a preview of the plan draws. A stage of a
+ * multi-sided setup carves only part of its block, and the rest is still there below it.
+ */
+export function stockDepth(plan: Pick<CarvePlan, 'stockThickness' | 'carveDepth' | 'throughDepth' | 'blockDepth'>): number {
+  return Math.max(plan.stockThickness, plan.carveDepth, plan.throughDepth, plan.blockDepth ?? 0)
+}
+
 /** Number of layers needed to reach `depth` with step `step`, starting at `from` (default 0). */
 export function layerCount(depth: number, step: number, from = 0): number {
   if (depth <= from + 1e-9 || step <= 0) return 0
@@ -187,8 +298,9 @@ export function reachRadius(bit: Bit, h: number): number {
 }
 
 /**
- * Intermediate depth samples per layer. Between two samples the tool radius may change by at
- * most 0.02 mm. Flat bits need only the layer boundaries (n = 1). Capped at `cap` (40).
+ * Intermediate depth samples per layer: never more than SECTION_SPACING apart (the model's
+ * sections), and, below `cap` (40), close enough that the tool radius changes by at most 0.02 mm
+ * between two samples (V and ball bits).
  */
 export function samplesPerLayer(bit: Bit, step: number, cap = 40): number {
   const K = 200
@@ -198,8 +310,15 @@ export function samplesPerLayer(bit: Bit, step: number, cap = 40): number {
     const h1 = (step * (k + 1)) / K
     slope = Math.max(slope, Math.abs(reachRadius(bit, h1) - reachRadius(bit, h0)) / (h1 - h0))
   }
-  return Math.min(cap, Math.max(1, Math.ceil((slope * step) / 0.02 - 1e-9)))
+  // The model must be sampled densely too, whatever the bit: a feature that lives between two
+  // samples (a blade edge between the faces of an 8 mm roughing step) is invisible to the
+  // forbidden region, and the bit cuts straight through it.
+  const bySection = Math.ceil(step / SECTION_SPACING - 1e-9)
+  return Math.min(Math.max(cap, bySection), Math.max(1, bySection, Math.ceil((slope * step) / 0.02 - 1e-9)))
 }
+
+/** Widest gap between two model sections the forbidden region is built from, mm. */
+export const SECTION_SPACING = 0.5
 
 /** Sorted, de-duplicated depth samples in [0, T]: layer boundaries plus n−1 samples per layer. */
 export function depthGrid(T: number, step: number, n: number): number[] {
@@ -236,8 +355,21 @@ const absArea = (cs: Contour[]) => Math.abs(cs.reduce((a, c) => a + (c.closed ? 
  * outline comes back unchanged. Holes (loops wound against the outer boundary) are cut through
  * whole: what is inside a hole is waste, and a bridge there would only hold the plug in place.
  */
-export function splitTabs(contours: Contour[], count: number, width: number): { through: Contour[]; tabs: Contour[] } {
-  if (count <= 0 || width <= 0) return { through: contours, tabs: [] }
+export function splitTabs(contours: Contour[], count: number, width: number, places?: number[]): { through: Contour[]; tabs: Contour[] } {
+  if ((places ? places.length : count) <= 0 || width <= 0) return { through: contours, tabs: [] }
+  // `places` (arc lengths) place the bridges of the main (largest) loop; the other outer loops
+  // spread `count`.
+  let main = -1
+  if (places) {
+    let big = 0
+    contours.forEach((c, i) => {
+      const a = c.closed && c.pts.length >= 3 ? Math.abs(signedArea(c.pts)) : 0
+      if (a > big) {
+        big = a
+        main = i
+      }
+    })
+  }
   const through: Contour[] = []
   const tabs: Contour[] = []
   const areas = contours.map((c) => (c.closed && c.pts.length >= 3 ? signedArea(c.pts) : 0))
@@ -253,7 +385,12 @@ export function splitTabs(contours: Contour[], count: number, width: number): { 
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y))
     const P = cum[cum.length - 1]
     if (P <= 0) continue
-    const w = Math.min(width, (0.9 * P) / count)
+    const centres = ci === main && places ? places.map((s) => ((s % P) + P) % P) : Array.from({ length: Math.max(0, count) }, (_, k) => ((k + 0.5) * P) / count)
+    if (!centres.length) {
+      through.push(c)
+      continue
+    }
+    const w = Math.min(width, (0.9 * P) / centres.length)
     const at = (s: number): Pt => {
       let j = 0
       while (j < cum.length - 2 && cum[j + 1] < s) j++
@@ -268,24 +405,326 @@ export function splitTabs(contours: Contour[], count: number, width: number): { 
       return { closed: false, pts: out }
     }
     const ivs: [number, number][] = []
-    for (let k = 0; k < count; k++) {
-      const centre = ((k + 0.5) * P) / count
+    for (const centre of centres) {
       const a = centre - w / 2
       const b = centre + w / 2
-      if (a < 0) ivs.push([0, b], [a + P, P])
-      else if (b > P) ivs.push([a, P], [0, b - P])
-      else ivs.push([a, b])
+      // A bridge across the loop's first point is still one piece: its end runs on from the start.
+      const across = (from: number, to: number): Contour => ({ closed: false, pts: [...piece(from, P).pts, ...piece(0, to).pts.slice(1)] })
+      if (a < 0) {
+        ivs.push([0, b], [a + P, P])
+        tabs.push(across(a + P, b))
+      } else if (b > P) {
+        ivs.push([a, P], [0, b - P])
+        tabs.push(across(a, b - P))
+      } else {
+        ivs.push([a, b])
+        tabs.push(piece(a, b))
+      }
     }
     ivs.sort((x, y) => x[0] - y[0])
+    const runs: Contour[] = []
     let cursor = 0
     for (const [a, b] of ivs) {
-      if (a > cursor + 1e-6) through.push(piece(cursor, a))
-      tabs.push(piece(a, b))
+      if (a > cursor + 1e-6) runs.push(piece(cursor, a))
       cursor = Math.max(cursor, b)
     }
-    if (cursor < P - 1e-6) through.push(piece(cursor, P))
+    if (cursor < P - 1e-6) runs.push(piece(cursor, P))
+    // The runs either side of the loop's first point are one cut, unless a bridge sits there.
+    const first = runs[0]
+    const last = runs[runs.length - 1]
+    if (runs.length > 1 && ivs.length && ivs[0][0] > 1e-6 && cursor < P - 1e-6) {
+      runs.pop()
+      runs[0] = { closed: false, pts: [...last.pts, ...first.pts.slice(1)] }
+    }
+    through.push(...runs)
   }
   return { through, tabs }
+}
+
+/**
+ * The through-cut's bit centre path (one bit radius `R` outside the outline), split at the
+ * bridges. The bit cuts a radius past each end of a through piece, so the gap left on the centre
+ * path is the bridge width plus the bit diameter: the wood left standing is the bridge width.
+ */
+export function bridgeSplit(outline: Contour[], R: number, tabs: TabSettings): { through: Contour[]; tabs: Contour[] } {
+  const centre = offsetContours(outline, R)
+  return splitTabs(centre, tabs.count, tabs.width > 0 ? tabs.width + 2 * R : 0, tabs.at)
+}
+
+/** How far the bridge-release cut runs past each end of a bridge, mm. */
+export const RELEASE_RUN_ON = 2
+
+/**
+ * The bridge-release cut: per bridge, its piece of the through-cut's centre path, a little longer
+ * than the gap the cut-out leaves (RELEASE_RUN_ON past each end), as a CLOSED there-and-back
+ * path — forward along the curve and back over itself. Shaper's Auto Pass plunges a closed path
+ * progressively while it goes back and forth, so the bit works down through the bridge instead
+ * of cutting it at full depth in one go (an open path is cut once, start to end).
+ */
+export function releasePaths(outline: Contour[], R: number, tabs: TabSettings): Contour[] {
+  if (tabs.count <= 0 || tabs.width <= 0) return []
+  const pieces = bridgeSplit(outline, R, { ...tabs, width: tabs.width + 2 * RELEASE_RUN_ON }).tabs.map((c) => c.pts)
+  // A bridge across the start of its loop comes as two pieces: join them back up.
+  const same = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-6
+  for (let i = 0; i < pieces.length; i++)
+    for (let j = 0; j < pieces.length; j++) {
+      if (i === j || !pieces[i].length || !pieces[j].length) continue
+      if (same(pieces[i][pieces[i].length - 1], pieces[j][0])) {
+        pieces[i] = [...pieces[i], ...pieces[j].slice(1)]
+        pieces[j] = []
+      }
+    }
+  return pieces
+    .filter((pts) => pts.length >= 2)
+    .map((pts) => ({ closed: true, pts: [...pts, ...pts.slice(1, -1).reverse()] }))
+}
+
+/**
+ * Room an inside-cut slot of the cut-out leaves beside the bit, mm: the bit runs up the part's
+ * side and back down the frame's side this far apart, so the slot is never exactly one bit wide
+ * (an inside cut of a slot as wide as the bit has no path left).
+ */
+export const SLOT_PLAY = 0.5
+
+/** An open polyline shortened by `by` at both ends ([] when nothing is left). */
+export function trimEnds(pts: Pt[], by: number): Pt[] {
+  if (by <= 0 || pts.length < 2) return pts
+  const cut = (ps: Pt[]): Pt[] => {
+    let left = by
+    for (let i = 0; i < ps.length - 1; i++) {
+      const a = ps[i]
+      const b = ps[i + 1]
+      const L = Math.hypot(b.x - a.x, b.y - a.y)
+      if (L > left) {
+        const f = left / L
+        return [{ x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y) }, ...ps.slice(i + 1)]
+      }
+      left -= L
+    }
+    return []
+  }
+  const head = cut(pts)
+  return head.length >= 2 ? cut(head.reverse()).reverse() : []
+}
+
+/**
+ * The cut-out as closed inside-cut shapes. Each piece of the bit-centre path (radius R outside the
+ * part) becomes the region it sweeps, a little wider (SLOT_PLAY) on the frame's side: its inner
+ * edge is the part's own outline, its ends are round like the bit, and Origin's inside cut runs
+ * the bit round it — along the part, round the end, back along the frame. An open piece (the run
+ * between two bridges) is first shortened by the play at both ends, so its round end sits where
+ * the bit's own edge would: the bridge stays as wide as set. A closed loop round an opening
+ * through the part becomes the opening itself; its plug falls out.
+ */
+export function slotRegions(pieces: Contour[], outline: Contour[], R: number, trim = true): Contour[] {
+  const out: Contour[] = []
+  for (const c of pieces) {
+    const pts = c.closed ? c.pts : trim ? trimEnds(c.pts, SLOT_PLAY) : c.pts
+    if (pts.length < 2) continue
+    const band = offsetContours([{ closed: c.closed, pts }], R + SLOT_PLAY)
+    out.push(...(outline.length ? boolean('difference', band, outline) : band))
+  }
+  return out
+}
+
+/**
+ * Depths of the manual passes that take a cut from `from` down to `to`, `step` apart: from + step,
+ * from + 2·step, … and `to` itself last. One pass (`to`) without a step or when there is nothing
+ * above it to step through.
+ */
+export function passDepths(from: number, to: number, step: number | undefined): number[] {
+  if (!step || !(step > 0) || to <= from + 1e-6) return [to]
+  const n = Math.max(1, Math.ceil((to - from) / step - 1e-6))
+  return Array.from({ length: n }, (_, k) => (k === n - 1 ? to : from + (k + 1) * step))
+}
+
+/** Two layers' paths closer than this everywhere are the same cut, mm. */
+export const STACK_TOL = 0.05
+
+const segDist = (p: Pt, a: Pt, b: Pt) => {
+  const ex = b.x - a.x
+  const ey = b.y - a.y
+  const L2 = ex * ex + ey * ey
+  const t = L2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * ex + (p.y - a.y) * ey) / L2)) : 0
+  return Math.hypot(p.x - a.x - t * ex, p.y - a.y - t * ey)
+}
+
+/** Every vertex of `a` lies within `tol` of the closed polyline `b`. */
+function within(a: Pt[], b: Pt[], tol: number): boolean {
+  const n = b.length
+  let j = 0 // the segment that was nearest last time: neighbouring vertices usually share it
+  for (const p of a) {
+    if (segDist(p, b[j], b[(j + 1) % n]) <= tol) continue
+    let hit = false
+    for (let k = 0; k < n; k++) {
+      if (segDist(p, b[k], b[(k + 1) % n]) <= tol) {
+        j = k
+        hit = true
+        break
+      }
+    }
+    if (!hit) return false
+  }
+  return true
+}
+
+interface Box2 {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
+}
+
+const boxOf = (pts: Pt[]): Box2 => {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
+  for (const p of pts) {
+    b.x0 = Math.min(b.x0, p.x)
+    b.y0 = Math.min(b.y0, p.y)
+    b.x1 = Math.max(b.x1, p.x)
+    b.y1 = Math.max(b.y1, p.y)
+  }
+  return b
+}
+
+/** Closed loops that run within `tol` of each other all the way round (vertex to edge, both ways). */
+export function sameLoop(a: Contour, b: Contour, tol = STACK_TOL, ba = boxOf(a.pts), bb = boxOf(b.pts)): boolean {
+  if (!a.closed || !b.closed || a.pts.length < 3 || b.pts.length < 3) return false
+  if (Math.abs(ba.x0 - bb.x0) > tol || Math.abs(ba.y0 - bb.y0) > tol || Math.abs(ba.x1 - bb.x1) > tol || Math.abs(ba.y1 - bb.y1) > tol) return false
+  return within(a.pts, b.pts, tol) && within(b.pts, a.pts, tol)
+}
+
+/** Room for the bit centre narrower than this is no room, mm (Origin is not that accurate). */
+export const SLIVER = 0.1
+
+/**
+ * The forbidden region with its slivers filled: holes (room for the bit centre) narrower than
+ * SLIVER all along. They are what is left where two forbidden pieces nearly meet — the part and
+ * the frame beside an upright wall — and a path there would cut nothing the paths around it
+ * don't, while its pocket would be a bit-wide groove.
+ */
+export function fillSlivers(F: Contour[]): Contour[] {
+  if (F.length < 2) return F
+  const areas = F.map((c) => (c.closed && c.pts.length >= 3 ? signedArea(c.pts) : 0))
+  const outer = Math.sign(areas.reduce((m, a) => (Math.abs(a) > Math.abs(m) ? a : m), 0))
+  const thin = F.filter((c, i) => areas[i] !== 0 && Math.sign(areas[i]) !== outer && !offsetContours([c], -SLIVER / 2).length)
+  return thin.length ? boolean('union', F, thin.map((c) => ({ closed: true, pts: [...c.pts].reverse() }))) : F
+}
+
+/** One run of identical paths through consecutive layers: cut once, to the deepest of them. */
+interface Stack {
+  contour: Contour
+  box: Box2
+  /** Index (0-based) of the deepest layer of the run: its depth is the cut's depth. */
+  last: number
+  /** Index of the shallowest layer of the run. */
+  first: number
+}
+
+/**
+ * Collapse every run of identical paths through consecutive layers into one cut at the run's
+ * deepest layer. The forbidden region only grows with depth, so the deepest copy of a path is
+ * also safe at every depth above it: with Auto Pass the Origin steps down along it from the
+ * surface, and the copies above it would only cut the same line again.
+ */
+export function stackPaths(perLayer: Contour[][], tol = STACK_TOL): Stack[] {
+  const stacks: Stack[] = []
+  /** The previous (deeper) layer's loops, each with the stack it belongs to. */
+  let below: { c: Contour; s: Stack }[] = []
+  for (let i = perLayer.length - 1; i >= 0; i--) {
+    const here: { c: Contour; s: Stack }[] = []
+    const used = new Set<Stack>()
+    for (const c of perLayer[i]) {
+      if (!c.closed || c.pts.length < 3) continue
+      const box = boxOf(c.pts)
+      // Compared with the stack's own path (the one cut), so small steps can't add up.
+      const match = below.find(({ s }) => !used.has(s) && sameLoop(c, s.contour, tol, box, s.box))
+      if (match) {
+        used.add(match.s)
+        match.s.first = i
+        here.push({ c, s: match.s })
+        continue
+      }
+      const s: Stack = { contour: c, box, last: i, first: i }
+      stacks.push(s)
+      here.push({ c, s })
+    }
+    below = here
+  }
+  return stacks
+}
+
+/**
+ * Depths (from the plan top `top`) of the model's flat, upward-facing faces: floors, ledges and
+ * plateaus. Fixed step-downs put such a face between two layers, so the carve leaves a step
+ * above it (or misses it); a layer exactly at its depth cuts it flat. Faces are kept when they
+ * hold at least `minShare` of all the upward flat area (and at least 1 mm²), at most `max`.
+ */
+export function flatDepths(positions: Float32Array, top: number, minShare = 0.02, max = 24): number[] {
+  const byZ = new Map<number, number>()
+  let total = 0
+  for (let t = 0; t < positions.length; t += 9) {
+    const ax = positions[t], ay = positions[t + 1], az = positions[t + 2]
+    const bx = positions[t + 3] - ax, by = positions[t + 4] - ay, bz = positions[t + 5] - az
+    const cx = positions[t + 6] - ax, cy = positions[t + 7] - ay, cz = positions[t + 8] - az
+    const nx = by * cz - bz * cy
+    const ny = bz * cx - bx * cz
+    const nz = bx * cy - by * cx
+    const len = Math.hypot(nx, ny, nz)
+    if (len < 1e-12 || nz / len < 0.995) continue
+    // All three corners at one height (within 0.02 mm): a truly flat face.
+    if (Math.abs(bz) > 0.02 || Math.abs(cz) > 0.02) continue
+    const area = len / 2
+    const key = Math.round(((az + positions[t + 5] + positions[t + 8]) / 3) * 50) // 0.02 mm bins
+    byZ.set(key, (byZ.get(key) ?? 0) + area)
+    total += area
+  }
+  const min = Math.max(1, total * minShare)
+  return [...byZ.entries()]
+    .filter(([, a]) => a >= min)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, max)
+    .map(([k]) => top - k / 50)
+    .filter((d) => d > 1e-3)
+    .sort((a, b) => a - b)
+}
+
+/** Closest two layers may sit, mm. */
+const MIN_LAYER_GAP = 0.3
+
+/**
+ * Layer depths with the flat faces added: every flat depth inside (from, depth) becomes a layer,
+ * and a regular layer within a quarter step of one is dropped (the flat one takes its place).
+ */
+export function layerDepthsWithFlats(depth: number, step: number, from: number, flats: number[]): number[] {
+  const regular = layerDepths(depth, step, from)
+  // Flats closer than this to the stage start, the bottom or each other are not worth a layer
+  // of their own (Origin's own Z accuracy is about a tenth of a millimetre). Of two close flats
+  // the shallower one is kept, so the layer never cuts into the other.
+  const inside: number[] = []
+  for (const f of [...flats].sort((a, b) => a - b))
+    if (f > from + MIN_LAYER_GAP && f < depth - MIN_LAYER_GAP && !inside.some((g) => f - g < MIN_LAYER_GAP)) inside.push(f)
+  if (!inside.length) return regular
+  const near = Math.max(step / 4, MIN_LAYER_GAP)
+  const kept = regular.filter((d, i) => i === regular.length - 1 || !inside.some((f) => Math.abs(f - d) < near))
+  const out: number[] = []
+  for (const v of [...kept, ...inside].sort((a, b) => a - b)) if (!out.length || v - out[out.length - 1] > 1e-3) out.push(v)
+  return out
+}
+
+/**
+ * Region an earlier (coarser) plan has certainly cleared all the way down to depth `d`, design
+ * space. Its first layer at or below `d` decides: there the bit centre ran everywhere outside that
+ * layer's forbidden region F, and its body (radius r at the height of `d` above the tip) swept
+ * the stock outside erode(F, r). Taking r at depth `d` — the narrowest the bit is anywhere in the
+ * slab above — keeps the estimate on the safe side for V and ball bits. Empty when the earlier
+ * plan never got that deep.
+ */
+export function clearedBy(prior: CarvePlan, d: number): Contour[] {
+  const layer = prior.layers.find((l) => l.depth >= d - 1e-6)
+  if (!layer) return []
+  const r = reachRadius(prior.bit, Math.max(0, layer.depth - d))
+  if (!layer.toolpath.length) return prior.stock
+  return boolean('difference', prior.stock, r > 1e-9 ? offsetContours(layer.toolpath, -r) : layer.toolpath)
 }
 
 /**
@@ -308,8 +747,10 @@ export async function buildCarvePlan(
   // Stages after the first start below material a previous stage already carved away. A start
   // at or below the carve depth leaves no layers (an outline-only cut-out stage).
   const d0 = Math.max(0, st.startDepth ?? 0)
-  const N = layerCount(T, s, d0)
-  const depths = layerDepths(T, s, d0)
+  // Flat faces of the model get a layer of their own, so floors and ledges come out flat.
+  const flats = st.flats === false ? [] : flatDepths(positions, modelH)
+  const depths = layerDepthsWithFlats(T, s, d0, flats)
+  const N = depths.length
   const R = bit.diameter / 2
   const maxReach = Math.max(R, (bit.shankDiameter ?? bit.diameter) / 2)
   const fmt = (mm: number) => fmtLen(mm, units)
@@ -332,6 +773,8 @@ export async function buildCarvePlan(
     },
   ]
 
+  const [sx0, sx1, sy0, sy1] = [fp.minX - m, fp.maxX + m, fp.minY - m, fp.maxY + m]
+
   // S(d): one slice per distinct depth, shared by neighbouring layers — and, via the context,
   // by the other stages carved on the same face of the block.
   const slices = ctx?.slices ?? new Map<number, SliceResult>()
@@ -348,19 +791,28 @@ export async function buildCarvePlan(
   const n = samplesPerLayer(bit, s, ctx?.sampleCap)
   const keepOut = (st.keepOut ?? []).filter((k) => k.regions.length && k.to > k.from && k.from < T)
   // Keep-out bands thinner than a layer must still be sampled: add their edges to the grid.
-  const grid = keepOut.length
-    ? [...new Set([...depthGrid(T, s, n), ...keepOut.flatMap((k) => [Math.max(0, k.from), Math.min(T, k.to)])])].sort((a, b) => a - b)
-    : depthGrid(T, s, n)
+  // Every flat face is sampled just below its top even when it has no layer of its own, so no
+  // layer cuts into it between two samples.
+  const flatSamples = flats.filter((f) => f > 0 && f + 0.01 < T).map((f) => f + 0.01)
+  const extra = [...depths, ...flatSamples, ...keepOut.flatMap((k) => [Math.max(0, k.from), Math.min(T, k.to)])]
+  const grid = [...new Set([...depthGrid(T, s, n), ...extra])].sort((a, b) => a - b).filter((v, i, a) => i === 0 || v - a[i - 1] > 1e-9)
   const leave = Math.max(0, st.leave ?? 0)
 
   const forbiddenAt = (d: number): Contour[] => {
-    let F: Contour[] = []
+    // Sections that the bit meets at the same radius (all of a flat bit's flute length) are
+    // united first and offset once: the dense section grid costs a union each, not an offset.
+    const byRadius = new Map<number, Contour[]>()
     for (const delta of grid) {
       if (delta > d + 1e-9) break
       let set = keepAt(delta).contours
       for (const k of keepOut) if (delta >= k.from - 1e-9 && delta <= k.to + 1e-9) set = set.length ? boolean('union', set, k.regions) : k.regions
       if (!set.length) continue
-      const r = reachRadius(bit, Math.max(0, d - delta)) + leave
+      const r = Math.round((reachRadius(bit, Math.max(0, d - delta)) + leave) * 1e4) / 1e4
+      const cur = byRadius.get(r)
+      byRadius.set(r, cur ? boolean('union', cur, set) : set)
+    }
+    let F: Contour[] = []
+    for (const [r, set] of byRadius) {
       const grown = r > 1e-9 ? offsetContours(set, r) : set
       F = F.length ? boolean('union', F, grown) : grown
     }
@@ -372,12 +824,89 @@ export async function buildCarvePlan(
   let scanned = 0 // grid index of the shallow end of the next undercut check
   // In a multi-sided job the flip itself reaches undercuts, so the single-face check is off.
   const checkUndercuts = !st.multiSide
-  const cut = (type: 'guide' | 'online' | 'pocket' | 'outside', depth: number) => ({ type, depth, offset: 0, bitDia: bit.diameter })
+  const cut = (type: 'guide' | 'online' | 'pocket' | 'outside' | 'inside', depth: number) => ({ type, depth, offset: 0, bitDia: bit.diameter })
   const note = (d: number) => `tip depth ${fmt(d)} (${bit.name})`
+  const passStep = st.passStep && st.passStep > 0 ? st.passStep : 0
+  /**
+   * One cut as shapes: a single shape at `depth`, or with manual passes a stack of identical
+   * shapes from `from` down to `depth`, `passStep` apart (pass 1 the shallowest).
+   */
+  const emit = (
+    out: Omit<Shape, 'id'>[],
+    base: string,
+    contours: Contour[],
+    type: 'online' | 'pocket' | 'inside',
+    depth: number,
+    from: number,
+    meta: NonNullable<Shape['meta']>,
+  ) => {
+    // Nothing to cut at (or above) the face.
+    if (depth <= 0.01 || !contours.length) return
+    const ds = passDepths(from, depth, passStep)
+    ds.forEach((d, k) => {
+      const many = ds.length > 1
+      out.push(
+        shapeFromWorld('slice', many ? `${base} · pass ${k + 1}/${ds.length} · ${fmt(d)}` : `${base} · ${fmt(d)}`, contours, {
+          cut: cut(type, d),
+          meta: many ? { ...meta, note: `pass ${k + 1} of ${ds.length} down to ${fmt(depth)} · ${meta.note ?? ''}` } : meta,
+        }),
+      )
+    })
+  }
+  /** Drop-out openings, a hair larger so paths running on their edge still count as inside. */
+  const dropGrown = st.dropOut?.length ? offsetContours(st.dropOut, STACK_TOL) : []
+  /** Everything within `r` of `region` lies inside a drop-out opening: its waste falls out anyway. */
+  const fallsOut = (region: Contour[], r: number) => {
+    if (!dropGrown.length || !region.length) return false
+    const reach = r > 1e-9 ? offsetContours(region, r) : region
+    return reach.length > 0 && absArea(boolean('difference', reach, dropGrown)) < 0.5
+  }
 
   const layers: CarveLayer[] = []
   const shapes: Omit<Shape, 'id'>[] = []
+  const pockets: { i: number; d: number; region: Contour[] }[] = []
+  /** Union of every section down to the current depth: material that shadows what is under it. */
+  let shadow: Contour[] = []
+  let shadowAt = 0
+  let unreached: Unreached | null = null
+  /**
+   * Waste at depth d that is not cleared: inside erode(F, r) (no bit centre gets within reach),
+   * not shadowed by material above (that is another face's work), and not cleared by a coarser
+   * moment either. Opened by a fifth of the bit radius, which drops the fillets every round bit
+   * leaves in a concave corner; tiny bits are ignored.
+   */
+  const unreachedAt = (F: Contour[], r: number, shade: Contour[], d: number): Omit<Unreached, 'depth'> | null => {
+    if (!F.length || r <= 0) return null
+    let u = offsetContours(F, -r)
+    if (shade.length && u.length) u = boolean('difference', u, shade)
+    for (const prior of st.rest ?? []) {
+      if (!u.length) break
+      const c = clearedBy(prior, d)
+      if (c.length) u = boolean('difference', u, c)
+    }
+    if (!u.length) return null
+    const open = 0.22 * r
+    u = offsetContours(offsetContours(u, -open), open)
+    const minArea = Math.max(1, 0.25 * r * r)
+    const outers = u.filter((c) => c.closed && c.pts.length >= 3 && signedArea(c.pts) > 0 === (signedArea(u[0].pts) > 0) && Math.abs(signedArea(c.pts)) >= minArea)
+    if (!outers.length) return null
+    let width = Infinity
+    for (const c of outers) {
+      // Inscribed radius by bisection: the largest inset that still leaves something.
+      let lo = open
+      let hi = 2 * r + 1
+      for (let k = 0; k < 10; k++) {
+        const mid = (lo + hi) / 2
+        if (offsetContours([c], -mid).length) lo = mid
+        else hi = mid
+      }
+      width = Math.min(width, 2 * lo)
+    }
+    return { count: outers.length, width }
+  }
   const guideShapes: Omit<Shape, 'id'>[] = []
+  /** Per layer, the centre paths that are cut (drop-out openings taken out). */
+  const cutPaths: Contour[][] = []
   let outline: Contour[] = []
   let prevDepth = 0
 
@@ -406,11 +935,36 @@ export async function buildCarvePlan(
       scanned++
     }
 
-    const forbidden = forbiddenAt(d)
+    const forbidden = fillSlivers(forbiddenAt(d))
     const rTop = reachRadius(bit, t) // widest the bit gets inside this layer
+    if (st.reachCheck) {
+      while (shadowAt < grid.length && grid[shadowAt] <= d + 1e-9) {
+        const delta = grid[shadowAt]
+        // Kept on purpose (the cut-out's bridges) is no more waste than the model is — nor is a
+        // gap narrower than the bit between a bridge and the part: it breaks off with the bridge.
+        const kept = keepOut.filter((k) => delta >= k.from - 1e-9 && delta <= k.to + 1e-9).flatMap((k) => k.regions)
+        const sec = [...keepAt(delta).contours, ...(kept.length ? offsetContours(kept, bit.diameter) : [])]
+        if (sec.length) shadow = shadow.length ? boolean('union', shadow, sec) : boolean('union', sec, [])
+        shadowAt++
+      }
+      const u = unreachedAt(forbidden, rTop, shadow, d)
+      const prev = unreached as Unreached | null
+      if (u) {
+        unreached = {
+          count: Math.max(prev?.count ?? 0, u.count),
+          width: Math.min(prev?.width ?? Infinity, u.width),
+          depth: !prev || u.width < prev.width ? d : prev.depth,
+        }
+      }
+    }
     const open = keepRes.openChains
     if (open) warnings.push(`${open} open loop${open > 1 ? 's' : ''} at depth ${fmt(d)} (mesh isn't watertight)`)
 
+    // A loop entirely outside the stock (the outer edge of a kept frame) is never cut.
+    // Loops with no area to speak of are clipper crumbs, not paths.
+    const onStock = forbidden.filter(
+      (c) => c.pts.some((p) => p.x > sx0 && p.x < sx1 && p.y > sy0 && p.y < sy1) && !(c.closed && Math.abs(signedArea(c.pts)) < SLIVER * SLIVER),
+    )
     outline = outline.length ? boolean('union', outline, keep) : keep
     layers.push({
       index: i,
@@ -420,27 +974,29 @@ export async function buildCarvePlan(
       openLoops: open,
       guide: keep,
       toolpath: forbidden,
+      path: onStock,
     })
-
-    if (st.outputs.toolpath && forbidden.length) {
-      shapes.push(
-        shapeFromWorld('slice', label(i, 'toolpath', d), forbidden, {
-          cut: cut('online', d),
-          meta: { source: '3d', layer: i, role: 'toolpath', bitId: bit.id, note: note(d) },
-        }),
-      )
+    // A loop with the bit inside it (a hole of the forbidden region) whose whole reach lies in
+    // a drop-out opening only cuts waste that falls out once the cut-out has gone round it.
+    let outerSign = 0
+    if (dropGrown.length) {
+      let big = 0
+      for (const c of forbidden) {
+        const a = c.closed && c.pts.length >= 3 ? signedArea(c.pts) : 0
+        if (Math.abs(a) > Math.abs(big)) big = a
+      }
+      outerSign = Math.sign(big)
     }
+    cutPaths.push(dropGrown.length ? onStock.filter((c) => !(c.closed && Math.sign(signedArea(c.pts)) !== outerSign && fallsOut([c], rTop))) : onStock)
     if (st.outputs.pocket) {
       let pk = boolean('difference', stockRect, forbidden.length ? offsetContours(forbidden, -rTop) : [])
       if (keep.length && pk.length) pk = boolean('difference', pk, keep)
-      if (pk.length) {
-        shapes.push(
-          shapeFromWorld('slice', label(i, 'pocket', d), pk, {
-            cut: cut('pocket', d),
-            meta: { source: '3d', layer: i, role: 'pocket', bitId: bit.id, note: note(d) },
-          }),
-        )
+      for (const prior of st.rest ?? []) {
+        if (!pk.length) break
+        const cleared = clearedBy(prior, d)
+        if (cleared.length) pk = boolean('difference', pk, cleared)
       }
+      pockets.push({ i, d, region: pk })
     }
     if (st.outputs.contour && keep.length) {
       guideShapes.push(
@@ -451,6 +1007,50 @@ export async function buildCarvePlan(
       )
     }
     onProgress?.(i / N)
+  }
+
+  // Terraces, not stacked pockets: each pocket keeps only the area that is NOT also cleared one
+  // layer deeper, and is cut straight to its own floor. The area under it is cut by the deeper
+  // pocket (Origin steps down to a pocket's depth itself), so every bit of waste is cleared
+  // once instead of once per layer above its floor. The reach regions shrink with depth (the
+  // forbidden region only grows), so the terraces tile the full pocket of the first layer.
+  const pocketShapes: Omit<Shape, 'id'>[] = []
+  for (let k = 0; k < pockets.length; k++) {
+    const { i, d, region } = pockets[k]
+    const deeper = pockets[k + 1]
+    const terrace = deeper && deeper.region.length ? boolean('difference', region, deeper.region) : region
+    // Slivers thinner than a hair are what is left where two layers' regions coincide.
+    let tidy = terrace.length ? offsetContours(offsetContours(terrace, -0.02), 0.02) : []
+    // Crumbs are no pocket, and pieces inside a drop-out opening fall out with its plug.
+    if (tidy.length) tidy = splitRegions(tidy).filter((piece) => absArea(piece) >= 0.5 && !fallsOut(piece, 0)).flat()
+    if (!tidy.length || absArea(tidy) < 0.5) continue
+    // A terrace is cut from the top of the stage down to its own floor.
+    emit(pocketShapes, `${prefix}${L(i)} · pocket`, tidy, 'pocket', d, d0, { source: '3d', layer: i, role: 'pocket', bitId: bit.id, note: `${note(d)} · terrace: clear to this floor` })
+  }
+
+  // The on-line paths: each run of identical paths through consecutive layers is cut once, to the
+  // run's deepest layer (Auto Pass steps down along it). Paths that change from layer to layer —
+  // the terraces of a slope or a dome — stay one per layer.
+  const cuts: CarveCut[] = []
+  const byLayer = new Map<number, Stack[]>()
+  for (const s of stackPaths(cutPaths)) byLayer.set(s.last, [...(byLayer.get(s.last) ?? []), s])
+  for (const [k, ss] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
+    const i = k + 1
+    const d = depths[k]
+    cuts.push({ depth: d, layer: i, contours: ss.map((s) => s.contour) })
+    if (!st.outputs.toolpath) continue
+    // Manual passes start where the run of identical paths starts: above it the path was another.
+    const groups = new Map<number, Stack[]>()
+    // (one shape per layer without them).
+    for (const s of ss) {
+      const g = passStep ? s.first : k
+      groups.set(g, [...(groups.get(g) ?? []), s])
+    }
+    for (const [first, g] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+      const from = first > 0 ? depths[first - 1] : d0
+      const span = passStep && first < k ? ` · same path from ${L(first + 1)}` : ''
+      emit(shapes, `${prefix}${L(i)} · toolpath`, g.map((s) => s.contour), 'online', d, from, { source: '3d', layer: i, role: 'toolpath', bitId: bit.id, note: `${note(d)}${span}` })
+    }
   }
 
   if (undercutAt !== null) warnings.push(`Model has undercuts at depth ${fmt(undercutAt)} — they can't be carved from the top`)
@@ -465,29 +1065,52 @@ export async function buildCarvePlan(
   let tabPlan: CarvePlan['tabs'] = null
   if (throughCut) {
     const tabs = st.tabs ?? { count: 0, width: 0, height: 0 }
-    const { through, tabs: bridges } = splitTabs(outline, tabs.count, tabs.width)
-    const bridgeDepth = Math.max(0, throughDepth - tabs.height)
-    tabPlan = { through, bridges, bridgeDepth }
-    if (through.length) {
-      throughShapes.push(
-        shapeFromWorld('slice', `${prefix}Through-cut outline · ${fmt(throughDepth)}`, through, {
-          cut: cut('outside', throughDepth),
-          meta: { source: '3d', role: 'outline', bitId: bit.id, note: 'outside cut of the model footprint at full depth' },
-        }),
-      )
+    // The bit centre runs one radius outside the part (and one radius in from the edge of every
+    // opening through it). Split into pieces for the bridges those are open paths, which Origin
+    // can only cut on the line — so the line is the centre path, never the part's own edge.
+    const centre = offsetContours(outline, R)
+    const holes = (cs: Contour[]) => {
+      const a = cs.filter((c) => c.closed && c.pts.length >= 3).map((c) => signedArea(c.pts))
+      const big = a.reduce((m, x) => (Math.abs(x) > Math.abs(m) ? x : m), 0)
+      return a.filter((x) => Math.sign(x) !== Math.sign(big)).length
     }
-    if (bridges.length) {
-      throughShapes.push(
-        shapeFromWorld('slice', `${prefix}Through-cut bridges · ${fmt(bridgeDepth)}`, bridges, {
-          cut: cut('outside', bridgeDepth),
-          meta: {
-            source: '3d',
-            role: 'outline',
-            bitId: bit.id,
-            note: `${tabs.count} bridge${tabs.count > 1 ? 's' : ''} ${fmt(tabs.width)} wide, ${fmt(tabs.height)} of material left at the bottom`,
-          },
-        }),
+    const lost = holes(outline) - holes(centre)
+    if (lost > 0)
+      warnings.push(
+        `${lost} opening${lost > 1 ? 's' : ''} through the part ${lost > 1 ? 'are' : 'is'} narrower than the cut-out bit (${bit.name}) and can't be cut through with it`,
       )
+    const { through, tabs: bridges } = st.throughSplit ?? bridgeSplit(outline, R, tabs)
+    const farDepth = Math.max(0, throughDepth - tabs.height)
+    // Depths set by the multi-sided planner are its own (the face opposite the cut-out cuts down
+    // to the bridges' underside, deeper than its through-cut); the default sits under the through depth.
+    const bridgeDepths = bridges.map((_, k) => Math.max(0, st.bridgeDepths?.[k] ?? Math.min(throughDepth, farDepth)))
+    const bridgeDepth = bridgeDepths.length ? Math.min(...bridgeDepths) : farDepth
+    const release = bridges.length && st.release !== false ? releasePaths(outline, R, tabs) : []
+    tabPlan = { through, bridges, bridgeDepth, bridgeDepths, release, releaseDepth: throughDepth }
+    // Inside cuts: the slots between the bridges (their inner edge the part's outline, their ends
+    // round) and the openings through the part. Cut from the face itself: Auto Pass steps all the
+    // way down.
+    emit(throughShapes, `${prefix}Through-cut`, slotRegions(through, outline, R), 'inside', throughDepth, 0, {
+      source: '3d',
+      role: 'outline',
+      bitId: bit.id,
+      note: 'inside cut: the slot along the part between the bridges, and every opening through it',
+    })
+    // Bridges at the same depth share a shape (one per depth, shallow first).
+    const byDepth = new Map<number, { d: number; cs: Contour[] }>()
+    bridges.forEach((c, k) => {
+      const key = Math.round(bridgeDepths[k] * 1000)
+      const g = byDepth.get(key) ?? { d: bridgeDepths[k], cs: [] }
+      g.cs.push(c)
+      byDepth.set(key, g)
+    })
+    for (const { d, cs } of [...byDepth.values()].sort((a, b) => a.d - b.d)) {
+      emit(throughShapes, `${prefix}Through-cut bridges`, slotRegions(cs, outline, R, false), 'inside', d, 0, {
+        source: '3d',
+        role: 'outline',
+        bitId: bit.id,
+        note: `${cs.length} bridge${cs.length > 1 ? 's' : ''} ${fmt(tabs.width)} wide, ${fmt(tabs.height)} of material left at the part's edge`,
+      })
     }
   }
 
@@ -496,8 +1119,9 @@ export async function buildCarvePlan(
     key: st.key ?? '',
     bit,
     layers,
-    // Order: per layer toolpath + pocket (shallow first), then the through-cut, then the guides last.
-    shapes: [...shapes, ...throughShapes, ...guideShapes],
+    // Order: the terraced pockets (shallow first) clear the waste, then the per-layer toolpaths
+    // finish the walls, then the through-cut, then the guides last.
+    shapes: [...pocketShapes, ...shapes, ...throughShapes, ...guideShapes],
     warnings,
     info: {
       bit: bit.name,
@@ -511,10 +1135,13 @@ export async function buildCarvePlan(
     stockThickness: st.stockThickness,
     carveDepth: T,
     throughDepth,
+    blockDepth: st.blockDepth,
     stock: stockRect,
     outline,
     throughCut,
     tabs: tabPlan,
     rings: st.rings ?? true,
+    unreached,
+    cuts,
   }
 }

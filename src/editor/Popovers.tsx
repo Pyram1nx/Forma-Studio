@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePrefs } from '../state/prefs'
 import { useStore } from '../state/store'
 import { iconPayload, iconTitle, iconUrl, iconsEnabled, searchIcons, type IconHit } from '../io/iconSearch'
+import { focusSearch } from '../ui/focusSearch'
 import * as Ic from '../ui/icons'
 import { BASIC_SHAPES, createBasic, createTemplate } from './shapeFactory'
 import { TEMPLATES } from '../geometry/templates'
@@ -63,8 +64,7 @@ export function ShapesPopover() {
   // devices (mobile/tablet), where it would pop the on-screen keyboard over the popover.
   useEffect(() => {
     if (popover !== 'shapes' || mode !== 'design') return
-    if (window.matchMedia?.('(pointer: coarse)').matches) return
-    searchRef.current?.focus()
+    focusSearch(searchRef.current)
   }, [popover, mode])
   if (popover !== 'shapes' || mode !== 'design') return null
   const st = useStore.getState

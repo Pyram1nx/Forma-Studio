@@ -4,9 +4,10 @@
 // tapered bits leave their own shape in the wood.
 //
 // Rendering: one BufferGeometry with the top surface, a bottom face and a skirt around the
-// stock edge. Material that is cut all the way through sits at `bottom`; the solid's materials
-// clip everything just above `bottom` away (see floorClip), so through-cuts open up without
-// rebuilding the index buffer.
+// stock edge. Material that is cut all the way through sits at `bottom`; the top material clips
+// everything just above `bottom` away (see floorClip), and the bottom face lifts its vertices
+// under such samples above a clip of its own (see bottomClip), so through-cuts open up from
+// above and below without rebuilding the index buffer.
 import * as THREE from 'three'
 import type { Contour } from '../../model/types'
 import { radiusAtHeight, type Bit } from './bits'
@@ -318,6 +319,12 @@ export function syncHeightfieldGeometry(geo: THREE.BufferGeometry, hf: Heightfie
       nor[k * 3 + 2] = inv
     }
   }
+  // Bottom face: lifted just past bottomClip under samples cut through, so it opens there too.
+  for (let j = j0; j <= j1; j++)
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      pos[(N + k) * 3 + 2] = h[k] <= hf.bottom + THROUGH ? hf.bottom + BOTTOM_LIFT : hf.bottom
+    }
   const per = geo.userData.perimeter as number[]
   for (let s = 0; s < per.length; s++) pos[(2 * N + s) * 3 + 2] = h[per[s]]
   posAttr.needsUpdate = true
@@ -330,7 +337,23 @@ export function syncHeightfieldGeometry(geo: THREE.BufferGeometry, hf: Heightfie
  * clippingPlanes of the top/skirt material and enable renderer.localClippingEnabled.
  */
 export function floorClip(hf: Heightfield): THREE.Plane {
-  return new THREE.Plane(new THREE.Vector3(0, 0, 1), -(hf.bottom + 0.01))
+  return new THREE.Plane(new THREE.Vector3(0, 0, 1), -(hf.bottom + THROUGH))
+}
+
+/** Surface this close to `bottom` is cut through (mm). */
+const THROUGH = 0.01
+/**
+ * Bottom-face vertices under a through-cut sit this far above `bottom` (mm): just past
+ * bottomClip, so the clip edge lands near the through sample, where the walls end.
+ */
+const BOTTOM_LIFT = 0.0105
+
+/**
+ * Clipping plane for the bottom-face material: keeps the face at `bottom` and hides the part
+ * lifted under through-cuts (see syncHeightfieldGeometry), so they are open from below too.
+ */
+export function bottomClip(hf: Heightfield): THREE.Plane {
+  return new THREE.Plane(new THREE.Vector3(0, 0, -1), hf.bottom + THROUGH)
 }
 
 /**

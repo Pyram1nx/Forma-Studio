@@ -1,6 +1,14 @@
-# Builds the desktop app for macOS (Apple Silicon and Intel), Windows and Linux, and
-# publishes a GitHub Release. Trigger by pushing a tag such as v0.1.0. The version in
-# src-tauri/tauri.conf.json must match the tag.
+# Builds the desktop app for macOS (Apple Silicon and Intel), Windows and Linux.
+#
+# - Pushing a tag such as v0.2.0 builds every platform, then publishes one GitHub Release with
+#   the installers, the signed update packages and latest.json (the manifest installed apps read
+#   to update themselves). Nothing is public until every platform has built: the release is
+#   created as a draft with all its files and only then published.
+# - Running it by hand (Actions → Release desktop app → Run workflow) is a dry run: the same
+#   builds, kept as workflow artifacts for a week to try out, and nothing is published.
+#
+# The version in src-tauri/tauri.conf.json, package.json and src-tauri/Cargo.toml must match the
+# tag (scripts/set-version.mjs sets all three), and CHANGELOG.md needs a section for it.
 name: Release desktop app
 
 on:
@@ -11,43 +19,91 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release:
+  check:
     # Only the repository owner can release, whoever triggers the workflow.
     if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          p=$(node -p "require('./package.json').version")
+          c=$(grep -m1 '^version = ' src-tauri/Cargo.toml | cut -d'"' -f2)
+          [ "$v" = "$p" ] || { echo "::error::package.json has $p, tauri.conf.json has $v. Run: node scripts/set-version.mjs $v"; exit 1; }
+          [ "$v" = "$c" ] || { echo "::error::src-tauri/Cargo.toml has $c, tauri.conf.json has $v. Run: node scripts/set-version.mjs $v"; exit 1; }
+          publish=false
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "::error::Tag $GITHUB_REF_NAME does not match version $v."; exit 1; }
+            grep -q "^## $v\$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $v' section."; exit 1; }
+            publish=true
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+
+  build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
-            rust-targets: 'aarch64-apple-darwin'
-          - platform: macos-15-intel
-            args: '--target x86_64-apple-darwin'
-            rust-targets: 'x86_64-apple-darwin'
-          - platform: ubuntu-22.04
-            args: ''
-            rust-targets: ''
-          - platform: windows-latest
-            args: ''
-            rust-targets: ''
-    runs-on: ${{ matrix.platform }}
+          - name: macos-arm64
+            runner: macos-latest
+            target: aarch64-apple-darwin
+            arch: aarch64
+            bundles: app,dmg
+          - name: macos-x64
+            runner: macos-latest
+            target: x86_64-apple-darwin
+            arch: x64
+            bundles: app,dmg
+          - name: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            # NSIS installs per user, so updates never need an administrator.
+            bundles: nsis
+          - name: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: amd64
+            bundles: appimage,deb,rpm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Linux system libraries
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust-targets }}
+          targets: ${{ matrix.target }}
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
 
       - uses: actions/setup-node@v4
         with:
@@ -56,29 +112,101 @@ jobs:
 
       - run: npm ci
 
-      - name: Release notes for this version
-        id: notes
+      - name: Build
         shell: bash
-        run: |
-          node scripts/release-notes.mjs > release-notes.md
-          {
-            echo 'body<<NOTES_EOF'
-            cat release-notes.md
-            echo 'NOTES_EOF'
-          } >> "$GITHUB_OUTPUT"
-
-      - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update packages; installed apps refuse updates without a valid signature.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Public URL of the accounts API. Not a secret; leave unset to build without accounts.
           VITE_API_URL: ${{ vars.VITE_API_URL }}
+          # Optional Apple Developer ID signing and notarisation. Without these secrets the Mac
+          # app is signed ad hoc, and macOS asks users to approve it on first open.
+          MAC_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          MAC_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          MAC_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          MAC_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          MAC_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is not set."; exit 1; }
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            if [ -n "$MAC_CERTIFICATE" ]; then
+              export APPLE_CERTIFICATE="$MAC_CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$MAC_CERTIFICATE_PASSWORD" APPLE_SIGNING_IDENTITY="$MAC_SIGNING_IDENTITY"
+              if [ -n "$MAC_API_KEY_P8" ]; then
+                printf '%s' "$MAC_API_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+                export APPLE_API_ISSUER="$MAC_API_ISSUER" APPLE_API_KEY="$MAC_API_KEY" APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+              fi
+            else
+              export APPLE_SIGNING_IDENTITY="-"
+            fi
+          fi
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Collect installers and update packages
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          B="src-tauri/target/${{ matrix.target }}/release/bundle"
+          mkdir -p release
+          # Spaces become dashes so the download URLs stay plain.
+          for f in "$B"/dmg/*.dmg "$B"/nsis/*-setup.exe "$B"/nsis/*-setup.exe.sig \
+                   "$B"/appimage/*.AppImage "$B"/appimage/*.AppImage.sig \
+                   "$B"/deb/*.deb "$B"/deb/*.deb.sig "$B"/rpm/*.rpm "$B"/rpm/*.rpm.sig; do
+            n=$(basename "$f")
+            cp "$f" "release/${n// /-}"
+          done
+          # The Mac update package has no version or architecture in its name; add both.
+          for f in "$B"/macos/*.app.tar.gz "$B"/macos/*.app.tar.gz.sig; do
+            n=$(basename "$f")
+            cp "$f" "release/Forma-Studio_${VERSION}_${{ matrix.arch }}.app.tar.gz${n##*.app.tar.gz}"
+          done
+          ls -la release
+          [ -n "$(ls release)" ] || { echo "::error::No installers were built."; exit 1; }
+
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: v__VERSION__
-          releaseName: 'Forma Studio v__VERSION__'
-          releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-          args: ${{ matrix.args }}
+          name: forma-studio-${{ matrix.name }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: forma-studio-*
+          path: release
+          merge-multiple: true
+      - name: Release notes and update manifest
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/release-notes.mjs > "$RUNNER_TEMP/notes.md"
+          node scripts/updater-manifest.mjs release "$VERSION" "$RUNNER_TEMP/notes.md" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" > "$RUNNER_TEMP/latest.json"
+          mv "$RUNNER_TEMP/latest.json" release/latest.json
+          cat release/latest.json
+          ls -la release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          # A draft with every file first, so latest.json never points at files that aren't there yet.
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag \
+            --title "Forma Studio $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

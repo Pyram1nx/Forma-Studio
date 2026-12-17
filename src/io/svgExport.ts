@@ -54,7 +54,8 @@ export function exportContours(s: Shape, type: CutType): Contour[] {
 
 /** `includeReference` keeps reference (locked) shapes, e.g. for thumbnails; the cut file leaves them out, as in Studio. */
 export function exportSVG(doc: StudioDoc, only?: Shape[], { includeReference = false } = {}): string {
-  const shapes = (only ?? doc.shapes).filter((s) => !s.hidden && (includeReference || !s.locked))
+  // Reference images are never cut.
+  const shapes = (only ?? doc.shapes).filter((s) => !s.hidden && s.kind !== 'image' && (includeReference || !s.locked))
 
   // Each shape's effective type and exported geometry, computed once.
   const items = shapes.map((s) => {

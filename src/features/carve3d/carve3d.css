@@ -30,6 +30,9 @@
 .c3d-viewtoggle {
   pointer-events: auto;
 }
+.c3d-viewtoggle button {
+  white-space: nowrap;
+}
 .c3d-updating {
   font-size: 12px;
 }
@@ -55,6 +58,25 @@
   background: #fbf1ea;
   border-radius: var(--radius-sm);
   padding: 6px 8px;
+}
+.c3d-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--gray-600);
+  background: var(--gray-100);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+}
+.c3d-guide strong {
+  color: var(--gray-800);
+  font-weight: 600;
+}
+.c3d-guide ol {
+  margin: 0;
+  padding-left: 18px;
 }
 .c3d-muted-note {
   color: var(--gray-500);
@@ -309,6 +331,43 @@
   width: 32px;
   height: 32px;
 }
+.c3d-animbar__scrub,
+.c3d-animbar__speed {
+  appearance: none;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--gray-100);
+  cursor: pointer;
+  margin: 0;
+}
+.c3d-animbar__scrub {
+  width: 200px;
+  background: linear-gradient(to right, var(--blue-050) var(--p, 0%), var(--gray-100) var(--p, 0%));
+}
+.c3d-animbar__speed { width: 70px; }
+.c3d-animbar__scrub::-webkit-slider-thumb,
+.c3d-animbar__speed::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--white);
+  border: 2px solid var(--gray-500, #6b7280);
+}
+.c3d-animbar__scrub::-moz-range-thumb,
+.c3d-animbar__speed::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--white);
+  border: 2px solid var(--gray-500, #6b7280);
+}
+.c3d-animbar__pct {
+  min-width: 44px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gray-500, #6b7280);
+}
 .c3d-animbar__track {
   width: 160px;
   height: 6px;
@@ -495,4 +554,410 @@
 /* Dark appearance (state/theme.ts). */
 [data-theme='dark'] .c3d-warn {
   background: #33241a;
+}
+
+/* ---------- Setup wizard (SetupWizard.tsx): goal, model, size or block ---------- */
+.c3d-wizard {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 32px 24px;
+}
+.c3d-wizard__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--gray-900);
+  text-align: center;
+}
+.c3d-wizard__lead {
+  margin: 0;
+  max-width: 420px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.c3d-wizard--drop .c3d-drop {
+  width: min(560px, 100%);
+  height: auto;
+  min-height: 260px;
+  background: var(--white);
+}
+.c3d-wizard__foot {
+  width: min(560px, 100%);
+  display: flex;
+}
+
+.c3d-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gray-500);
+}
+.c3d-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.c3d-steps li + li::before {
+  content: '';
+  width: 18px;
+  height: 1px;
+  background: var(--gray-300);
+}
+.c3d-steps__n {
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  border: 1px solid var(--gray-300);
+  background: var(--white);
+}
+.c3d-steps li.is-current {
+  color: var(--gray-900);
+}
+.c3d-steps li.is-current .c3d-steps__n {
+  border-color: var(--blue-050);
+  background: var(--blue-050);
+  color: var(--on-accent);
+}
+.c3d-steps li.is-done .c3d-steps__n {
+  border-color: var(--blue-soft);
+  background: var(--blue-light);
+  color: var(--blue-070);
+}
+
+.c3d-goals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 280px));
+  gap: 16px;
+}
+@media (max-width: 700px) {
+  .c3d-goals {
+    grid-template-columns: minmax(0, 360px);
+  }
+}
+.c3d-goal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+  color: var(--gray-900);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(10, 10, 11, 0.06);
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.c3d-goal:hover {
+  border-color: var(--blue-soft);
+  box-shadow: 0 2px 10px rgba(10, 10, 11, 0.08);
+}
+.c3d-goal.is-on {
+  border-color: var(--blue-050);
+  box-shadow: 0 0 0 1px var(--blue-050);
+}
+.c3d-goal__art {
+  align-self: stretch;
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 12px;
+  color: var(--gray-700);
+}
+.c3d-goal__art svg {
+  width: 160px;
+  height: 110px;
+}
+.c3d-goal__wood {
+  fill: color-mix(in srgb, #d9b17a 45%, transparent);
+}
+.c3d-goal__block {
+  fill: color-mix(in srgb, #d9b17a 18%, transparent);
+}
+.c3d-goal__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.c3d-goal__text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--gray-600);
+}
+
+/* Step 3 in the side panel */
+.c3d-side > .c3d-steps {
+  justify-content: center;
+}
+.c3d-setupfoot {
+  margin-top: auto;
+  padding-top: 8px;
+}
+.c3d-goalrow .ss-badge {
+  text-transform: none;
+  letter-spacing: 0;
+}
+.c3d-need {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--gray-700);
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+}
+.c3d-need strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* How the model sits in the block: one tile per orientation, largest first. */
+.c3d-fits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.c3d-fit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 4px 6px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--gray-800);
+  font-family: var(--font-ui);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+.c3d-fit:hover {
+  border-color: var(--gray-400);
+}
+.c3d-fit.is-on {
+  border-color: var(--blue-050);
+  box-shadow: 0 0 0 1px var(--blue-050);
+}
+.c3d-fit__img {
+  width: 100%;
+  aspect-ratio: 1;
+  display: block;
+}
+.c3d-fit__img img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.c3d-fit__name {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+}
+.c3d-fit__meta {
+  font-size: 9px;
+  color: var(--gray-500);
+}
+.c3d-fit.is-on .c3d-fit__name {
+  color: var(--blue-060);
+}
+
+/* ---- moments: the bits of a face, fat to fine ---- */
+.c3d-moments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.c3d-moment {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+}
+.c3d-moment__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.c3d-moment__row .c3d-moment__meta {
+  flex: 1;
+  min-width: 0;
+}
+.c3d-moment__step {
+  width: 92px;
+  flex: none;
+}
+.c3d-moment__n {
+  margin-top: 7px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 11px var(--font-ui);
+  color: var(--blue-050);
+  background: color-mix(in srgb, var(--blue-050) 10%, var(--white));
+}
+.c3d-moment__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.c3d-moment__body .ss-select {
+  width: 100%;
+  min-width: 0;
+}
+.c3d-moment__meta {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.c3d-moment__tools {
+  display: flex;
+  gap: 2px;
+}
+.c3d-moment__btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  color: var(--gray-600);
+  font: 500 12px var(--font-ui);
+  cursor: pointer;
+  padding: 0;
+}
+.c3d-moment__btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.c3d-actions {
+  position: sticky;
+  bottom: 0;
+  padding-top: 8px;
+  background: inherit;
+}
+
+/* Bridge count: the number field with an "auto" toggle beside it. */
+.c3d-count {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.c3d-count .ss-input {
+  flex: 1;
+  min-width: 0;
+}
+.c3d-auto {
+  height: var(--control-h);
+  padding: 0 6px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-sm);
+  background: var(--white);
+  color: var(--gray-600);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.c3d-auto.is-on {
+  background: var(--blue-050);
+  border-color: var(--blue-050);
+  color: var(--on-accent);
+}
+.c3d-bridgebar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.c3d-bridgebar .ss-muted {
+  flex: 1;
+}
+
+/* Bridge editor: a top-down view over the 3D viewer. */
+.c3d-bridged {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: var(--white);
+}
+.c3d-bridged__bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--gray-200);
+  flex-wrap: wrap;
+}
+.c3d-bridged__grow {
+  flex: 1;
+}
+.c3d-bridged__svg {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  touch-action: none;
+  user-select: none;
+}
+.c3d-bridged__part {
+  fill: var(--gray-200);
+  fill-rule: evenodd;
+  stroke: none;
+}
+.c3d-bridged__path {
+  fill: none;
+  stroke: var(--gray-500);
+  stroke-width: 1.5px;
+  stroke-dasharray: 6 4;
+}
+.c3d-bridged__hit {
+  fill: none;
+  stroke: transparent;
+  cursor: copy;
+  pointer-events: stroke;
+}
+.c3d-bridged__span {
+  fill: none;
+  stroke: var(--blue-050);
+  stroke-width: 10px;
+  stroke-linecap: butt;
+  pointer-events: none;
+}
+.c3d-bridged__handle {
+  fill: var(--white);
+  stroke: var(--blue-050);
+  stroke-width: 2px;
+  cursor: grab;
+}
+.c3d-bridged__bridge.is-sel .c3d-bridged__handle {
+  fill: var(--blue-050);
+}
+.c3d-bridged__bridge.is-drag .c3d-bridged__handle {
+  cursor: grabbing;
 }

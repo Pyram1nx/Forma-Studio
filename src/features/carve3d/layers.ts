@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import type { Shape } from '../../model/types'
 import { CarveCancelled } from './carvePlan'
 import type { PlacedModel } from './loadModel'
-import { buildMultiSidePlan, layerLimit, SHEET_PITCH, type MultiSidePlan, type MultiSideSettings } from './multiSide'
+import { buildMultiSidePlan, layerLimit, SHEET_GAP, type MultiSidePlan, type MultiSideSettings } from './multiSide'
 import { analyzeSides, type SideAnalysis, type SideId } from './sideAnalysis'
 import { sliceDetailed } from './slicer'
 
@@ -43,6 +43,8 @@ export interface LayeredPlan {
   layerLimit: number
   /** Set when a top/bottom face or the cut-out is out of reach and more layers would fix it. */
   splitTo: number | null
+  /** Narrowest spot no bit reached on any board, mm; null when everything is in reach. */
+  narrowest: number | null
 }
 
 // ---- slab clipping -------------------------------------------------------------------------
@@ -186,6 +188,8 @@ export async function buildLayeredPlan(
   const warnings: string[] = []
   const layers: LayerResult[] = []
   const shapes: Omit<Shape, 'id'>[] = []
+  /** Bottom edge of the last row of sheets on the canvas, mm. */
+  let rowCursor = 0
 
   for (let i = 0; i < n; i++) {
     if (signal?.aborted) throw new CarveCancelled()
@@ -209,8 +213,11 @@ export async function buildLayeredPlan(
     )
     layers.push({ index: i, z0, z1, placed: piece.placed, offsetZ: piece.offsetZ, plan })
     for (const w of plan.warnings) warnings.push(label ? `${label} · ${w}` : w)
-    // One row of side sheets per layer, layer names in front.
-    for (const s of plan.shapes) shapes.push({ ...s, name: label ? `${label} · ${s.name}` : s.name, y: s.y + i * SHEET_PITCH })
+    // One row of side sheets per layer, layer names in front, spaced by the rows' real height.
+    const h = plan.sheetHeight ?? 0
+    const yoff = layers.length === 1 ? 0 : rowCursor + SHEET_GAP + h / 2
+    rowCursor = yoff + h / 2
+    for (const s of plan.shapes) shapes.push({ ...s, name: label ? `${label} · ${s.name}` : s.name, y: s.y + yoff })
   }
 
   // Split advice: only when the bits fall short on a top/bottom face or the cut-out.
@@ -226,5 +233,6 @@ export async function buildLayeredPlan(
     suggestedLayers: suggested,
     layerLimit: limit,
     splitTo,
+    narrowest: layers.reduce<number | null>((m, l) => (l.plan.narrowest != null && (m === null || l.plan.narrowest < m) ? l.plan.narrowest : m), null),
   }
 }

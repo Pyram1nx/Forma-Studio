@@ -42,7 +42,7 @@ export function serialize(doc: StudioDoc): string {
   return JSON.stringify({ ...doc, shapes: doc.shapes.map((s) => (penOf(s) ? { ...s, contours: [] } : s)) })
 }
 
-const SHAPE_KINDS: ShapeKind[] = ['circle', 'ellipse', 'rect', 'polygon', 'triangle', 'template', 'path', 'text', 'import', 'slice', 'sketch']
+const SHAPE_KINDS: ShapeKind[] = ['circle', 'ellipse', 'rect', 'polygon', 'triangle', 'template', 'path', 'text', 'import', 'slice', 'sketch', 'image']
 const CUT_TYPES: CutType[] = ['online', 'outside', 'inside', 'pocket', 'guide']
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)

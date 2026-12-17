@@ -8,8 +8,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { Contour } from '../../model/types'
 import type { Vec3 } from './loadModel'
 import type { CarvedSurface } from './finishedSurface'
-import { createHeightfield, createHeightfieldGeometry, floorClip, worldRect } from './heightfield'
-import type { CarvePlan } from './carvePlan'
+import { bottomClip, createHeightfield, createHeightfieldGeometry, floorClip, worldRect } from './heightfield'
+import { stockDepth, type CarvePlan } from './carvePlan'
 import { CarveAnimation } from './carveAnimation'
 import { dimLayout, type DimAxis } from './dimGuides'
 import { COLORS, hexNum, paintBackdrop } from '../../ui/colors'
@@ -29,12 +29,16 @@ export interface AnimState {
   /** Feed multiplier (1 = 150 mm/s). */
   speed: number
   run: number
+  /** Scrub request: jump to this fraction (0..1). A new `n` is a new request. */
+  seek?: { f: number; n: number }
 }
 
 /** Which parts of the preview are visible. */
 export interface CarveView {
   /** The finished part: every side's carve applied to the block. */
   finished: boolean
+  /** With Finished: the part still in its block, held by the bridges (the dialog picks the mesh). */
+  inBlock: boolean
   /** The selected stage's carve alone, on uncut stock. */
   carved: boolean
   model: boolean
@@ -45,6 +49,11 @@ export interface CarveView {
 
 export interface Viewer3DProps {
   positions: Float32Array
+  /**
+   * Identifies the model and setup being shown. The camera is framed when this changes, and
+   * not when only the cut paths are regenerated, so the user's view is kept.
+   */
+  frameKey: string
   /** Model size in mm (Z up, min Z = 0). */
   modelSize: Vec3
   /** Stock box: x/y footprint incl. margin, z = stock thickness (top at `stockTop`). */
@@ -180,12 +189,12 @@ function makeWoodTexture(): THREE.CanvasTexture {
   return tex
 }
 
-export default function Viewer3D({ positions, modelSize, stockSize, stockTop, outlines, surface, part, show, plan, anim, onAnimProgress, onAnimComplete, dimLabels }: Viewer3DProps) {
+export default function Viewer3D({ positions, frameKey, modelSize, stockSize, stockTop, outlines, surface, part, show, plan, anim, onAnimProgress, onAnimComplete, dimLabels }: Viewer3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<ViewState | null>(null)
   const darkT = useDarkFade()
   const sizeRef = useRef(modelSize)
-  const framedRef = useRef<Float32Array | null>(null)
+  const framedRef = useRef<string | null>(null)
   const animRef = useRef<CarveAnimation | null>(null)
   const stockRef = useRef(stockSize)
   const labelRefs = useRef<Record<DimAxis, HTMLSpanElement | null>>({ x: null, y: null, z: null })
@@ -328,7 +337,8 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
     stockRef.current = stockSize
   })
 
-  // Model geometry: only when the placed positions change. Frames the camera on a new model.
+  // Model geometry: only when the placed positions change (new cut paths also bring new arrays,
+  // which must not move the camera).
   useEffect(() => {
     const v = viewRef.current
     if (!v) return
@@ -337,9 +347,15 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.computeVertexNormals()
     v.model.add(new THREE.Mesh(geo, v.mats.modelMat))
+  }, [positions])
 
-    if (framedRef.current !== positions) {
-      framedRef.current = positions
+  // Frames the camera on a new model or setup only. Regenerated cut paths keep the user's
+  // orbit, position and angle.
+  useEffect(() => {
+    const v = viewRef.current
+    if (!v) return
+    if (framedRef.current !== frameKey) {
+      framedRef.current = frameKey
       const size = sizeRef.current
       const r = Math.max(size.x, size.y, size.z, 10)
       const target = new THREE.Vector3(0, 0, size.z / 2)
@@ -352,7 +368,7 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
       v.camera.updateProjectionMatrix()
       v.controls.update()
     }
-  }, [positions])
+  }, [frameKey])
 
   // Carved solid: the height map as one mesh, plus the cut lines above every layer floor.
   useEffect(() => {
@@ -361,6 +377,7 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
     disposeGeometry(v.carved)
     if (!surface) return
     v.mats.woodCut.clippingPlanes = [floorClip(surface.hf)]
+    v.mats.woodBottom.clippingPlanes = [bottomClip(surface.hf)]
     v.carved.add(new THREE.Mesh(createHeightfieldGeometry(surface.hf), [v.mats.woodCut, v.mats.woodBottom]))
     if (surface.cutLines.length) {
       const geo = new THREE.BufferGeometry()
@@ -402,8 +419,9 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
   useEffect(() => {
     const v = viewRef.current
     if (!v || !animOn || !plan) return
-    const hf = createHeightfield(worldRect(plan.stock), plan.modelH, plan.modelH - Math.max(plan.stockThickness, plan.carveDepth, plan.throughDepth), 160_000)
+    const hf = createHeightfield(worldRect(plan.stock), plan.modelH, plan.modelH - stockDepth(plan), 160_000)
     v.mats.woodCut.clippingPlanes = [floorClip(hf)]
+    v.mats.woodBottom.clippingPlanes = [bottomClip(hf)]
     const a = new CarveAnimation({ parent: v.anim, plan, bit: plan.bit, hf, solidMaterials: [v.mats.woodCut, v.mats.woodBottom] })
     a.onProgress = (f) => progressRef.current?.(f)
     a.onComplete = () => completeRef.current?.()
@@ -413,6 +431,11 @@ export default function Viewer3D({ positions, modelSize, stockSize, stockTop, ou
       if (animRef.current === a) animRef.current = null
     }
   }, [animOn, animRun, plan])
+
+  const animSeek = anim.seek
+  useEffect(() => {
+    if (animSeek) animRef.current?.seek(animSeek.f)
+  }, [animSeek])
 
   const animPlaying = anim.playing
   const animSpeed = anim.speed

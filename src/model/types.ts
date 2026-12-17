@@ -53,6 +53,8 @@ export type ShapeKind =
   | 'import'
   | 'slice'
   | 'sketch'
+  /** A reference image (features/refimage): drawn in Design only, never cut or exported. */
+  | 'image'
 
 export interface ShapeMeta {
   /** Which feature produced this shape. */

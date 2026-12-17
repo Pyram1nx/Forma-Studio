@@ -11,7 +11,8 @@ const TraceHub = lazy(() => import('../features/paper/TraceLibrary'))
 
 export default function TracesPage({ units }: { units: Units }): JSX.Element {
   const traces = useTraces()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [selecting, setSelecting] = useState(false)
   const [tracing, setTracing] = useState(false)
   const [query, setQuery] = useState('')
   const count = traces?.length ?? 0
@@ -30,13 +31,18 @@ export default function TracesPage({ units }: { units: Units }): JSX.Element {
           <Ic.IconTrace size={16} /> New trace
         </button>
       </header>
-      {count > 6 && (
-        <label className="tlib__search home-traces__search">
-          <Ic.IconSearch size={16} />
-          <input type="search" placeholder="Search traces" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search traces" />
-        </label>
-      )}
-      <TraceLibraryGrid traces={traces} units={units} selectedId={selectedId} onSelect={setSelectedId} onNew={() => setTracing(true)} query={query} />
+      <TraceLibraryGrid
+        traces={traces}
+        units={units}
+        selected={selected}
+        onSelect={setSelected}
+        selecting={selecting}
+        onSelecting={setSelecting}
+        onNew={() => setTracing(true)}
+        query={query}
+        onQuery={setQuery}
+        active={!tracing}
+      />
       {tracing && (
         <Suspense fallback={null}>
           <TraceHub units={units} startNew onClose={() => setTracing(false)} />

@@ -6,7 +6,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type R
 import type { ImportPayload, Units } from '../model/types'
 import { defaultUnits, rememberUnits, useStore } from '../state/store'
 import { autosave, loadLast, setLastDesign } from '../io/projectFile'
-import { flushDesigns } from '../storage/designStore'
+import { flushDesigns, persistPendingNow } from '../storage/designStore'
+import { onPrepareRestart } from '../desktop/updater'
 import LoadingDomino from '../ui/LoadingDomino'
 import { LogoMenuButton } from '../ui/LogoMenuButton'
 import { AppMenuDrawer } from '../editor/AppMenu'
@@ -81,6 +82,9 @@ export default function ToolPage({ tool }: { tool: ToolId }) {
     const last = loadLast()
     if (last && last.units !== u) void autosave({ ...last, units: u }).then(() => flushDesigns())
   }
+
+  // Restarting into an update (started from the home window): write saves still in flight.
+  useEffect(() => onPrepareRestart(persistPendingNow), [])
 
   useEffect(() => {
     // A tool with designs names the open one too (DesignToolPage).

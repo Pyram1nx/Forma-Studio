@@ -3,10 +3,12 @@
 // shapes whose flags actually changed.
 import { memo } from 'react'
 import type { Shape } from '../../model/types'
-import { worldD } from '../geomCache'
+import { world, worldD } from '../geomCache'
+import { imageMatrix } from '../../features/refimage/refImage'
 import { depthLevel, REVIEW_SHADOW_DY, type CutGeometry } from './canvasMath'
 
 export const DesignShape = memo(function DesignShape({ s, selected, hovered }: { s: Shape; selected: boolean; hovered: boolean }) {
+  if (s.kind === 'image') return <RefImageView s={s} selected={selected} hovered={hovered} />
   if (s.locked) {
     // Studio's Reference path: an amber outline with no fill, plus a soft halo when hovered or selected.
     const d = worldD(s)
@@ -24,6 +26,33 @@ export const DesignShape = memo(function DesignShape({ s, selected, hovered }: {
   const cls = 'cv-shape' + (selected ? ' is-selected' : '') + (hovered ? ' is-hover' : '')
   return <path d={worldD(s)} fillRule="evenodd" className={cls} fill={outlineOnly ? 'none' : undefined} vectorEffect="non-scaling-stroke" />
 })
+
+/**
+ * A reference image: the picture mapped onto its four world corners (so any move, scale, rotation or mirror
+ * of the corners carries it along), under a thin frame. Locked, the frame turns the reference amber.
+ */
+function RefImageView({ s, selected, hovered }: { s: Shape; selected: boolean; hovered: boolean }) {
+  const m = imageMatrix(world(s))
+  const src = typeof s.params?.src === 'string' ? s.params.src : ''
+  const opacity = Math.max(0.05, Math.min(1, Number(s.params?.opacity ?? 0.6)))
+  const d = worldD(s)
+  const frame = s.locked
+    ? 'cv-ref' + (selected ? ' is-selected' : '') + (hovered ? ' is-hover' : '')
+    : 'cv-refimg__frame' + (selected ? ' is-selected' : '') + (hovered ? ' is-hover' : '')
+  return (
+    <g className="cv-refimg">
+      {m && src && <image href={src} x={0} y={0} width={1} height={1} preserveAspectRatio="none" transform={m} opacity={opacity} style={{ imageRendering: 'auto' }} />}
+      {s.locked ? (
+        <g className={frame}>
+          <path d={d} className="cv-ref__halo" fill="none" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+          <path d={d} className="cv-ref__path" fill="none" vectorEffect="non-scaling-stroke" />
+        </g>
+      ) : (
+        <path d={d} className={frame} fill="transparent" vectorEffect="non-scaling-stroke" />
+      )}
+    </g>
+  )
+}
 
 const CUT_CLASS: Record<string, string> = {
   outside: '',

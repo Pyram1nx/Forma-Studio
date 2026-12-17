@@ -11,17 +11,21 @@ import ShapeShifter from './editor/ShapeShifter'
 import TextDialog from './editor/TextDialog'
 import AppMenu from './editor/AppMenu'
 import AccountDialog from './account/AccountDialog'
+import { UnsavedWarning } from './editor/UnsavedWarning'
+import { WelcomeTour } from './editor/WelcomeTour'
 import UpdatePrompt from './desktop/UpdatePrompt'
+import { onPrepareRestart } from './desktop/updater'
 import { onOpenDesignRequest } from './desktop/windows'
 import { isDesktop } from './desktop/runtime'
 import { autosave, createAutosaver, loadLast, loadRecent, nextUntitledName, serialize } from './io/projectFile'
-import { onRemoteDesignChange, saveDesign } from './storage/designStore'
+import { onRemoteDesignChange, persistPendingNow, saveDesign } from './storage/designStore'
 import { uid } from './model/ids'
 import { exportSvg, openFromComputer, openRecent, saveToComputer } from './editor/fileActions'
 import { nudgeSelection } from './editor/ops'
 import { MM_PER_IN } from './model/types'
 import { leavingForTool, takeHandoff } from './features/toolRoutes'
 import { traceToPayload } from './features/paper/traceImport'
+import { FileDropLayer } from './editor/fileImport'
 import './styles/app.css'
 import './styles/canvas.css'
 import './styles/mobile-topbar.css'
@@ -35,6 +39,7 @@ import './styles/no-select.css'
 // Heavy feature dialogs are code-split so the core editor stays light.
 // Trace opens on the trace library (saved traces + New trace); see features/paper/TraceLibrary.tsx.
 const TraceHub = lazy(() => import('./features/paper/TraceLibrary'))
+const RefImageHost = lazy(() => import('./features/refimage/RefImageMode'))
 const BitLibraryDialog = lazy(() => import('./features/bitlibrary/BitLibrary').then((m) => ({ default: m.BitLibraryDialog })))
 
 /**
@@ -92,8 +97,8 @@ function useKeyboard() {
 
       if (inField) return
       if (st.shifter) return
-      // Editing keys stay away from modal dialogs.
-      if (st.dialog) return
+      // Editing keys stay away from modal dialogs (and the unsaved-progress warning).
+      if (st.dialog || st.unsavedAsk) return
 
       if (mod) {
         if (k === 'z') {
@@ -173,6 +178,9 @@ function useOpenDesignRequests() {
   }, [])
 }
 
+/** Outcome of Check for Updates from the menu ("up to date", or why it failed). */
+const reportUpdate = (message: string) => useStore.getState().showToast(message, { ms: 5000 })
+
 function useAutosave() {
   // Restore the last design on load, then autosave (debounced) on every change.
   useEffect(() => {
@@ -215,7 +223,14 @@ function useAutosave() {
       }
     }
     window.addEventListener('beforeunload', beforeUnload)
+    // Restarting into an update (from this window or the home window): save now.
+    const unRestart = onPrepareRestart(() => {
+      saver.cancel()
+      void autosave(useStore.getState().doc)
+      persistPendingNow()
+    })
     return () => {
+      unRestart()
       unsub()
       unRemote()
       saver.cancel()
@@ -304,11 +319,15 @@ export default function App() {
         <ShortcutsDialog />
         <ReferenceDialog />
         <AccountDialog />
-        <UpdatePrompt checkOnLaunch={false} />
+        <UnsavedWarning />
+        <WelcomeTour />
+        <UpdatePrompt report={reportUpdate} />
         <Suspense fallback={<LoadingDomino withOverlay />}>
           {dialog === 'trace' && <TraceHub units={units} onClose={closeDialog} onConfirm={(r) => st().importPayload(traceToPayload(r))} />}
           {dialog === 'bits' && <BitLibraryDialog units={units} onClose={closeDialog} />}
+          {dialog === 'refimage' && <RefImageHost />}
         </Suspense>
+        <FileDropLayer />
         <Toast />
       </div>
     </ErrorBoundary>

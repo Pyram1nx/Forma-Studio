@@ -158,7 +158,9 @@ export function AppMenuDrawer({ open, onClose, here, design }: { open: boolean; 
               }}
             />
           ) : (
-            <div className="app-menu__file-name">{design.name}</div>
+            <button type="button" className="app-menu__file-name" onClick={() => setRenaming(true)} title="Rename" aria-label={`Rename design, currently ${design.name}`}>
+              <span className="app-menu__file-text">{design.name}</span>
+            </button>
           )}
           {!recentOpen ? (
             <>
@@ -243,7 +245,8 @@ export function AppMenuDrawer({ open, onClose, here, design }: { open: boolean; 
           />
           <Item icon={<Ic.IconKeyboard />} label="Keyboard Shortcuts" onClick={goDialog('shortcuts')} />
           {accountsEnabled() && (
-            <Item icon={<Ic.IconUser />} label="Account" onClick={goDialog('account')} right={<span className="ss-muted">{getSession()?.needsSignIn ? 'Sign in again' : (getSession()?.email ?? 'Sign in')}</span>} />
+            // The account page lives in the home window (/account), with the saved designs.
+            <Item icon={<Ic.IconUser />} label="Account" onClick={run(() => void openHome())} right={<span className="ss-muted">{getSession()?.needsSignIn ? 'Sign in again' : (getSession()?.email ?? 'Sign in')}</span>} />
           )}
           {studio && isDesktop() && (
             <Item icon={<Ic.IconDownload />} label="Check for Updates" onClick={run(() => window.dispatchEvent(new Event(CHECK_UPDATES_EVENT)))} />

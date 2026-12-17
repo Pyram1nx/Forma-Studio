@@ -47,7 +47,8 @@ ctx.onmessage = (e) => {
         for (const l of plan.layers) {
           // A failure here only costs the preview, never the plan.
           const part = await buildFinishedPart(l.placed, l.plan).catch(() => null)
-          ctx.postMessage({ type: 'part', id: msg.id, layer: l.index, part }, part ? [part.positions.buffer, part.indices.buffer] : [])
+          const meshes = part ? [part, ...(part.inBlock ? [part.inBlock] : [])] : []
+          ctx.postMessage({ type: 'part', id: msg.id, layer: l.index, part }, meshes.flatMap((m) => [m.positions.buffer, m.indices.buffer]))
         }
       })
       .catch((err: unknown) => ctx.postMessage({ type: 'error', id: msg.id, message: text(err) }))

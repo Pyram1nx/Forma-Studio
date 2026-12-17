@@ -127,3 +127,33 @@ describe('overhanging bowl', () => {
     expect(volume(part!)).toBeLessThan(model * 1.25)
   }, 60_000)
 })
+
+describe('side faces keep the block\'s cage', () => {
+  it('a face carved from the side leaves the corner posts standing', async () => {
+    // 40 mm cube with a 10 mm slot 20 mm in from the front: top and front faces both work.
+    const raw = new Float32Array([...box(0, 0, 0, 40, 40, 15), ...box(0, 0, 25, 40, 40, 40), ...box(0, 20, 15, 40, 40, 25)])
+    const placed = placeModel(raw, 'mm', 'z', null)
+    const margin = 10
+    const plan = await buildMultiSidePlan(placed, {
+      sides: ['top', 'front', 'back', 'left', 'right'],
+      bits: { rough: null, detail: 'SF1-8-6F3', engrave: null },
+      finishAllowance: 1,
+      engraveDepth: 1.5,
+      stepDown: 2,
+      margin,
+      stockThickness: 40,
+      bridges: { count: 2, width: 5, height: 1 },
+      outputs: { contour: false, toolpath: true, pocket: false },
+      units: 'mm',
+      key: 'cage',
+    })
+    const front = plan.sides.find((s) => s.side === 'front')
+    expect(front).toBeDefined()
+    // The front face may not carve into the corner posts: whatever it cuts is walled off from the
+    // block's left and right edges by the kept posts (the forbidden region reaches the stock edge).
+    const half = placed.size.x / 2 + margin
+    let reach = 0
+    for (const p of front!.plans) for (const l of p.layers) for (const c of l.toolpath) for (const q of c.pts) reach = Math.max(reach, Math.abs(q.x))
+    expect(reach).toBeGreaterThanOrEqual(half - 0.01)
+  }, 60_000)
+})

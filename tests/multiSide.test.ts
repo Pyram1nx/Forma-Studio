@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { analyzeSides, heightMap, rotateToSide } from '../src/features/carve3d/sideAnalysis'
 import { autoStageBits, buildMultiSidePlan, buildStages, cutoutBit } from '../src/features/carve3d/multiSide'
-import { buildCarvePlan, depthGrid, samplesPerLayer } from '../src/features/carve3d/carvePlan'
+import { buildCarvePlan, depthGrid, passDepths, samplesPerLayer, sameLoop, SECTION_SPACING, SLOT_PLAY, slotRegions, stackPaths } from '../src/features/carve3d/carvePlan'
+import { boolean, signedArea } from '../src/geometry/offset'
 import { createMeshSlicer, sliceDetailed } from '../src/features/carve3d/slicer'
 import { placeModel } from '../src/features/carve3d/loadModel'
 import { BITS, coneHeight } from '../src/features/carve3d/bits'
@@ -165,11 +166,12 @@ describe('buildStages', () => {
   const opts = { finishAllowance: 1, engraveDepth: 1.5, stepDown: 2 }
   const v60 = BITS.find((b) => b.sku === 'SE1-2500-V60E')!
 
-  it('splits the depth: rough short, detail finishes the whole face, engrave on top of the finish', () => {
+  it('splits the work: rough clears to the floor leaving wall allowance, detail finishes, engrave on top', () => {
     const stages = buildStages(10, sel, opts)
     expect(stages.map((s) => s.role)).toEqual(['rough', 'detail', 'engrave'])
     expect(stages[0].depthFrom).toBe(0)
-    expect(stages[0].depthTo).toBeCloseTo(9)
+    // Floors need no allowance (flat faces get their own layer); the big bit clears them.
+    expect(stages[0].depthTo).toBeCloseTo(10)
     // The rough pass leaves the finish allowance on the walls too.
     expect(stages[0].leave).toBeCloseTo(1)
     // The finishing pass covers the whole depth: the rough bit's big steps leave stairs, and it
@@ -197,10 +199,12 @@ describe('buildStages', () => {
     expect(only[0].depthTo).toBeCloseTo(10)
   })
 
-  it('shallow work skips pointless stages', () => {
+  it('shallow work still ends at the face depth; work thinner than a stage is skipped', () => {
     const stages = buildStages(0.8, sel, opts)
-    expect(stages.every((s) => s.role !== 'rough')).toBe(true)
     expect(stages[stages.length - 1].depthTo).toBeCloseTo(0.8)
+    // A V-bit is no finer than the straight bits in a groove this shallow.
+    expect(stages.every((s) => s.role !== 'engrave')).toBe(true)
+    expect(buildStages(0.1, sel, opts)).toEqual([])
   })
 })
 
@@ -246,7 +250,12 @@ describe('buildMultiSidePlan', () => {
     expect(cut.throughCut).toBe(true)
     expect(cut.throughDepth).toBeCloseTo(20)
     expect(cut.tabs?.bridges.length).toBe(2)
-    expect(cut.tabs?.bridgeDepth).toBeCloseTo(19)
+    // The dome's edge is its base, at the far side of the block: the bridges sit there.
+    expect(cut.tabs?.bridgeDepth).toBeCloseTo(19, 1)
+    // One closed there-and-back bridge-release path per bridge, through the whole block.
+    expect(cut.tabs?.release.length).toBe(2)
+    expect(cut.tabs?.releaseDepth).toBeCloseTo(20)
+    for (const r of cut.tabs!.release) expect(r.closed).toBe(true)
     // The cut-out takes the finer bit that reaches through the block.
     expect(cut.bit.id).toBe('SF1-8-6F3')
     // The outline is the silhouette: the dome's full 40 mm footprint, not a deep section of it.
@@ -308,12 +317,14 @@ describe('buildMultiSidePlan', () => {
     const cut = bottom.plans[bottom.plans.length - 1]
     const tabs = cut.tabs!.bridges
     expect(tabs.length).toBe(2)
-    // A point in the cut-out channel at each bridge, 5 mm outside the r = 25 rim. The bottom
-    // frame mirrors y; in design space (y down) the top sees the point at (x, −y).
+    // A point on the 6 mm bit's centre line in the cut-out channel at each bridge: 3.5 mm
+    // outside the r = 25 rim (the channel is 7 mm wide; past it is the frame the faces keep).
+    // The bottom frame mirrors y; in design space (y down) the top sees the point at (x, −y).
     const probes = tabs.map((t) => {
       const m = t.pts[Math.floor(t.pts.length / 2)]
       const r = Math.hypot(m.x, m.y)
-      return { x: (m.x * (r + 5)) / r, y: (-m.y * (r + 5)) / r }
+      const at = 25 + 3.5
+      return { x: (m.x * at) / r, y: (-m.y * at) / r }
     })
     const inside = (cs: { pts: { x: number; y: number }[] }[], p: { x: number; y: number }) => {
       let n = 0
@@ -326,11 +337,31 @@ describe('buildMultiSidePlan', () => {
       return n % 2 === 1
     }
     // The bridges sit at the top surface (the far side of the bottom cut-out): every top layer
-    // must keep the bit centre off them, while away from the bridges the channel is cut.
+    // must keep the bit centre off them.
     const detail = top.plans[top.stages.findIndex((s) => s.role === 'detail')]
     for (const layer of detail.layers) for (const p of probes) expect(inside(layer.toolpath, p)).toBe(true)
+    // Away from the bridges the cut-out, which goes through the block, cuts the channel on its
+    // own: beside the upright rim the faces leave it alone instead of cutting the same outline
+    // again on every layer.
     const away = { x: -probes[0].y, y: probes[0].x } // a quarter turn on: between the two bridges
-    expect(inside(detail.layers[0].toolpath, away)).toBe(false)
+    expect(inside(detail.layers[0].toolpath, away)).toBe(true)
+    expect(detail.cuts.every((c) => c.contours.every((k) => Math.min(...k.pts.map((q) => Math.hypot(q.x, q.y))) < 25 + 3))).toBe(true)
+  })
+
+  it('with a cut-out short of the block the opposite face cuts the rest of its channel', async () => {
+    // No bit cuts through a 48 mm block (Origin cuts at most 43 mm), but both faces are reachable.
+    const plan = await buildMultiSidePlan(placed(glass()), msSettings({ sides: ['top', 'bottom'], stepDown: 2, stockThickness: 48 }))
+    const faces = plan.sides.filter((s) => s.side === 'top' || s.side === 'bottom')
+    const cutFace = faces.find((s) => s.stages.some((st) => st.role === 'cutout'))!
+    const other = faces.find((s) => s !== cutFace)!
+    const cutout = cutFace.plans[cutFace.stages.findIndex((s) => s.role === 'cutout')]
+    const ci = other.stages.findIndex((s) => s.role === 'channel')
+    expect(ci).toBeGreaterThanOrEqual(0)
+    const channel = other.plans[ci]
+    // Together the two cuts meet inside the block, with a little overlap.
+    expect(cutout.throughDepth).toBeLessThan(48)
+    expect(cutout.throughDepth + channel.throughDepth).toBeGreaterThan(48)
+    expect(channel.shapes.some((s) => s.meta?.role === 'outline' && s.cut.type === 'inside')).toBe(true)
   })
 })
 
@@ -393,12 +424,15 @@ describe('createMeshSlicer', () => {
 })
 
 describe('samplesPerLayer cap', () => {
-  it('honours the cap for V-bits and stays at 1 for flat bits', () => {
+  it('honours the cap for V-bits, but never samples the model coarser than SECTION_SPACING', () => {
     const v60 = BITS.find((b) => b.sku === 'SE1-2500-V60E')!
     const flat = BITS.find((b) => b.type === 'flat')!
     expect(samplesPerLayer(v60, 1.5)).toBeGreaterThan(12)
     expect(samplesPerLayer(v60, 1.5, 12)).toBe(12)
-    expect(samplesPerLayer(flat, 5, 12)).toBe(1)
+    // A flat bit has no slope to sample, but the model between the layer faces still has to be
+    // seen (a blade between two faces of a deep roughing step gets gouged otherwise).
+    expect(samplesPerLayer(flat, 5, 12)).toBe(Math.ceil(5 / SECTION_SPACING))
+    expect(samplesPerLayer(flat, 0.4, 12)).toBe(1)
   })
 })
 
@@ -439,4 +473,124 @@ describe('splitTabs on an outline with a hole', () => {
     // The hole comes back whole, as one closed through-cut.
     expect(through.some((c) => c.closed && c.pts.length === 4)).toBe(true)
   })
+})
+
+/**
+ * A 60 × 40 × 12 plate with a 24 × 12 slot through it (four abutting slabs round the slot) and a
+ * 6 mm step down at its right end, so the top face has work of its own.
+ */
+const slottedPlate = () =>
+  new Float32Array([
+    ...box(0, 0, 0, 50, 14, 12),
+    ...box(0, 26, 0, 50, 40, 12),
+    ...box(0, 14, 0, 18, 26, 12),
+    ...box(42, 14, 0, 50, 26, 12),
+    ...box(50, 0, 0, 60, 40, 6),
+  ])
+
+/** Bit-centre points of a plan's shapes of one role (world coordinates). */
+const shapePts = (plan: { shapes: { x: number; y: number; contours: { pts: { x: number; y: number }[] }[]; meta?: { role?: string } }[] }, role: string) =>
+  plan.shapes.filter((s) => s.meta?.role === role).flatMap((s) => s.contours.flatMap((c) => c.pts.map((p) => ({ x: p.x + s.x, y: p.y + s.y }))))
+
+describe('stacked paths, drop-outs and manual passes', () => {
+  const flat6 = BITS.find((b) => b.id === 'SF1-8-6F3')!
+
+  it('a cut-out slot is an inside cut that hugs the part and ends bit-round at the bridges', () => {
+    const R = 1.5875
+    const square = [{ closed: true, pts: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }] }]
+    // Bit-centre path along the top edge between two bridges, x 2..18.
+    const piece = { closed: false, pts: [{ x: 2, y: -R }, { x: 18, y: -R }] }
+    const slot = slotRegions([piece], square, R)
+    expect(slot.length).toBe(1)
+    // It never bites into the part, and its inner edge lies on the part's edge.
+    const bite = boolean('intersection', slot, square).reduce((a, c) => a + Math.abs(signedArea(c.pts)), 0)
+    expect(bite).toBeLessThan(0.01)
+    const pts = slot[0].pts
+    expect(Math.max(...pts.map((p) => p.y))).toBeCloseTo(0, 2)
+    // Round ends: the bit stops where the path stops, its circle (plus play) past each end.
+    const xs = pts.map((p) => p.x)
+    expect(Math.min(...xs)).toBeCloseTo(2 - R, 1)
+    expect(Math.max(...xs)).toBeCloseTo(18 + R, 1)
+    expect(Math.min(...pts.map((p) => p.y))).toBeCloseTo(-2 * R - SLOT_PLAY, 1)
+  })
+
+  it('passDepths steps down from the start, the last pass at the cut depth', () => {
+    expect(passDepths(0, 10, 3)).toEqual([3, 6, 9, 10])
+    expect(passDepths(4, 10, 3)).toEqual([7, 10])
+    expect(passDepths(0, 9, 3)).toEqual([3, 6, 9])
+    expect(passDepths(0, 10, 0)).toEqual([10])
+    expect(passDepths(10, 10, 3)).toEqual([10])
+  })
+
+  it('stackPaths collapses a run of identical loops into one at its deepest layer', () => {
+    const sq = (r: number) => ({ closed: true, pts: [{ x: -r, y: -r }, { x: r, y: -r }, { x: r, y: r }, { x: -r, y: r }] })
+    // The same square through layers 0..2, then a wider one; a lone square only at layer 1.
+    const stacks = stackPaths([[sq(10)], [sq(10), sq(3)], [sq(10.02)], [sq(12)]])
+    const big = stacks.filter((s) => sameLoop(s.contour, sq(10), 0.05))
+    expect(big).toHaveLength(1)
+    expect(big[0].first).toBe(0)
+    expect(big[0].last).toBe(2)
+    expect(stacks.find((s) => sameLoop(s.contour, sq(12)))?.last).toBe(3)
+    expect(stacks.find((s) => sameLoop(s.contour, sq(3)))).toMatchObject({ first: 1, last: 1 })
+    expect(stacks).toHaveLength(3)
+  })
+
+  it('an upright wall is one toolpath at full depth, not one per layer', async () => {
+    const plan = await buildCarvePlan(box(-20, -10, 0, 20, 10, 12), 12, {
+      bit: flat6, stepDown: 2, stockThickness: 12, margin: 10, throughCut: false,
+      outputs: { contour: false, toolpath: true, pocket: true }, units: 'mm',
+    })
+    const tp = plan.shapes.filter((s) => s.meta?.role === 'toolpath')
+    expect(plan.layers.length).toBe(6)
+    expect(tp).toHaveLength(1)
+    expect(tp[0].cut.depth).toBeCloseTo(12)
+    expect(plan.cuts).toHaveLength(1)
+  })
+
+  it('manual passes stack every cut, pass 1 the shallowest', async () => {
+    const plan = await buildCarvePlan(box(-20, -10, 0, 20, 10, 12), 12, {
+      bit: flat6, stepDown: 2, stockThickness: 12, margin: 10, throughCut: false, passStep: 5,
+      outputs: { contour: false, toolpath: true, pocket: true }, units: 'mm',
+    })
+    const tp = plan.shapes.filter((s) => s.meta?.role === 'toolpath')
+    expect(tp.map((s) => s.cut.depth)).toEqual([5, 10, 12])
+    expect(tp.map((s) => s.name.match(/pass (\d)\/3/)?.[1])).toEqual(['1', '2', '3'])
+    // The stack is one path at three depths.
+    expect(tp.every((s) => JSON.stringify(s.contours) === JSON.stringify(tp[0].contours))).toBe(true)
+  })
+
+  it('a through-opening is cut once by the cut-out: the faces leave its plug to fall out', async () => {
+    const plate = placed(slottedPlate())
+    const plan = await buildMultiSidePlan(
+      plate,
+      msSettings({ sides: ['top'], bits: { rough: 'SF1-8-6F3', detail: null, engrave: null }, stepDown: 3, stockThickness: 12, margin: 12, outputs: { contour: false, toolpath: true, pocket: true } }),
+    )
+    const top = plan.sides.find((s) => s.side === 'top')!
+    expect(top.stages.some((s) => s.role !== 'cutout')).toBe(true)
+    const cutout = top.plans[top.stages.findIndex((s) => s.role === 'cutout')]
+    // The slot in design space: x 18..42, y −26..−14 around the plate centre (30, 20).
+    const inSlot = (p: { x: number; y: number }) => p.x > -12.5 && p.x < 12.5 && p.y > -6.5 && p.y < 6.5
+    const inside = cutout.tabs!.through.filter((c) => c.closed && c.pts.every(inSlot))
+    expect(inside).toHaveLength(1)
+    for (const [k, p] of top.plans.entries()) {
+      if (top.stages[k].role === 'cutout') continue
+      expect(shapePts(p, 'toolpath').some(inSlot)).toBe(false)
+      expect(shapePts(p, 'pocket').some(inSlot)).toBe(false)
+    }
+  }, 60_000)
+
+  it('without a cut-out the faces still cut the opening themselves', async () => {
+    const plate = placed(slottedPlate())
+    const plan = await buildMultiSidePlan(
+      plate,
+      msSettings({ sides: ['top'], bits: { rough: 'SF1-8-6F3', detail: null, engrave: null }, stepDown: 3, stockThickness: 12, margin: 12, cutout: false, outputs: { contour: false, toolpath: true, pocket: true } }),
+    )
+    const top = plan.sides.find((s) => s.side === 'top')!
+    const inSlot = (p: { x: number; y: number }) => p.x > -12.5 && p.x < 12.5 && p.y > -6.5 && p.y < 6.5
+    const tp = top.plans.flatMap((p) => p.shapes.filter((s) => s.meta?.role === 'toolpath'))
+    // One loop round the slot at the face's full depth (not one per 3 mm layer).
+    const slotPaths = tp.filter((s) => s.contours.some((c) => c.pts.every((p) => inSlot({ x: p.x + s.x, y: p.y + s.y }))))
+    expect(slotPaths).toHaveLength(1)
+    expect(slotPaths[0].cut.depth).toBeCloseTo(top.plans[0].carveDepth)
+  }, 60_000)
 })

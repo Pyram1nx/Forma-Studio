@@ -6,8 +6,10 @@
 // inverse of the bit's radius profile (0 for a flat bit, a circle for a ball nose, a cone for a
 // V-bit). The distance to the allowed region is a Euclidean distance transform of the
 // rasterised F_i, so each layer costs O(samples) whatever the bit.
+import type { Contour } from '../../model/types'
+import { offsetContours } from '../../geometry/offset'
 import type { Bit } from './bits'
-import { CarveCancelled, type CarvePlan } from './carvePlan'
+import { CarveCancelled, stockDepth, type CarvePlan } from './carvePlan'
 import { bitProfile, createHeightfield, rasterize, worldRect, isoSegments, type Heightfield } from './heightfield'
 import { yieldFrame } from './slicer'
 
@@ -84,9 +86,58 @@ export function distanceSquared(src: Uint8Array, nx: number, ny: number, dx: num
  * Height map of the finished piece for `plan` cut with `bit`. Yields between layers and throws
  * CarveCancelled when `signal` aborts.
  */
-export async function carvedSurface(plan: CarvePlan, bit: Bit, signal?: AbortSignal, maxSamples = 250_000): Promise<CarvedSurface> {
+export interface CarvedSurfaceOptions {
+  /**
+   * What the through-cut does to the block:
+   * - default: everything outside the outline is gone where the cut reaches the stock bottom,
+   *   and cut down to the cut depth (a skin) where it does not — the stage on its own;
+   * - 'channel': only the bit's own channel along its paths (the bridge pieces only down to the
+   *   bridge depth), so the frame and the bridges stay standing — the block off the machine;
+   * - 'free': everything outside the outline is gone — the part once it is cut free.
+   */
+  cutout?: 'channel' | 'free'
+}
+
+/**
+ * Cuts the bit's sweep along centre paths (design space) down to tip height `tipZ`: every sample
+ * within the bit radius of a path drops to the bit's profile at that distance.
+ */
+function sweepPaths(hf: Heightfield, paths: Contour[], tipZ: number, prof: ReturnType<typeof bitProfile>) {
+  const R = prof.radius
+  const cut = (ax: number, ay: number, bx: number, by: number) => {
+    const ex = bx - ax
+    const ey = by - ay
+    const L2 = ex * ex + ey * ey
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - R - hf.x0) / hf.dx))
+    const i1 = Math.min(hf.nx - 1, Math.ceil((Math.max(ax, bx) + R - hf.x0) / hf.dx))
+    const j0 = Math.max(0, Math.floor((Math.min(ay, by) - R - hf.y0) / hf.dy))
+    const j1 = Math.min(hf.ny - 1, Math.ceil((Math.max(ay, by) + R - hf.y0) / hf.dy))
+    for (let j = j0; j <= j1; j++) {
+      const y = hf.y0 + j * hf.dy
+      for (let i = i0; i <= i1; i++) {
+        const x = hf.x0 + i * hf.dx
+        const t = L2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / L2)) : 0
+        const dx = x - (ax + t * ex)
+        const dy = y - (ay + t * ey)
+        const d2 = dx * dx + dy * dy
+        if (d2 > R * R) continue
+        const z = Math.max(hf.bottom, tipZ + prof.heightAt(Math.sqrt(d2)))
+        const k = j * hf.nx + i
+        if (z < hf.h[k]) hf.h[k] = z
+      }
+    }
+  }
+  for (const c of paths) {
+    const n = c.pts.length
+    if (n === 1) cut(c.pts[0].x, -c.pts[0].y, c.pts[0].x, -c.pts[0].y)
+    for (let k = 0; k + 1 < n; k++) cut(c.pts[k].x, -c.pts[k].y, c.pts[k + 1].x, -c.pts[k + 1].y)
+    if (c.closed && n > 2) cut(c.pts[n - 1].x, -c.pts[n - 1].y, c.pts[0].x, -c.pts[0].y)
+  }
+}
+
+export async function carvedSurface(plan: CarvePlan, bit: Bit, signal?: AbortSignal, maxSamples = 250_000, opts: CarvedSurfaceOptions = {}): Promise<CarvedSurface> {
   const H = plan.modelH
-  const hf = createHeightfield(worldRect(plan.stock), H, H - Math.max(plan.stockThickness, plan.carveDepth, plan.throughDepth), maxSamples)
+  const hf = createHeightfield(worldRect(plan.stock), H, H - stockDepth(plan), maxSamples)
   const prof = bitProfile(bit)
   const R = prof.radius
 
@@ -120,10 +171,16 @@ export async function carvedSurface(plan: CarvePlan, bit: Bit, signal?: AbortSig
 
   // Through-cut: the outline is cut to the carve depth. When that reaches the stock bottom the
   // piece is freed and everything outside it is gone; on thicker stock a skin stays below.
-  if (plan.throughCut && plan.outline.length) {
-    const inside = rasterize(hf, plan.outline)
+  if (plan.throughCut && plan.outline.length && opts.cutout === 'channel' && plan.tabs) {
+    sweepPaths(hf, plan.tabs.through, H - plan.throughDepth, prof)
+    plan.tabs.bridges.forEach((b, k) => sweepPaths(hf, [b], H - (plan.tabs!.bridgeDepths[k] ?? plan.tabs!.bridgeDepth), prof))
+  } else if (plan.throughCut && plan.outline.length) {
+    // What the bit leaves is the outline closed by its radius: its centre runs one radius outside
+    // the part, so an opening narrower than the bit stays filled and inside corners keep its radius.
+    const reached = R > 1e-9 ? offsetContours(offsetContours(plan.outline, R), -R) : plan.outline
+    const inside = rasterize(hf, reached)
     const zCut = H - plan.throughDepth
-    const freed = zCut <= hf.bottom + 1e-6
+    const freed = opts.cutout === 'free' || zCut <= hf.bottom + 1e-6
     for (let k = 0; k < inside.length; k++) if (!inside[k]) hf.h[k] = freed ? hf.bottom : Math.min(hf.h[k], zCut)
   }
 

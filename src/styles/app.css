@@ -30,11 +30,15 @@ kbd {
   color: var(--ui-text);
   user-select: none;
 }
+/* The sheet behind the viewport. Deliberately no transition of its own: it reads the tokens as
+   they fade on :root (tokens.css), so a light/dark switch moves it with the rest of the chrome.
+   A transition here spent that fade restarting every frame to chase the moving token, and the
+   sheet finished ~200ms after everything else. The cross-fade back into Design is the
+   viewport's instead (canvas.css, .ui-viewport.mode-design). */
 .ui-layer {
   position: absolute;
   inset: 0;
   background: var(--canvas-bg);
-  transition: background 0.2s;
 }
 .ui-viewport {
   width: 100%;
@@ -1529,12 +1533,30 @@ kbd {
   color: var(--gray-900);
   display: flex;
 }
+/* The open design's name. Click it to rename, as with the Rename item below it (app.css
+   .app-launcher__name is the studio's, at the top left). The padding is room around the name
+   when the button lights up under the pointer; the margins give it back, so the name itself
+   sits where it did as a plain heading. */
 .app-menu__file-name {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 12px 12px 16px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  cursor: text;
   text-align: center;
-  font-size: 19px;
-  font-weight: 500;
+  font: 500 19px var(--font-ui);
   color: var(--gray-800);
-  margin: 16px 20px 20px;
+}
+.app-menu__file-name:hover {
+  background: rgba(127, 127, 127, 0.1);
+}
+/* The name on its own line, so a long one ends in an ellipsis (not on the button: WebKit
+   leaves button text to its inner box). */
+.app-menu__file-text {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2004,6 +2026,34 @@ kbd {
 }
 .modal-card__head .ss-btn-round {
   margin-left: auto;
+}
+/* Unsaved progress (editor/UnsavedWarning): asked before a design with unsaved changes is replaced.
+   It also shows over a dialog that was open when it was asked, so it sits above the other dialogs
+   (toasts stay above it, as over every dialog). */
+.modal-backdrop.unsaved-warn {
+  z-index: 130;
+}
+@media (min-width: 701px) {
+  .unsaved-warn .modal-card {
+    width: 420px;
+  }
+}
+.unsaved-warn__head {
+  color: var(--warn-text);
+}
+.unsaved-warn__body p {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.unsaved-warn__body p:last-child {
+  margin-bottom: 0;
+}
+.unsaved-warn__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
 }
 .shortcut-list__row {
   display: flex;

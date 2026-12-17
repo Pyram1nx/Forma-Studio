@@ -8,8 +8,13 @@ import { getPrefs, newDocSettings } from './prefs'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../storage/space'
 
 export type Tool = 'select' | 'pen' | 'draw'
-export type Dialog = null | 'text' | 'trace' | 'offset' | 'radius' | 'shortcuts' | 'account' | 'reference' | 'bits'
+export type Dialog = null | 'text' | 'trace' | 'offset' | 'radius' | 'shortcuts' | 'account' | 'reference' | 'bits' | 'refimage'
 export type Popover = null | 'shapes' | 'settings'
+/**
+ * What is about to replace a design that has unsaved changes, as the warning asks it
+ * ("Are you sure you want to …?").
+ */
+export type ReplaceAction = 'open another design' | 'start a new design' | 'duplicate this design'
 
 export interface View {
   /** screen px per mm */
@@ -207,6 +212,8 @@ interface State {
   /** Text shape being edited (null = new text). */
   editingTextId: string | null
   dirty: boolean
+  /** The warning before a design with unsaved changes is replaced (editor/UnsavedWarning): what is waiting to go ahead, else null. */
+  unsavedAsk: { doing: ReplaceAction; proceed: () => void } | null
   fileHandle: DocHandle | null
   toast: string | null
   /** The toast's info button opens this dialog (Studio's reference toast). */
@@ -289,6 +296,10 @@ interface State {
    * user has edited since, the design stays dirty.
    */
   markSaved: (savedDoc?: StudioDoc) => void
+  /** Ask before `proceed` replaces the design: the warning runs it when the user goes ahead. */
+  askUnsaved: (doing: ReplaceAction, proceed: () => void) => void
+  /** Answer the warning. Going ahead runs what was waiting, inside the answering click (it may open a file picker). */
+  answerUnsaved: (goAhead: boolean) => void
   showToast: (msg: string, opts?: { info?: Dialog; ms?: number }) => void
 }
 
@@ -349,6 +360,7 @@ export const useStore = create<State>((set, get) => {
     menuOpen: false,
     editingTextId: null,
     dirty: false,
+    unsavedAsk: null,
     fileHandle: null,
     toast: null,
     toastInfo: null,
@@ -562,9 +574,10 @@ export const useStore = create<State>((set, get) => {
             : { contours: flip(s.contours), pen: undefined }),
           x: axis === 'h' ? 2 * c.x - s.x : s.x,
           y: axis === 'v' ? 2 * c.y - s.y : s.y,
-          // Text keeps its params (it can be re-typeset); every other kind becomes a plain path.
-          kind: s.kind === 'text' ? 'text' : 'path',
-          params: s.kind === 'text' ? s.params : undefined,
+          // Text keeps its params (it can be re-typeset) and a reference image its picture (drawn through its
+          // corners, so it mirrors with them); every other kind becomes a plain path.
+          kind: s.kind === 'text' || s.kind === 'image' ? s.kind : 'path',
+          params: s.kind === 'text' || s.kind === 'image' ? s.params : undefined,
         }
       })
       // The anchor is a fixed point in the world: it is the mirror axis, so it must not move. Anchors are
@@ -774,6 +787,16 @@ export const useStore = create<State>((set, get) => {
     setFileHandle: (fileHandle) => set({ fileHandle }),
     markSaved: (savedDoc) => {
       if (!savedDoc || get().doc === savedDoc) set({ dirty: false })
+    },
+    // Like a dialog, the warning goes over a closed menu and popover. Asked again while it is up,
+    // the latest request is the one that waits for the answer.
+    askUnsaved: (doing, proceed) => set({ unsavedAsk: { doing, proceed }, popover: null, menuOpen: false }),
+    answerUnsaved: (goAhead) => {
+      const ask = get().unsavedAsk
+      if (!ask) return
+      // Closed first, and inside the click that answered: a file picker needs that click.
+      set({ unsavedAsk: null })
+      if (goAhead) ask.proceed()
     },
     showToast: (toast, opts) => {
       clearTimeout(toastTimer)

@@ -10,7 +10,9 @@
 /* Smooth light/dark switching. Every token whose value swaps between the appearances is registered
    as an animatable <color>, and the transition on :root below interpolates them when data-theme
    flips. Every var() reference — the theme slots, color-mix() blends, SVG fills — follows the
-   interpolated value each frame, so one rule fades the whole UI.
+   interpolated value each frame, so one rule fades the whole UI. So never put a transition on a
+   property that reads a fading token (app.css .ui-layer explains why): it restarts every frame
+   of the fade and lands late.
    Deliberately unregistered: the raw rgb triplets (--blue-050-rgb) — registering would reformat
    their values and break the rgba(var(--blue-050-rgb), a) compositions — and tokens that never
    swap (the accents, --focus-ring, --shadow-pop, which isn't interpolable and snaps). */

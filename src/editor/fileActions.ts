@@ -1,4 +1,4 @@
-import { newDoc, selectedShapes, useStore } from '../state/store'
+import { newDoc, selectedShapes, useStore, type ReplaceAction } from '../state/store'
 import { autosave, downloadBlob, loadRecent, nextUntitledName, openDocFromComputer, saveDoc, supportsFileSystemAccess } from '../io/projectFile'
 import { exportSVG } from '../io/svgExport'
 import { uid } from '../model/ids'
@@ -8,13 +8,13 @@ import { goToTool, type ToolId } from '../features/toolRoutes'
 const isAbort = (e: unknown) => (e as Error)?.name === 'AbortError'
 
 /**
- * Before replacing the current design (New, Open, Import, Open Recent, Duplicate):
- * when there are unsaved changes, ask. Returns true when it is fine to go ahead.
+ * Replace the open design with another one (New, Open, Import, Open Recent, Duplicate). `replace`
+ * runs at once when the design has no unsaved changes, otherwise once the user goes ahead from
+ * the Unsaved progress warning (UnsavedWarning): inside that click, as it may open a file picker.
  */
-export function confirmDiscard(): boolean {
-  const st = useStore.getState()
-  if (!st.dirty) return true
-  return window.confirm(`Discard unsaved changes to ${st.doc.name}?`)
+export function replacingDesign(doing: ReplaceAction, replace: () => void) {
+  if (useStore.getState().dirty) useStore.getState().askUnsaved(doing, replace)
+  else replace()
 }
 
 export async function saveToComputer(saveAs = false) {
@@ -31,29 +31,31 @@ export async function saveToComputer(saveAs = false) {
   }
 }
 
-export async function openFromComputer() {
-  const st = useStore.getState()
-  if (!confirmDiscard()) return
-  try {
-    const { doc, handle } = await openDocFromComputer()
-    st.setDoc(doc, handle)
-    st.showToast(`Opened ${doc.name}`)
-  } catch (e) {
-    if (!isAbort(e) && (e as Error).message !== 'No file') st.showToast('Could not open: ' + (e as Error).message)
-  }
+export function openFromComputer() {
+  replacingDesign('open another design', async () => {
+    const st = useStore.getState()
+    try {
+      const { doc, handle } = await openDocFromComputer()
+      st.setDoc(doc, handle)
+      st.showToast(`Opened ${doc.name}`)
+    } catch (e) {
+      if (!isAbort(e) && (e as Error).message !== 'No file') st.showToast('Could not open: ' + (e as Error).message)
+    }
+  })
 }
 
 /** Open a design from browser storage (Open Recent). */
 export function openRecent(id: string) {
-  const st = useStore.getState()
-  if (!confirmDiscard()) return
-  const doc = loadRecent(id)
-  if (!doc) {
-    st.showToast('That design could not be opened')
-    return
-  }
-  st.setDoc(doc, null)
-  st.showToast(`Opened ${doc.name}`)
+  replacingDesign('open another design', () => {
+    const st = useStore.getState()
+    const doc = loadRecent(id)
+    if (!doc) {
+      st.showToast('That design could not be opened')
+      return
+    }
+    st.setDoc(doc, null)
+    st.showToast(`Opened ${doc.name}`)
+  })
 }
 
 export function exportSvg(selectionOnly = false) {
@@ -68,18 +70,18 @@ export function exportSvg(selectionOnly = false) {
 }
 
 export function newDesign() {
-  if (!confirmDiscard()) return
-  useStore.getState().setDoc(newDoc(nextUntitledName()))
+  replacingDesign('start a new design', () => useStore.getState().setDoc(newDoc(nextUntitledName())))
 }
 
 export function duplicateDesign() {
-  if (!confirmDiscard()) return
-  const st = useStore.getState()
-  const copy = { ...structuredClone(st.doc), id: uid('d'), name: st.doc.name + ' copy' }
-  st.setDoc(copy)
-  // The copy only exists in memory/autosave until it's saved.
-  useStore.setState({ dirty: true })
-  st.showToast('Duplicated design')
+  replacingDesign('duplicate this design', () => {
+    const st = useStore.getState()
+    const copy = { ...structuredClone(st.doc), id: uid('d'), name: st.doc.name + ' copy' }
+    st.setDoc(copy)
+    // The copy only exists in memory/autosave until it's saved.
+    useStore.setState({ dirty: true })
+    st.showToast('Duplicated design')
+  })
 }
 
 export const saveLabel = () => (supportsFileSystemAccess() ? 'Save to Computer' : 'Download Design File')

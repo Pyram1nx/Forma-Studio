@@ -2,7 +2,7 @@
 // (stacked slabs, each with the pockets that reach through it cut out), the items sit in them, and
 // the user moves items by dragging them and turns them with the ring round the selected one.
 // "2D" is the same scene from straight above with an orthographic camera.
-import { useEffect, useImperativeHandle, useRef, type Ref, type RefObject } from 'react'
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -10,22 +10,28 @@ import type { Contour } from '../../model/types'
 import { boolean, splitRegions, unionNonZero } from '../../geometry/offset'
 import { COLORS, hexNum, paintBackdrop } from '../../ui/colors'
 import { useDarkFade } from '../../state/theme'
+import { NAV_SPEED, usePrefs } from '../../state/prefs'
 import { getItem, itemParams, resizeAxes, spinRolls, uidSeed, type ResizeAxes } from './catalog'
 import { objectId, posed, type Evaluation, type Layout } from './layout'
-import { textToContours } from '../../io/text'
 import { lidFoamMaterial, lidFoamMesh } from './lidFoam'
-import { capFace, extrudeSlab } from './foamSlab'
+import { capFace, extrudeSlab, foamBands } from './foamSlab'
 import { KNOB_AXIS, KNOB_TURN_DEG, LID_HINGE, LID_OPEN_DEG, loadSystainerParts, rimZ, SYS_OUTER, sysSpec, systainerGeometry, type SysSize } from './systainerModel'
 import { selectionOutline } from './selectionOutline'
+import { artFor, formaGlyphs, LID_FIELDS, LOOK_DEFAULTS, paintField, type LidArtLayer, type LidPlace, type SysLook } from './look'
+import { EMBOSS_MM, flattenRelief, formaItem, LETTERING_PAINT, svgArt, svgItems, type ReliefItem } from './lidRelief'
 import { isMouseWheelDelta, isNotchedWheel } from '../../editor/canvas/canvasMath'
 
 export type ViewMode = '3d' | '2d'
+/** The 3D view's camera shortcuts: 'reset' frames it as it opens; the rest look from that side. */
+export type ViewAngle = 'reset' | 'front' | 'side' | 'top'
 
 export interface ViewerHandle {
   /** Foam-surface point under a client position, or null off the view. */
   pick: (clientX: number, clientY: number) => { x: number; y: number } | null
   /** Show (or clear) the item being dragged in from the catalogue. */
   ghost: (g: { item: string; x: number; y: number } | null) => void
+  /** Glide the 3D camera to a framing (the 2D view just recentres on 'reset'). */
+  look: (angle: ViewAngle) => void
 }
 
 export interface SystainerViewerProps {
@@ -52,22 +58,20 @@ export interface SystainerViewerProps {
   /** A resize handle resized the item: its new params and centre, which moves so the opposite
    * corner or side stays put (done = the drag ended). */
   onResize: (uid: string, params: Record<string, number>, done: boolean, x: number, y: number) => void
-  /** Floating toolbar kept above the selection. */
-  toolbarRef: RefObject<HTMLDivElement | null>
+  /** Part colours and lid art (Customize); absent = the default case. */
+  look?: SysLook
   ref?: Ref<ViewerHandle>
 }
 
 /** Foam faces (top and pocket floors) and pocket walls, darker so the cutouts read. */
 const FOAM = 0x6b717c
 const FOAM_WALL = 0x2c2f35
+/** The case's dark-appearance colours, for the first frame; LOOK_DEFAULTS (look.ts) has both
+ * appearances': in light a pale-grey shell, latches and lettering a step darker so they still
+ * read. The foam keeps its colours in both appearances. */
 const SYS_PLASTIC = 0x4b4f57
 const LATCH = 0x2b2d32
 const LETTERING = 0xa9aeb8
-/** The case in the light appearance: a pale-grey shell, latches and lettering a step darker so
- * they still read. The foam keeps its colours in both appearances. */
-const SYS_PLASTIC_LIGHT = 0xc9ccd2
-const LATCH_LIGHT = 0xa9adb6
-const LETTERING_LIGHT = 0x63676f
 
 interface ItemNode {
   key: string
@@ -126,7 +130,12 @@ interface Scene3 {
   /** The T-Loc turn: the whole lock block (`latchTurn`, one merged mesh from systainerGeometry)
    * spins in this group, pivoted on the turn axis inside the lid. */
   turn: THREE.Group
+  /** The lid art's relief (lidRelief.ts): one mesh per field and paint. */
   letters: THREE.Group
+  /** Flat decals for uploaded SVGs with nothing to emboss (only text or images), one per field. */
+  decals: THREE.Group
+  /** The relief tops' materials, one per SVG colour (FORMA's top is `mats.letters`). */
+  reliefMats: Map<string, THREE.MeshStandardMaterial>
   lidAngle: { now: number; target: number }
   knobAngle: { now: number; target: number }
   /** Whether the lid should be open; the animation sequences spin-then-swing towards it. */
@@ -138,7 +147,7 @@ interface Scene3 {
   /** Resize chevrons at the selection's footprint corners (in the ring group, so in its turned frame). */
   handles: THREE.Group
   ghost: THREE.Group
-  mats: { foam: THREE.MeshStandardMaterial; foamWall: THREE.MeshStandardMaterial; sys: THREE.MeshStandardMaterial; lidSys: THREE.MeshStandardMaterial; latch: THREE.MeshStandardMaterial; letters: THREE.MeshStandardMaterial; lidFoam: THREE.MeshStandardMaterial }
+  mats: { foam: THREE.MeshStandardMaterial; foamWall: THREE.MeshStandardMaterial; sys: THREE.MeshStandardMaterial; lidSys: THREE.MeshStandardMaterial; latch: THREE.MeshStandardMaterial; handle: THREE.MeshStandardMaterial; pins: THREE.MeshStandardMaterial; letters: THREE.MeshStandardMaterial; lidFoam: THREE.MeshStandardMaterial }
   /** X-ray stand-ins: base shell, lid assembly, foam, and the foam's edge lines. */
   ghosts: { shell: Ghost; lid: Ghost; foam: Ghost; edges: THREE.LineBasicMaterial }
   /** The foam slabs in the scene, by key (buildFoam); their geometry is owned here. */
@@ -158,20 +167,49 @@ interface Scene3 {
  * (≈ y 210, z rim + 265) fit the height, and the base's width fits a narrow (phone) view.
  */
 function frameCamera(persp: THREE.PerspectiveCamera, orbit: OrbitControls, size: SysSize, foamTop: number) {
+  const f = framePose(persp, size, foamTop)
+  orbit.target.copy(f.target)
+  persp.position.copy(f.position)
+  persp.updateProjectionMatrix()
+  orbit.update()
+}
+
+/** Camera elevation and azimuth (degrees; azimuth 0 is straight in from the front) per angle. */
+const VIEW_ANGLES: Record<ViewAngle, [number, number]> = { reset: [48, -7], front: [10, 0], side: [10, 90], top: [89.5, 0] }
+
+/**
+ * Where frameCamera puts the camera, or (elevation, azimuth given) the same fit from another side:
+ * the target and the camera position, without moving either.
+ */
+function framePose(persp: THREE.PerspectiveCamera, size: SysSize, foamTop: number, elDeg = 48, azDeg = -7) {
   const rim = rimZ(size)
   const tz = Math.min(foamTop, rim / 2 + 40)
-  orbit.target.set(0, 0, tz)
-  const el = (48 * Math.PI) / 180
-  const az = (-7 * Math.PI) / 180
+  const target = new THREE.Vector3(0, 0, tz)
+  const el = (elDeg * Math.PI) / 180
+  const az = (azDeg * Math.PI) / 180
   const below = 150 * Math.sin(el) + tz * Math.cos(el)
   const above = 210 * Math.sin(el) + (rim + 265 - tz) * Math.cos(el)
   const tanV = Math.tan((persp.fov * Math.PI) / 360)
   const byHeight = Math.max(below, above) / tanV
   const byWidth = (SYS_OUTER.w / 2 + 12) / (tanV * Math.max(0.1, persp.aspect))
-  const dist = Math.max(byHeight, byWidth) * 1.05
-  persp.position.set(dist * Math.cos(el) * Math.sin(az), -dist * Math.cos(el) * Math.cos(az), tz + dist * Math.sin(el))
-  persp.updateProjectionMatrix()
-  orbit.update()
+  // From (nearly) straight above, the rim stands that much nearer the camera than the target,
+  // so perspective spreads it wider: back off by its height for it to fit too.
+  const rimPad = elDeg > 60 ? Math.max(0, rim - tz) : 0
+  const dist = (Math.max(byHeight, byWidth) + rimPad) * 1.05
+  const position = new THREE.Vector3(dist * Math.cos(el) * Math.sin(az), -dist * Math.cos(el) * Math.cos(az), tz + dist * Math.sin(el))
+  return { target, position }
+}
+
+/** A camera glide (ViewerHandle.look): target and orbit (in the controls' Y-up frame) from → to. */
+interface CamTween {
+  fromTarget: THREE.Vector3
+  toTarget: THREE.Vector3
+  from: THREE.Spherical
+  to: THREE.Spherical
+  /** 0 → 1 over the glide. */
+  k: number
+  /** A reset hands the framing back to resizes once it lands. */
+  reset: boolean
 }
 
 function disposeChildren(g: THREE.Object3D, geometries = true) {
@@ -186,6 +224,81 @@ function toShape(region: Contour[]): THREE.Shape {
   const s = new THREE.Shape(region[0].pts.map((p) => new THREE.Vector2(p.x, p.y)))
   for (const h of region.slice(1)) s.holes.push(new THREE.Path(h.pts.map((p) => new THREE.Vector2(p.x, p.y))))
   return s
+}
+
+/**
+ * A field's printed art: the painted canvas on a plane shaped like the field, lifted 0.05 mm off
+ * it (and pulled forward in depth) so it never fights the moulding. Decoration only: not pickable.
+ */
+function decalMesh(place: LidPlace, canvas: HTMLCanvasElement): THREE.Mesh {
+  const f = LID_FIELDS[place]
+  const geo = new THREE.ShapeGeometry(new THREE.Shape(f.outline.map((p) => new THREE.Vector2(p.x, p.y))))
+  // UVs over the field's bounds, where the canvas was painted.
+  const pos = geo.getAttribute('position')
+  const uv = geo.getAttribute('uv')
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - f.x0) / (f.x1 - f.x0), (pos.getY(i) - f.y0) / (f.y1 - f.y0))
+  if (place === 'top') geo.translate(0, 0, f.surface + 0.05)
+  else geo.rotateX(Math.PI / 2).translate(0, f.surface - 0.05, 0)
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  map.anisotropy = 8
+  const mat = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.55, metalness: 0.02, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  const m = new THREE.Mesh(geo, mat)
+  m.raycast = () => {}
+  m.receiveShadow = true
+  return m
+}
+
+function disposeDecals(g: THREE.Group) {
+  for (const c of [...g.children]) {
+    const m = c as THREE.Mesh
+    const mat = m.material as THREE.MeshStandardMaterial
+    mat.map?.dispose()
+    mat.dispose()
+    m.geometry.dispose()
+    g.remove(m)
+  }
+}
+
+/** A decal fades out with the lid in X-ray (it has no ghost); it is transparent throughout. */
+function decalFade(m: THREE.MeshStandardMaterial, t: number) {
+  m.opacity = 1 - t
+  m.visible = t < 1
+}
+
+/**
+ * One paint of a field's relief (lidRelief.ts): its region extruded EMBOSS_MM off the field.
+ * ExtrudeGeometry puts the caps in group 0 and the walls in group 1, so a mesh with materials
+ * [art, lid] colours only the top (the bottom cap is buried in the lid). Top: flat on the recess
+ * floor, reading from the front; front: stood up and pushed out toward −y.
+ */
+function reliefGeometry(place: LidPlace, region: Contour[]): THREE.ExtrudeGeometry {
+  const geo = new THREE.ExtrudeGeometry(
+    splitRegions(region).map((r) => toShape(r)),
+    { depth: EMBOSS_MM, bevelEnabled: false, curveSegments: 1 },
+  )
+  const f = LID_FIELDS[place]
+  if (place === 'top') geo.translate(0, 0, f.surface)
+  else geo.rotateX(Math.PI / 2).translate(0, f.surface, 0)
+  return geo
+}
+
+/** The material for a relief top of an SVG colour, one per colour (kept with the relief). */
+function reliefMaterial(v: Scene3, color: string): THREE.MeshStandardMaterial {
+  let m = v.reliefMats.get(color)
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 })
+    v.reliefMats.set(color, m)
+  }
+  return m
+}
+
+/** Drop the lid art: relief meshes, their colour materials, and any flat decals. */
+function clearRelief(v: Scene3) {
+  disposeChildren(v.letters)
+  for (const m of v.reliefMats.values()) m.dispose()
+  v.reliefMats.clear()
+  disposeDecals(v.decals)
 }
 
 /** One depth band of the foam (buildFoam). */
@@ -207,13 +320,8 @@ interface Slab {
  * slabs its pocket reaches. Returns the slabs in use; the caller disposes what `prev` had beyond them.
  */
 function buildFoam(ev: Evaluation, prev: Map<string, Slab>): Map<string, Slab> {
-  const depths = [...new Set(ev.pockets.map((p) => Math.round(p.depth * 10) / 10))].filter((d) => d > 0 && d < ev.thickness).sort((a, b) => a - b)
-  const bounds = [0, ...depths, ev.thickness]
   const next = new Map<string, Slab>()
-  for (let i = 0; i + 1 < bounds.length; i++) {
-    const a = bounds[i]
-    const b = bounds[i + 1]
-    const through = ev.pockets.filter((p) => p.depth > a + 0.01)
+  for (const { top: a, bottom: b, through } of foamBands(ev.pockets, ev.thickness)) {
     const key = `${a}|${b}|${ev.foamTop}|${through
       .map((p) => objectId(p.contours))
       .sort((x, y) => x - y)
@@ -233,17 +341,9 @@ function buildFoam(ev: Evaluation, prev: Map<string, Slab>): Map<string, Slab> {
   return next
 }
 
-/** A slab's crease segments (6 floats each), worked out once per slab geometry. */
-const slabCreases = new WeakMap<THREE.BufferGeometry, ArrayLike<number>>()
+/** A slab's crease segments (6 floats each): extrudeSlab works them out from its contours. */
 function creases(g: THREE.BufferGeometry): ArrayLike<number> {
-  let p = slabCreases.get(g)
-  if (!p) {
-    const e = new THREE.EdgesGeometry(g, 30)
-    p = e.attributes.position.array
-    e.dispose()
-    slabCreases.set(g, p)
-  }
-  return p
+  return g.userData.creases as Float32Array
 }
 
 /**
@@ -430,7 +530,7 @@ const mixHex = (a: number, b: number, t: number): number => {
   return (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
-export default function SystainerViewer({ layout, ev, selected, view, lidOpen, xray, showItems, ringOn, locked = false, onSelect, onMove, onRotate, onResize, toolbarRef, ref }: SystainerViewerProps) {
+export default function SystainerViewer({ layout, ev, selected, view, lidOpen, xray, showItems, ringOn, locked = false, onSelect, onMove, onRotate, onResize, look, ref }: SystainerViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const s3 = useRef<Scene3 | null>(null)
   /** Size the camera was last framed for; a new scene (remount) frames again. */
@@ -438,9 +538,13 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
   /** The user has orbited or zoomed since the last framing: resizes then keep their view. */
   const userOrbited = useRef(false)
   const darkT = useDarkFade()
+  /** The Design settings' Navigation section (account-wide prefs). */
+  const nav = usePrefs((s) => s.sysNav)
+  /** The camera glide under way, if any; any move of the user's own cancels it. */
+  const tween = useRef<CamTween | null>(null)
   // Latest props for the event handlers, which are bound once.
-  const live = useRef({ layout, ev, selected, view, lidOpen, xray, showItems, locked, onSelect, onMove, onRotate, onResize })
-  live.current = { layout, ev, selected, view, lidOpen, xray, showItems, locked, onSelect, onMove, onRotate, onResize }
+  const live = useRef({ layout, ev, selected, view, lidOpen, xray, showItems, locked, nav, onSelect, onMove, onRotate, onResize })
+  live.current = { layout, ev, selected, view, lidOpen, xray, showItems, locked, nav, onSelect, onMove, onRotate, onResize }
 
   useEffect(() => {
     const host = hostRef.current
@@ -493,6 +597,9 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       sys: new THREE.MeshStandardMaterial(plastic),
       lidSys: new THREE.MeshStandardMaterial(plastic),
       latch: new THREE.MeshStandardMaterial({ color: LATCH, roughness: 0.5, metalness: 0.05 }),
+      // The handle and the hinge pins get their own, so Customize can colour each part.
+      handle: new THREE.MeshStandardMaterial({ color: LATCH, roughness: 0.5, metalness: 0.05 }),
+      pins: new THREE.MeshStandardMaterial(plastic),
       letters: new THREE.MeshStandardMaterial({ color: LETTERING, roughness: 0.55, metalness: 0.05 }),
       // The egg-crate pad inside the lid (lidFoam.ts), speckled foam.
       lidFoam: lidFoamMaterial(FOAM),
@@ -521,8 +628,10 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     const lidPivot = new THREE.Group()
     const lid = new THREE.Group()
     const letters = new THREE.Group()
+    const decals = new THREE.Group()
+    const reliefMats = new Map<string, THREE.MeshStandardMaterial>()
     const turn = new THREE.Group()
-    lid.add(letters, turn)
+    lid.add(letters, decals, turn)
     lidPivot.add(lid)
     scene.add(lidPivot)
     const lidAngle = { now: -LID_OPEN_DEG, target: -LID_OPEN_DEG }
@@ -961,7 +1070,16 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     // Wheel navigation, registered before the controls so it can hold the smooth scrolls back
     // from their zoom: a trackpad's two fingers orbit the 3D view (pan the 2D one), ⇧ pans, and
     // only a mouse wheel's roll, a pinch or a ⌘/⌃ scroll zooms, which the controls keep handling
-    // (Safari's pinch comes as gesture events instead, handled after the controls below).
+    // (Safari's pinch comes as gesture events instead, handled after the controls below). The
+    // Navigation settings can hand a trackpad's scroll to pan or zoom, and a wheel's roll to pan.
+    /** The user moved the view: resizes keep it, and a camera glide gives way. */
+    const userMoved = () => {
+      userOrbited.current = true
+      if (tween.current) {
+        tween.current = null
+        orbit.enableDamping = live.current.nav.smooth
+      }
+    }
     const panBy = (dxPx: number, dyPx: number) => {
       const two = live.current.view === '2d'
       const cam = two ? ortho : persp
@@ -976,7 +1094,7 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       slide.addScaledVector(new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1), -dyPx * wpp)
       cam.position.add(slide)
       target.add(slide)
-      userOrbited.current = true
+      userMoved()
     }
     const orbitBy = (dxPx: number, dyPx: number) => {
       // Two fingers turn the 3D view by the angle an old left-drag of the same distance took, in
@@ -987,14 +1105,16 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       const offset = persp.position.clone().sub(orbit.target).applyQuaternion(quat)
       const sph = new THREE.Spherical().setFromVector3(offset)
       const h = Math.max(1, renderer.domElement.clientHeight)
-      sph.theta += (2 * Math.PI * dxPx) / h
-      sph.phi += (2 * Math.PI * dyPx) / h
+      // Speed and Invert orbit (Navigation settings), as the controls' rotateSpeed does for drags.
+      const k = (NAV_SPEED[live.current.nav.speed] * (live.current.nav.invertOrbit ? -1 : 1) * 2 * Math.PI) / h
+      sph.theta += k * dxPx
+      sph.phi += k * dyPx
       sph.phi = Math.min(Math.max(sph.phi, orbit.minPolarAngle), orbit.maxPolarAngle)
       sph.makeSafe()
       offset.setFromSpherical(sph).applyQuaternion(quat.clone().invert())
       persp.position.copy(orbit.target).add(offset)
       persp.lookAt(orbit.target)
-      userOrbited.current = true
+      userMoved()
     }
     // The last wheel event's verdict, so an event that can't tell which device sent it takes the
     // verdict of the stream it belongs to (events closer than a notch-to-notch pause).
@@ -1019,10 +1139,14 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
         notched ??
         (e.timeStamp - lastWheel.t < 200 ? lastWheel.roll : isMouseWheelDelta(e) || (!e.deltaX && Math.abs(e.deltaY) >= 40))
       lastWheel = { t: e.timeStamp, roll }
-      if (roll) return
+      // What each does is the Navigation settings' call: a roll zooms or pans, a smooth scroll
+      // orbits (the 2D view pans), pans or zooms. Zooms are left to the controls.
+      const nav = live.current.nav
+      const act = roll ? nav.wheel : nav.scroll === 'orbit' && live.current.view === '2d' ? 'pan' : nav.scroll
+      if (act === 'zoom') return
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (live.current.view === '2d') panBy(e.deltaX, e.deltaY)
+      if (act === 'pan') panBy(e.deltaX, e.deltaY)
       else orbitBy(e.deltaX, e.deltaY)
     }
     renderer.domElement.addEventListener('wheel', onWheel, { passive: false })
@@ -1036,7 +1160,7 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     // keeps this slot ROTATE) — and the right pans. The left never reaches here: a press that
     // isn't gear-dragging draws the marquee net instead.
     orbit.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN }
-    orbit.addEventListener('start', () => (userOrbited.current = true))
+    orbit.addEventListener('start', userMoved)
     const pan = new OrbitControls(ortho, renderer.domElement)
     pan.enableRotate = false
     pan.screenSpacePanning = true
@@ -1061,16 +1185,36 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       if (!scale || scale <= 0) return
       const f = scale / pinchScale
       pinchScale = scale
+      // Zoom to pointer (Navigation settings): the point under the fingers stays put.
+      const ge = e as Event & { clientX?: number; clientY?: number }
+      const r = renderer.domElement.getBoundingClientRect()
+      const toPointer = live.current.nav.zoomToPointer && ge.clientX != null && ge.clientY != null
+      const ndc = toPointer ? new THREE.Vector2(((ge.clientX! - r.left) / r.width) * 2 - 1, -((ge.clientY! - r.top) / r.height) * 2 + 1) : null
       if (live.current.view === '2d') {
+        const before = ndc && new THREE.Vector3(ndc.x, ndc.y, 0).unproject(ortho)
         ortho.zoom = Math.min(pan.maxZoom, Math.max(pan.minZoom, ortho.zoom * f))
         ortho.updateProjectionMatrix()
+        if (before && ndc) {
+          const shift = before.sub(new THREE.Vector3(ndc.x, ndc.y, 0).unproject(ortho)).setZ(0)
+          ortho.position.add(shift)
+          pan.target.add(shift)
+        }
       } else {
-        // Spread the fingers, come closer: the camera slides along its line to the target.
+        // Spread the fingers, come closer: the camera slides along its line to the target — or,
+        // zooming to the pointer, camera and target both close on the point under the fingers
+        // (on the plane through the target, facing the camera).
         const offset = persp.position.clone().sub(orbit.target)
-        offset.setLength(Math.min(orbit.maxDistance, Math.max(orbit.minDistance, offset.length() / f)))
+        const dist = Math.min(orbit.maxDistance, Math.max(orbit.minDistance, offset.length() / f))
+        if (ndc) {
+          const ray = new THREE.Raycaster()
+          ray.setFromCamera(ndc, persp)
+          const p = ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(offset.clone().normalize(), orbit.target), new THREE.Vector3())
+          if (p) orbit.target.lerp(p, 1 - dist / offset.length())
+        }
+        offset.setLength(dist)
         persp.position.copy(orbit.target).add(offset)
       }
-      userOrbited.current = true
+      userMoved()
     }
     renderer.domElement.addEventListener('gesturestart', onGestureStart, { passive: false })
     renderer.domElement.addEventListener('gesturechange', onGestureChange, { passive: false })
@@ -1092,7 +1236,6 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     })
     ro.observe(host)
 
-    const tmp = new THREE.Vector3()
     const timer = new THREE.Timer()
     renderer.setAnimationLoop(() => {
       const v = live.current
@@ -1125,6 +1268,10 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       xrayFade(mats.foamWall, xrayShell)
       xrayFade(mats.lidSys, xrayLid)
       xrayFade(mats.latch, xrayLid)
+      xrayFade(mats.handle, xrayLid)
+      xrayFade(mats.pins, xrayShell)
+      for (const d of decals.children) decalFade((d as THREE.Mesh).material as THREE.MeshStandardMaterial, xrayLid)
+      for (const m of reliefMats.values()) xrayFade(m, xrayLid)
       xrayFade(mats.lidFoam, xrayLid)
       xrayFade(mats.letters, xrayLid)
       ghostFade(ghosts.shell, xrayShell)
@@ -1146,6 +1293,25 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       // the way.
       groups.items.visible = v.showItems
       lidPivot.visible = v.view === '3d'
+      // A camera glide (look): ease the target and the orbit round it from → to.
+      const tw = tween.current
+      if (tw) {
+        tw.k = Math.min(1, tw.k + dt / 0.5)
+        const e = tw.k < 0.5 ? 4 * tw.k ** 3 : 1 - (-2 * tw.k + 2) ** 3 / 2
+        const sph = new THREE.Spherical(
+          THREE.MathUtils.lerp(tw.from.radius, tw.to.radius, e),
+          THREE.MathUtils.lerp(tw.from.phi, tw.to.phi, e),
+          THREE.MathUtils.lerp(tw.from.theta, tw.to.theta, e),
+        )
+        orbit.target.lerpVectors(tw.fromTarget, tw.toTarget, e)
+        const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), persp.up)
+        persp.position.copy(orbit.target).add(new THREE.Vector3().setFromSpherical(sph).applyQuaternion(quat))
+        if (tw.k >= 1) {
+          tween.current = null
+          orbit.enableDamping = v.nav.smooth
+          if (tw.reset) userOrbited.current = false
+        }
+      }
       ;(v.view === '2d' ? pan : orbit).update()
       // Keep the ring a constant thickness on screen.
       if (groups.ring.visible) {
@@ -1172,27 +1338,12 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
           }
         }
       }
-      // Toolbar over the selection.
-      const tb = toolbarRef.current
       const nodes = v.selected.map((u) => s3.current?.nodes.get(u)?.obj).filter((o): o is THREE.Object3D => !!o)
-      if (tb) {
-        // Anchored to where the ring sits (its position and radius stay fresh for any selection,
-        // round the whole group for several), whether or not the ring itself is showing.
-        if (nodes.length) {
-          // Just in front of the ring (below it on screen).
-          tmp.set(groups.ring.position.x, groups.ring.position.y - (groups.ring.userData.radius as number), v.ev.foamTop)
-          tmp.project(cam)
-          const x = (tmp.x * 0.5 + 0.5) * host.clientWidth
-          const y = (-tmp.y * 0.5 + 0.5) * host.clientHeight
-          tb.style.transform = `translate(${Math.round(Math.min(host.clientWidth - 8, Math.max(8, x)))}px, ${Math.round(Math.min(host.clientHeight - tb.offsetHeight - 18, Math.max(8, y)))}px)`
-          tb.style.visibility = 'visible'
-        } else tb.style.visibility = 'hidden'
-      }
       renderer.render(scene, cam)
       outline.draw(scene, cam, v.showItems ? nodes : [])
     })
 
-    s3.current = { renderer, scene, background, grid, persp, ortho, orbit, pan, ...groups, handles, lidPivot, lid, turn, letters, lidAngle, knobAngle, lidOpen: live.current.lidOpen, mats, ghosts, slabs, foamLines, foamGhost, nodes }
+    s3.current = { renderer, scene, background, grid, persp, ortho, orbit, pan, ...groups, handles, lidPivot, lid, turn, letters, decals, reliefMats, lidAngle, knobAngle, lidOpen: live.current.lidOpen, mats, ghosts, slabs, foamLines, foamGhost, nodes }
 
     return () => {
       s3.current = null
@@ -1209,6 +1360,8 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       marqueeSvg.remove()
       disposeChildren(groups.sys)
       disposeChildren(letters)
+      for (const m of reliefMats.values()) m.dispose()
+      disposeDecals(decals)
       disposeChildren(lid)
       disposeChildren(groups.foam)
       disposeChildren(groups.lines)
@@ -1235,7 +1388,6 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       renderer.forceContextLoss()
       renderer.domElement.remove()
     }
-    // toolbarRef is a stable ref object.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -1246,10 +1398,17 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     paintBackdrop(v.background, v.grid, darkT)
     // The case follows the appearance too: pale grey in light mode, the dark shell in dark. The
     // foam — the slab and the lid's egg-crate pad — keeps its colours in both.
-    v.mats.sys.color.setHex(mixHex(SYS_PLASTIC_LIGHT, SYS_PLASTIC, darkT))
-    v.mats.lidSys.color.setHex(mixHex(SYS_PLASTIC_LIGHT, SYS_PLASTIC, darkT))
-    v.mats.latch.color.setHex(mixHex(LATCH_LIGHT, LATCH, darkT))
-    v.mats.letters.color.setHex(mixHex(LETTERING_LIGHT, LETTERING, darkT))
+    // A colour picked in Customize holds in both appearances.
+    const c = look?.colors ?? {}
+    const paint = (m: THREE.MeshStandardMaterial, picked: string | undefined, light: number, dark: number) => (picked ? m.color.set(picked) : m.color.setHex(mixHex(light, dark, darkT)))
+    const D = LOOK_DEFAULTS
+    paint(v.mats.sys, c.base, ...D.base)
+    paint(v.mats.lidSys, c.lid, ...D.lid)
+    paint(v.mats.latch, c.latch, ...D.latch)
+    paint(v.mats.handle, c.handle, ...D.handle)
+    // The pins are pressed into the base and default to its colour.
+    paint(v.mats.pins, c.pins ?? c.base, ...D.pins)
+    paint(v.mats.letters, c.lettering, ...D.lettering)
     // Ghosts: the case pale grey over the dark backdrop, slate over the light one; the foam and
     // its pocket edges in the accent blue, so the cutouts stand apart from the case.
     const shell = mixHex(0x2a3140, 0xc3cad6, darkT)
@@ -1257,7 +1416,7 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     v.ghosts.lid.uniforms.uColor.value.setHex(shell)
     v.ghosts.foam.uniforms.uColor.value.setHex(mixHex(0x2c65ff, 0x6f95ff, darkT))
     v.ghosts.edges.color.setHex(mixHex(0x1f4fd6, 0x8fb0ff, darkT))
-  }, [darkT])
+  }, [darkT, look?.colors])
 
   // The Systainer itself, per size.
   const size: SysSize = layout.size
@@ -1269,7 +1428,7 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
         if (cancelled || !v) return
         disposeChildren(v.sys)
         for (const c of [...v.lid.children]) {
-          if (c === v.letters || c === v.turn) continue
+          if (c === v.letters || c === v.decals || c === v.turn) continue
           ;(c as THREE.Mesh).geometry?.dispose()
           v.lid.remove(c)
         }
@@ -1280,7 +1439,7 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
           // on the hinge pivot — except `latchTurn`, the whole T-Loc lock block, which turns on
           // the latch's own axis.
           const sysPart = name.startsWith('base') || name === 'hingePin'
-          const m = new THREE.Mesh(geometry, name === 'lid' ? v.mats.lidSys : sysPart ? v.mats.sys : v.mats.latch)
+          const m = new THREE.Mesh(geometry, name === 'lid' ? v.mats.lidSys : name === 'hingePin' ? v.mats.pins : sysPart ? v.mats.sys : name === 'handle' ? v.mats.handle : v.mats.latch)
           m.castShadow = sysPart || name === 'lid'
           m.receiveShadow = true
           if (name === 'latchTurn') v.turn.add(m)
@@ -1313,51 +1472,61 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     v.lidOpen = lidOpen
   }, [lidOpen])
 
-  // FORMA on the lid, in the Forma Studio face, where the Festool lettering was (pressed flat in
-  // the model): big across the top and on the left front panel. The top face's flat field spans
-  // x −100..100 / y −112..−10 at z = 110 (measured on the mesh) — the text is centred on it, so
-  // the R sits on the lid's centreline. Front panel field: x −180..−95 / z 81..111. Placed for
-  // SYS 1; the group rides up with the lid for taller sizes.
+  // The lid art, embossed: FORMA in the Forma Studio face where the Festool lettering was
+  // (pressed flat in the model) by default, big across the top and on the left front panel, and
+  // whatever SVGs Customize put there. Each layer is in its field's frame (look.ts); the top field
+  // is the recess at z = 110, the front panel face is at y = −144.2. All art stands the same
+  // EMBOSS_MM proud; only its top takes the art's colours, its walls are lid (lidRelief.ts). An SVG
+  // with nothing to emboss (only text or images) is printed flat instead. Placed for SYS 1; the
+  // group rides up with the lid for taller sizes.
+  const topArt = artFor(look, 'top')
+  const frontArt = artFor(look, 'front')
+  const artKey = JSON.stringify([topArt, frontArt])
   useEffect(() => {
     let cancelled = false
-    const place = async (text: string, cap: number) => {
-      const cs = await textToContours(text, 'Forma Studio', cap)
-      const pts = cs.flatMap((c) => c.pts)
-      const cx = (Math.min(...pts.map((p) => p.x)) + Math.max(...pts.map((p) => p.x))) / 2
-      const cy = (Math.min(...pts.map((p) => p.y)) + Math.max(...pts.map((p) => p.y))) / 2
-      // Glyph contours run y down; flip them to read upright.
-      return cs.map((c) => ({ closed: true, pts: c.pts.map((p) => ({ x: p.x - cx, y: -(p.y - cy) })) }))
-    }
-    Promise.all([place('FORMA', 22), place('FORMA', 7)])
-      .then(([top, left]) => {
+    const places: LidPlace[] = ['top', 'front']
+    const fields = JSON.parse(artKey) as LidArtLayer[][]
+    const wantForma = fields.some((ls) => ls.some((l) => l.kind === 'forma'))
+    ;(wantForma ? formaGlyphs().catch(() => null) : Promise.resolve(null))
+      .then((glyphs) => {
         const v = s3.current
         if (cancelled || !v) return
-        disposeChildren(v.letters)
-        const solid = (cs: Contour[], t: number) => {
-          const regions = splitRegions(cs).map((r) => toShape(r))
-          return new THREE.ExtrudeGeometry(regions, { depth: t, bevelEnabled: false, curveSegments: 6 })
-        }
-        // Top label: flat on the top face (z = 110), centred so the R sits mid-face, reading from
-        // the front.
-        const g1 = solid(top, 0.8)
-        g1.translate(0, -62, 110)
-        // Front panel (face at y = −144.2): stand the glyphs up and push them out toward −y.
-        const g2 = solid(left, 0.6)
-        g2.rotateX(Math.PI / 2)
-        g2.translate(-138, -144.2, 96)
-        for (const g of [g1, g2]) {
-          const m = new THREE.Mesh(g, v.mats.letters)
-          m.castShadow = true
-          v.letters.add(m)
-        }
+        clearRelief(v)
+        const flat: LidArtLayer[][] = [[], []]
+        places.forEach((place, i) => {
+          const items: ReliefItem[] = []
+          for (const l of fields[i]) {
+            if (l.kind === 'forma') {
+              // No font, no lettering: the lid is still plain.
+              if (glyphs) items.push(formaItem(glyphs, l))
+              continue
+            }
+            const art = l.svg ? svgArt(l.svg) : null
+            if (art) items.push(...svgItems(art, l))
+            else flat[i].push(l)
+          }
+          for (const patch of flattenRelief(place, items)) {
+            const cap = patch.paint === LETTERING_PAINT ? v.mats.letters : reliefMaterial(v, patch.paint)
+            const m = new THREE.Mesh(reliefGeometry(place, patch.region), [cap, v.mats.lidSys])
+            m.castShadow = true
+            m.receiveShadow = true
+            v.letters.add(m)
+          }
+        })
+        return Promise.all(places.map((p, i) => (flat[i].length ? paintField(p, flat[i]).catch(() => null) : null))).then((canvases) => {
+          if (cancelled || s3.current !== v) return
+          canvases.forEach((canvas, i) => {
+            if (canvas) v.decals.add(decalMesh(places[i], canvas))
+          })
+        })
       })
       .catch(() => {
-        // No font, no lettering: the lid is still plain.
+        // Art that can't be built leaves the lid plain.
       })
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [artKey])
 
   // Frame the 3D camera when the size changes (the user's view is kept otherwise).
   useEffect(() => {
@@ -1371,6 +1540,19 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
     v.ortho.position.set(0, -5, 2000)
     v.ortho.lookAt(0, -5, 0)
   }, [size, ev.foamTop])
+
+  // Navigation settings the controls carry themselves: drag orbit speed and direction, wheel zoom
+  // speed, zoom to the pointer and the glide after an orbit.
+  useEffect(() => {
+    const v = s3.current
+    if (!v) return
+    const speed = NAV_SPEED[nav.speed]
+    v.orbit.rotateSpeed = speed * (nav.invertOrbit ? -1 : 1)
+    v.orbit.zoomSpeed = v.pan.zoomSpeed = speed
+    v.orbit.zoomToCursor = v.pan.zoomToCursor = nav.zoomToPointer
+    // A glide holds damping off until it lands (it would carry the old orbit's spin on).
+    if (!tween.current) v.orbit.enableDamping = nav.smooth
+  }, [nav])
 
   // Switching views: the inactive controls stop listening.
   useEffect(() => {
@@ -1454,8 +1636,10 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
       }
       node.obj.position.set(pl.x, pl.y, ev.foamTop - e.sink)
       node.obj.rotation.set(0, 0, (pl.rot * Math.PI) / 180)
-      // Notches show as a faint column down to their depth.
+      // Notches show as a faint column down to their depth; a shape that is the cut (an SVG) is
+      // stretched to its depth, its top held on the foam's face.
       if (def.notch) node.obj.scale.set(1, 1, Math.max(0.1, e.sink / 10))
+      else if (def.fillsCut) node.obj.scale.set(1, 1, e.sink / Math.max(1e-6, e.posed.height))
     }
     // Depth layers for overlapping solid items, greedily: the lowest layer no earlier overlapping
     // item has. Notches and slots are ghosts (pushed back in their own material) and stay out of it.
@@ -1482,24 +1666,14 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
         v.nodes.delete(uid)
       }
 
-    // Ring round the selection. Several items share no ring (they turn and resize one at a time),
-    // but its place, round the whole group, still anchors the toolbar.
+    // Ring round the selection. Several items share no ring (they turn and resize one at a time).
     const group = selected.flatMap((u) => {
       const pl = layout.items.find((i) => i.uid === u)
-      const e = pl && ev.items.find((x) => x.uid === u)
-      return pl && e ? [{ pl, r: Math.hypot(e.posed.w, e.posed.d) / 2 }] : []
+      return pl && ev.items.some((x) => x.uid === u) ? [pl] : []
     })
-    const sel = group.length === 1 ? group[0].pl : undefined
+    const sel = group.length === 1 ? group[0] : undefined
     const se = sel && ev.items.find((x) => x.uid === sel.uid)
-    if (group.length > 1) {
-      const xs = group.map((g) => g.pl.x)
-      const ys = group.map((g) => g.pl.y)
-      const cx = (Math.min(...xs) + Math.max(...xs)) / 2
-      const cy = (Math.min(...ys) + Math.max(...ys)) / 2
-      v.ring.userData.radius = Math.max(...group.map((g) => Math.hypot(g.pl.x - cx, g.pl.y - cy) + g.r)) + 10
-      v.ring.position.set(cx, cy, ev.foamTop + 0.6)
-      v.ring.visible = false
-    } else if (sel && se) {
+    if (sel && se) {
       const r = Math.hypot(se.posed.w, se.posed.d) / 2 + 10
       v.ring.userData.radius = r
       v.ring.position.set(sel.x, sel.y, ev.foamTop + 0.6)
@@ -1551,6 +1725,31 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
         const p = posed(def, 0, itemParams(def))
         const sink = def.notch ? 10 : Math.min(live.current.ev.thickness, Math.max(1, def.poses[0].sink ? def.poses[0].sink(p.height) : p.height))
         v.ghost.children[0].position.set(g.x, g.y, live.current.ev.foamTop - sink + 0.5)
+        if (def.fillsCut) v.ghost.children[0].scale.set(1, 1, sink / Math.max(1e-6, p.height))
+      },
+      look(angle) {
+        const v = s3.current
+        if (!v) return
+        if (live.current.view === '2d' && angle === 'reset') {
+          // Straight above, centred on the base as it first opens, at the fit-the-Systainer zoom.
+          v.pan.target.set(0, -5, 0)
+          v.ortho.position.set(0, -5, 2000)
+          v.ortho.zoom = 1
+          v.ortho.updateProjectionMatrix()
+          v.pan.update()
+          return
+        }
+        const [el, az] = VIEW_ANGLES[angle]
+        const to = framePose(v.persp, live.current.layout.size, live.current.ev.foamTop, el, az)
+        // Orbit about the camera's up (Z), in the controls' Y-up frame, as orbitBy does.
+        const quat = new THREE.Quaternion().setFromUnitVectors(v.persp.up, new THREE.Vector3(0, 1, 0))
+        const from = new THREE.Spherical().setFromVector3(v.persp.position.clone().sub(v.orbit.target).applyQuaternion(quat))
+        const dest = new THREE.Spherical().setFromVector3(to.position.clone().sub(to.target).applyQuaternion(quat))
+        // The short way round.
+        dest.theta = from.theta + THREE.MathUtils.euclideanModulo(dest.theta - from.theta + Math.PI, 2 * Math.PI) - Math.PI
+        v.orbit.enableDamping = false
+        tween.current = { fromTarget: v.orbit.target.clone(), toTarget: to.target, from, to: dest, k: 0, reset: angle === 'reset' }
+        userOrbited.current = true
       },
     }),
     [],

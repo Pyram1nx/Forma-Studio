@@ -3,6 +3,7 @@
 // tiles drag into the insert (or add on a click), with larger thumbnails than Studio's templates.
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { IconClose, IconCube, IconImportFile, IconTrace } from '../../ui/icons'
+import { focusSearch } from '../../ui/focusSearch'
 import { CATEGORIES, ITEMS, type CategoryId, type ItemDef } from './catalog'
 import { itemThumb } from './thumbs'
 import { TRACE_TILE } from './traced'
@@ -85,12 +86,9 @@ export interface SystainerLibraryProps {
 export default function SystainerLibrary({ cat, onCat, dragging, onClose, onTileDown, onAdd, onWarm }: SystainerLibraryProps) {
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
-  // As in Studio: focus the search at once so typing filters. Not on touch, where it would pop
-  // the on-screen keyboard over the library.
-  useEffect(() => {
-    if (window.matchMedia?.('(pointer: coarse)').matches) return
-    searchRef.current?.focus()
-  }, [])
+  // As in Studio's Make Shape: focus the search at once so typing filters, on desktop only
+  // (ui/focusSearch: not on touch, where it would pop the keyboard over the library).
+  useEffect(() => focusSearch(searchRef.current), [])
   const q = query.trim().toLowerCase()
   const hit = (d: ItemDef, extra = '') => `${d.name} ${d.short} ${extra}`.toLowerCase().includes(q)
   // A search looks through every category; without one, the chosen category shows.

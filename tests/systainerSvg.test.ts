@@ -170,6 +170,21 @@ describe('imported SVG shapes', () => {
     expect(Math.abs(signedArea(e.pockets[0].contours[0].pts))).toBeCloseTo(40 * 30, 0)
   })
 
+  it('is the cut itself: a new depth stretches it from the foam’s face, never lifts or sinks it', () => {
+    const { made } = payloadOf([{ contours: [rect(0, 0, 40, 30)], type: 'pocket', depth: 12 }])
+    registerSvg(made.map((m) => m.shape))
+    const def = getItem(made[0].shape.id)!
+    expect(def.fillsCut).toBe(true)
+    for (const depth of [5, 12, 30]) {
+      const e = evaluate({ ...defaultLayout(), svgShapes: made.map((m) => m.shape), items: [{ uid: 'a', item: def.id, x: 0, y: 0, rot: 0, pose: 0, depth }] }).items[0]
+      expect(e.sink).toBeCloseTo(depth)
+      expect(e.pockets[0].depth).toBeCloseTo(depth)
+      // Nothing of it stands above the foam, whether it is cut shallower or deeper than the file said.
+      expect(e.above).toBe(0)
+      expect(e.problems).toEqual([])
+    }
+  })
+
   it('leaves the foam inside a hole standing, even when the file winds it like its outline', () => {
     // fill-rule evenodd lets a hole wind the same way as the shape around it.
     const { made } = payloadOf([{ contours: [rect(0, 0, 60, 60), rect(10, 10, 40, 40)], depth: 10 }])

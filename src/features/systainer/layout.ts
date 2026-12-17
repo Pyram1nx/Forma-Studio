@@ -15,6 +15,7 @@ import { baseDepth, insertOutline, lidZ, SYS_FLOOR, sysSpec, type SysSize } from
 import { silhouette, silhouetteAt, silhouetteRaster } from './silhouette'
 import type { TracedShape } from './traced'
 import { kerfFootprint, type SvgShape } from './svgItems'
+import type { SysLook } from './look'
 import type { UploadedModel } from './uploaded'
 
 export { silhouette }
@@ -66,6 +67,8 @@ export interface Layout {
    * 3D and 2D views still show the layout as placed, so Plan warns before making one.
    */
   cuts?: Record<string, CutOverride>
+  /** The Systainer's colours and lid art (Customize; see look.ts). Absent = the default case. */
+  look?: SysLook
 }
 
 /** A cut's settings changed in Plan, away from what the layout gives it. Absent fields follow the layout. */
@@ -245,7 +248,12 @@ export interface Step {
   depth: number
 }
 
-const stepCache = new Map<string, Step[]>()
+/**
+ * Steps by footprint key and sink to 0.1 mm. They hold each step's floor height (`level`), not its
+ * depth: two sinks that share a key (24.2 and 24.24) share the outlines, but each gets its own depth.
+ */
+const stepCache = new Map<string, { contours: Contour[]; level: number }[]>()
+const atSink = (steps: { contours: Contour[]; level: number }[], sink: number): Step[] => steps.map((s) => ({ contours: s.contours, depth: sink - s.level }))
 /** A silhouette's pocket outline (gaps closed, holes kept or not), per silhouette array. */
 const stepOutlines = new WeakMap<Contour[], Map<string, Contour[]>>()
 function stepOutline(sil: Contour[], key: string, make: () => Contour[]): Contour[] {
@@ -266,7 +274,7 @@ const area = (cs: Contour[]) => cs.reduce((s, c) => s + signedArea(c.pts), 0)
 export function pocketSteps(p: Posed, key: string, sink: number, keepIslands = false, straight = false): Step[] {
   const k = `${key}|${sink.toFixed(1)}|${keepIslands}|${straight}`
   const hit = stepCache.get(k)
-  if (hit) return hit
+  if (hit) return atSink(hit, sink)
   const gap = Math.max(2, sink * 0.12)
   const levels: number[] = []
   // A straight pocket (Pose.straight) is one step: the footprint at the surface, straight down.
@@ -276,7 +284,7 @@ export function pocketSteps(p: Posed, key: string, sink: number, keepIslands = f
   }
   if (!levels.length) levels.push(0)
   const capped = levels.slice(0, 3)
-  const steps: Step[] = []
+  const steps: { contours: Contour[]; level: number }[] = []
   let prevArea = 0
   for (let i = 0; i < capped.length; i++) {
     const top = i + 1 < capped.length ? capped[i + 1] - 0.05 : sink
@@ -289,11 +297,11 @@ export function pocketSteps(p: Posed, key: string, sink: number, keepIslands = f
     if (!contours.length || a < 0.5) continue
     // Same footprint as the deeper step: nothing new at this level.
     if (steps.length && a - prevArea < Math.max(1, prevArea * 0.01)) continue
-    steps.push({ contours, depth: sink - capped[i] })
+    steps.push({ contours, level: capped[i] })
     prevArea = a
   }
   stepCache.set(k, steps)
-  return steps
+  return atSink(steps, sink)
 }
 
 /** The pocket outline of a set of blocks (their plans, with room and rounded corners, united), per posed model. */
@@ -331,7 +339,7 @@ function blockOutline(b: PosedBlock): Contour[] {
 export function blockSteps(p: Posed, key: string, sink: number): Step[] {
   const k = `${key}|${sink.toFixed(1)}|blocks`
   const hit = stepCache.get(k)
-  if (hit) return hit
+  if (hit) return atSink(hit, sink)
   // Only blocks that dip at least half a millimetre: one that just grazes the surface cuts nothing,
   // rather than being swept into the step below it and cut to that step's full depth.
   const blocks = (p.blocks ?? []).filter((b) => b.z0 < sink - 0.5)
@@ -339,7 +347,7 @@ export function blockSteps(p: Posed, key: string, sink: number): Step[] {
   for (const z of blocks.map((b) => b.z0).sort((a, b) => a - b)) if (!levels.length || z - levels[levels.length - 1] > 0.5) levels.push(z)
   let outlines = blockOutlines.get(p)
   if (!outlines) blockOutlines.set(p, (outlines = new Map()))
-  const steps: Step[] = []
+  const steps: { contours: Contour[]; level: number }[] = []
   let prevArea = 0
   for (let i = 0; i < levels.length; i++) {
     const top = i + 1 < levels.length ? levels[i + 1] - 0.05 : sink
@@ -353,11 +361,11 @@ export function blockSteps(p: Posed, key: string, sink: number): Step[] {
     // A block wholly inside the deeper step's plan (the wrench's lower head half over its upper, flat side down) adds no pocket.
     const a = Math.abs(area(contours))
     if (steps.length && a - prevArea < Math.max(1, prevArea * 0.01)) continue
-    steps.push({ contours, depth: sink - levels[i] })
+    steps.push({ contours, level: levels[i] })
     prevArea = a
   }
   stepCache.set(k, steps)
-  return steps
+  return atSink(steps, sink)
 }
 
 /**
@@ -558,6 +566,8 @@ export function evaluate(layout: Layout): Evaluation {
     // the item and its cutout with that face; it must not silently alter the requested depth.
     const autoSink = def.notch ? 0 : clampSink(base)
     const sink = def.notch ? 0 : pl.depth != null ? clampSink(pl.depth) : autoSink
+    // A shape that is the cut (an SVG) spans the cut from the foam's face down: nothing stands above it.
+    const above = def.fillsCut ? 0 : h - sink
     // A step's placed outline depends on its footprint and the placement, not on the depth: a traced
     // pocket keeps its outline as the item is raised or lowered (only the depth changes).
     const place = (cs: Contour[]) => placedContours(`${objectId(cs)}|${pl.x}|${pl.y}|${pl.rot}|${clearance}|${!!def.islands}`, () => shapeHoles(offsetContours(transform(cs, pl.x, pl.y, pl.rot), clearance), !!def.islands))
@@ -573,7 +583,7 @@ export function evaluate(layout: Layout): Evaluation {
         return { lines, regions, kerf: shapeHoles(kerfFootprint(regions, lines, bitDia), !!def.islands) }
       })
       const pockets: Pocket[] = at.kerf.length ? [{ uid: pl.uid, step: 0, depth: sink, contours: at.kerf }] : []
-      items.push({ uid: pl.uid, def, posed: p, sink, autoSink, sinkRange, above: h - sink, maxAbove: pose.maxAbove, throughCut: pose.throughCut, pockets, onLine: { lines: at.lines, regions: at.regions, bitDia }, problems: [] })
+      items.push({ uid: pl.uid, def, posed: p, sink, autoSink, sinkRange, above, maxAbove: pose.maxAbove, throughCut: pose.throughCut, pockets, onLine: { lines: at.lines, regions: at.regions, bitDia }, problems: [] })
       continue
     }
     const steps = pose.pockets
@@ -589,7 +599,7 @@ export function evaluate(layout: Layout): Evaluation {
           depth: s.depth,
           contours: place(s.contours),
         }))
-    items.push({ uid: pl.uid, def, posed: p, sink, autoSink, sinkRange, above: h - sink, maxAbove: pose.maxAbove, throughCut: pose.throughCut, pockets, problems: [] })
+    items.push({ uid: pl.uid, def, posed: p, sink, autoSink, sinkRange, above, maxAbove: pose.maxAbove, throughCut: pose.throughCut, pockets, problems: [] })
   }
 
   // Notches take the depth of the deepest pocket they overlap.

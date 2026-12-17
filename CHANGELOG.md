@@ -4,6 +4,15 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Desktop app updates** install inside the app: an **Update to x.y.z** button in the home
+  sidebar, the studio toolbar and Settings → Updates downloads the new version, saves your designs,
+  installs it and reopens the app. No installer to download by hand. The app checks a few seconds
+  after it opens and every six hours (it can be turned off in Settings).
+- **Trace** in the desktop app always finishes, offline included: if the tracing helper can't start
+  in the system's web view, the trace runs in the app itself instead of waiting forever. The camera
+  now works in the desktop app on macOS and Linux, for the live view and Shaper Trace's lens
+  calibration.
+
 - **Joinery** now makes three joints, each previewed in 3D with labelled boards: dovetails with a
   dovetail bit, **fine-pin dovetails** cut with straight bits only (pins as fine as your smallest bit,
   any slope), and **Knapp (pin-and-cove) joints** for drawers, with coves or a straight end, round or

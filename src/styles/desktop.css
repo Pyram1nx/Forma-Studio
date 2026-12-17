@@ -1,4 +1,4 @@
-/* Desktop-only UI: update prompt. */
+/* Desktop-only UI: update prompt, Update button, Settings card. */
 .update-card {
   max-width: 480px;
 }
@@ -30,6 +30,109 @@
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+.update-card__progress {
+  position: relative;
+  height: 6px;
+  margin: 4px 0 12px;
+  border-radius: 3px;
+  background: var(--gray-200);
+  overflow: hidden;
+}
+.update-card__progress > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--blue-060);
+  transition: width 0.2s ease;
+}
+.update-card__progress > span.is-indeterminate {
+  width: 30% !important;
+  animation: update-slide 1.2s ease-in-out infinite;
+}
+@keyframes update-slide {
+  from { left: -30%; }
+  to { left: 100%; }
+}
+
+/* The quick Update button (home sidebar, studio top bar, Settings). */
+.update-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--blue-050);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.update-button:hover {
+  background: var(--blue-060);
+}
+.update-button:disabled {
+  cursor: progress;
+  opacity: 0.85;
+}
+.update-button:focus-visible {
+  outline: 2px solid var(--blue-soft);
+  outline-offset: 2px;
+}
+.update-button--side {
+  align-self: stretch;
+  justify-content: center;
+  margin: auto 0 8px;
+}
+.update-button--side + .home__account-chip {
+  margin-top: 0;
+}
+.update-button--toolbar {
+  height: 40px;
+  padding: 0 16px;
+  box-shadow: var(--shadow-pop);
+}
+
+.update-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.update-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.update-settings__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.update-settings__label {
+  font-weight: 500;
+}
+.update-settings__hint {
+  font-size: 13px;
+  color: var(--gray-600);
+}
+.update-settings__actions {
+  display: flex;
+  gap: 8px;
+}
+.update-settings__auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
 }
 
 /* Account dialog. */

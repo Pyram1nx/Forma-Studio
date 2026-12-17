@@ -1,0 +1,205 @@
+/* The welcome tour (editor/WelcomeTour): four slides over the studio on its first visit. Text on the
+   left, artwork on the right; the "bleed" slide's art runs off the card's bottom and right edges
+   behind the text. The GIFs are drawn on white, so they multiply into the card in the light
+   appearance and are inverted (hue kept) and screened onto it in the dark one. */
+.modal-backdrop.welcome {
+  z-index: 125;
+  animation: welcome-fade 220ms ease-out;
+}
+.welcome__card {
+  position: relative;
+  box-sizing: border-box;
+  width: min(800px, 94vw);
+  height: min(600px, 90vh);
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  column-gap: 48px;
+  padding: 40px 40px 32px;
+  background: var(--gray-50);
+  color: var(--gray-900);
+  border-radius: 14px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+  animation: welcome-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.welcome__text {
+  grid-column: 1;
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  animation: welcome-fade 200ms ease-out;
+}
+.welcome__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.welcome__subtitle {
+  margin: 10px 0 0;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--gray-800);
+}
+.welcome__body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 0 8px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--gray-800);
+}
+.welcome__body p {
+  margin: 0 0 14px;
+}
+.welcome__body p:last-child {
+  margin-bottom: 0;
+}
+.welcome__body strong {
+  font-weight: 600;
+  color: var(--gray-900);
+}
+
+.welcome__art {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  justify-self: center;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  mix-blend-mode: multiply;
+  animation: welcome-fade 300ms ease-out;
+}
+.welcome__card--bleed .welcome__art {
+  /* Out of the grid, so its containing block is the whole card, not the art column. */
+  grid-column: auto;
+  grid-row: auto;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 88%;
+  height: auto;
+  object-fit: initial;
+}
+:root[data-theme='dark'] .welcome__art {
+  filter: invert(1) hue-rotate(180deg);
+  mix-blend-mode: screen;
+}
+
+.welcome__nav {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  margin-top: 24px;
+}
+.welcome__nav .welcome__btn--primary {
+  margin-left: auto;
+}
+.welcome__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.welcome__links .welcome__btn {
+  padding: 0 14px;
+}
+
+/* Pill buttons, as in the slides: Back is grey, Next and the GitHub links are blue. */
+.welcome__btn {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--gray-100);
+  color: var(--gray-900);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.welcome__btn:hover {
+  background: var(--gray-200);
+}
+.welcome__btn--primary {
+  background: var(--blue-050);
+  color: var(--on-accent);
+}
+.welcome__btn--primary:hover {
+  background: var(--blue-060);
+}
+.welcome__btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Phones: one column, the art above the text. */
+@media (max-width: 700px) {
+  .welcome__card,
+  .welcome__card--bleed {
+    height: min(720px, 92vh);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
+  }
+  .welcome__art,
+  .welcome__card--bleed .welcome__art {
+    position: static;
+    grid-column: 1;
+    grid-row: 1;
+    width: 100%;
+    height: auto;
+    max-height: 22vh;
+    object-fit: contain;
+    margin-bottom: 16px;
+  }
+  .welcome__text {
+    grid-row: 2;
+  }
+  .welcome__nav {
+    grid-row: 3;
+    margin-top: 16px;
+  }
+}
+
+@keyframes welcome-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes welcome-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop.welcome,
+  .welcome__card,
+  .welcome__text,
+  .welcome__art {
+    animation: none;
+  }
+}

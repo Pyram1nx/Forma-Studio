@@ -11,6 +11,8 @@ export function HoverButton(props: {
   pressed?: boolean
   style?: CSSProperties
   collapsed?: boolean
+  /** The browser's own tooltip (a shortcut, say); the label is Studio's hover name. */
+  title?: string
 }) {
   const side = props.labelSide ?? 'right'
   return (
@@ -19,7 +21,7 @@ export function HoverButton(props: {
       style={props.style}
       inert={props.collapsed || undefined}
     >
-      <button className={props.className ?? 'ui-round'} onClick={props.onClick} aria-label={props.label} aria-pressed={props.pressed}>
+      <button className={props.className ?? 'ui-round'} onClick={props.onClick} aria-label={props.label} aria-pressed={props.pressed} title={props.title}>
         {props.children}
       </button>
       <span className="hover-btn__label" aria-hidden="true">

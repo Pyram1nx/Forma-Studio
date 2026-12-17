@@ -9,6 +9,7 @@
     "dialog:allow-save",
     "fs:allow-read-text-file",
     "fs:allow-write-text-file",
+    "fs:allow-mkdir",
     "core:webview:allow-create-webview-window",
     "core:webview:allow-get-all-webviews",
     "core:window:allow-show",

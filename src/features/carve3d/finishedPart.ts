@@ -21,6 +21,11 @@ import { yieldFrame } from './slicer'
 export interface PartMesh {
   positions: Float32Array
   indices: Uint32Array
+  /**
+   * The same job before the part is taken out: the block with its frame, the cut-out only a
+   * channel, the bridges still holding the part. Only on the finished part itself.
+   */
+  inBlock?: PartMesh | null
 }
 
 /** Bilinear height at world (x, y); NaN outside the map (that stage never cut there). */
@@ -157,10 +162,29 @@ export async function buildFinishedPart(
   }
 
   const stages = plan.sides.flatMap((s) => s.plans.map((p) => ({ side: s, plan: p })))
+  // The part still in its block differs only at the cut-out: a second field, shared until then.
+  const hasCutout = stages.some((x) => x.plan.throughCut && x.plan.tabs)
+  const g = hasCutout ? f.slice() : null
+  const carve = (field: Float32Array, hf: Heightfield, toSide: (x: number, y: number, z: number) => [number, number, number], k: number, z: number) => {
+    for (let j = 0; j < ny; j++) {
+      const y = pt(1, j)
+      for (let i = 0; i < nx; i++) {
+        const o = (k * ny + j) * nx + i
+        if (field[o] <= -clampF) continue
+        const q = toSide(pt(0, i), y, z)
+        const h = heightAt(hf, q[0], q[1])
+        if (Number.isNaN(h)) continue
+        const d = h - q[2]
+        if (d < field[o]) field[o] = Math.max(-clampF, d)
+      }
+    }
+  }
   for (let s = 0; s < stages.length; s++) {
     if (signal?.aborted) throw new CarveCancelled()
     const { side, plan: p } = stages[s]
-    const { hf } = await carvedSurface(p, p.bit, signal, 150_000)
+    // The finished part is the part cut free; in its block, the cut-out is only its channel.
+    const { hf } = await carvedSurface(p, p.bit, signal, 150_000, { cutout: 'free' })
+    const kept = g && p.throughCut && p.tabs ? (await carvedSurface(p, p.bit, signal, 150_000, { cutout: 'channel' })).hf : hf
     const { toSide } = sideFrame(side.side, placed)
     // rotateToSide is an axis permutation: one transform per sample is all it takes.
     for (let k = 0; k < nz; k++) {
@@ -169,28 +193,23 @@ export async function buildFinishedPart(
         await yieldFrame()
       }
       const z = pt(2, k)
-      for (let j = 0; j < ny; j++) {
-        const y = pt(1, j)
-        for (let i = 0; i < nx; i++) {
-          const o = (k * ny + j) * nx + i
-          if (f[o] <= -clampF) continue
-          const q = toSide(pt(0, i), y, z)
-          const h = heightAt(hf, q[0], q[1])
-          if (Number.isNaN(h)) continue
-          const d = h - q[2]
-          if (d < f[o]) f[o] = Math.max(-clampF, d)
-        }
-      }
+      carve(f, hf, toSide, k, z)
+      if (g) carve(g, kept, toSide, k, z)
     }
     onProgress?.((s + 1) / (stages.length + 1))
   }
 
-  await yieldFrame()
-  const mesh = surfaceNets(f, nx, ny, nz, origin, 1)
   // surfaceNets works in node units with a uniform cell; rescale per axis (cells may differ a hair).
-  const pos = mesh.positions
-  for (let v = 0; v < pos.length; v += 3)
-    for (let a = 0; a < 3; a++) pos[v + a] = origin[a] + (pos[v + a] - origin[a]) * step[a]
+  const mesh = async (field: Float32Array): Promise<PartMesh> => {
+    await yieldFrame()
+    const m = surfaceNets(field, nx, ny, nz, origin, 1)
+    const pos = m.positions
+    for (let v = 0; v < pos.length; v += 3)
+      for (let a = 0; a < 3; a++) pos[v + a] = origin[a] + (pos[v + a] - origin[a]) * step[a]
+    return m
+  }
+  const part = await mesh(f)
+  part.inBlock = g ? await mesh(g) : null
   onProgress?.(1)
-  return mesh
+  return part
 }

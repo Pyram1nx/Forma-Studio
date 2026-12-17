@@ -159,6 +159,35 @@ export function boolean(op: BoolOp, subject: Contour[], clip: Contour[]): Contou
   }
 }
 
+/**
+ * A region (closed contours, non-zero) with its zero-width parts removed: hairline spikes, strips
+ * where a hole runs along the outer edge, and cracks, all narrower than 2 × `tol` mm. Booleans of
+ * outlines that cross at a grazing angle or share an edge leave such parts; a triangulator can't
+ * cope with an outline that touches itself and throws triangles right across the region. Shrinking
+ * and regrowing by `tol` (then the reverse), with mitred corners, drops them and moves no other edge
+ * by more than about `tol`. Then duplicate and collinear points go, and slivers of no area.
+ */
+export function cleanContours(contours: Contour[], tol = 0.005): Contour[] {
+  try {
+    const d = tol * SCALE
+    const offset = (paths: IntPath[], delta: number) => {
+      const co = new ClipperLib.ClipperOffset(2, 0.02 * SCALE)
+      co.AddPaths(paths, JOIN.miter, ClipperLib.EndType.etClosedPolygon)
+      const out: IntPath[] = []
+      co.Execute(out, delta)
+      return out
+    }
+    const opened = offset(offset(normalize(contours, 'nonzero'), -d), d)
+    const closed = offset(offset(opened, d), -d)
+    // Only points within Clipper's rounding of each other or of a straight line: any wider and a
+    // long, nearly straight edge loses vertex after vertex and is shaved by a wedge.
+    const paths: IntPath[] = ClipperLib.Clipper.CleanPolygons(closed)
+    return toContours(paths).filter((c) => Math.abs(signedArea(c.pts)) > tol * tol)
+  } catch {
+    return contours
+  }
+}
+
 /** Signed area in mm² (positive = clockwise in screen space / y-down). */
 export function signedArea(pts: Pt[]): number {
   let a = 0

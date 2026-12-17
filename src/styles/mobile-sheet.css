@@ -103,6 +103,7 @@
   .design-panel[data-mtab='sides'] [data-tab='sides'],
   .design-panel[data-mtab='radius'] [data-tab='radius'],
   .design-panel[data-mtab='params'] [data-tab='params'],
+  .design-panel[data-mtab='image'] [data-tab='image'],
   .design-panel[data-mtab='rotation'] [data-tab='rotation'] {
     display: flex;
   }

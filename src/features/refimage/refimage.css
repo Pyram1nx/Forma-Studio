@@ -1,0 +1,112 @@
+/* Reference Image screen (RefImageMode.tsx). Shares the Trace frame screen's stage and handles. */
+@media (min-width: 721px) {
+  .modeview .refimg__side {
+    width: 260px;
+  }
+}
+.refimg__side {
+  overflow-x: hidden;
+}
+.refimg__side select {
+  min-width: 0;
+  max-width: 100%;
+}
+.refimg__row {
+  display: flex;
+  gap: 6px;
+}
+.refimg__row .modeview__pill {
+  flex: 1;
+  min-width: 0;
+}
+.refimg__note {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--blue-060);
+}
+.refimg__dim {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--gray-600);
+}
+.refimg__dim input {
+  flex: 1;
+  min-width: 0;
+}
+.refimg__size {
+  margin: 0;
+  font-weight: 500;
+  color: var(--gray-900);
+}
+.refimg__slider {
+  width: 100%;
+  accent-color: var(--blue-050);
+}
+.refimg__error {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 320px;
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--gray-100);
+  color: var(--warn-text);
+  font-size: 13px;
+  text-align: center;
+}
+.refimg-overlay__quad {
+  pointer-events: all;
+  cursor: move;
+}
+.refimg-overlay__thirds line {
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.refimg-overlay__edge {
+  fill: var(--white);
+  stroke: var(--blue-050);
+}
+
+/* Dragging files over the studio. */
+.file-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgba(var(--blue-050-rgb), 0.08);
+  box-shadow: inset 0 0 0 3px var(--blue-050);
+}
+.file-drop__card {
+  padding: 16px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--white);
+  box-shadow: var(--shadow-pop);
+  color: var(--gray-900);
+  font: 500 14px var(--font-ui);
+  text-align: center;
+}
+.file-drop__card small {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--gray-500);
+}
+.svg-choice .modal-card {
+  width: min(360px, calc(100vw - 32px));
+}
+.svg-choice__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}

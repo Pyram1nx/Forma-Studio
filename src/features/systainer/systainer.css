@@ -81,7 +81,7 @@
   padding: 2px;
 }
 
-/* Small icon buttons: toolbar, undo/redo. */
+/* Small icon buttons: undo/redo. */
 .sys-tb-btn {
   height: 30px;
   min-width: 30px;
@@ -105,76 +105,149 @@
   color: var(--gray-300);
   cursor: default;
 }
-/* Toggled-on toolbar buttons: Rotate (the ring) and Depth (the slider). */
-.sys-tb-btn[aria-pressed='true'],
-.sys-tb-btn[aria-pressed='true']:hover {
-  background: var(--blue-050);
-  color: var(--on-accent);
+
+/* ---------- Left rail ----------
+   Studio's left rail (app.css .hover-btn and .canvas-action-menu; editor/Chrome.tsx LeftRail):
+   round tools that name themselves beside the button. Here a tool's name is up while the button
+   is hovered and at no other time. Studio's rail keeps a toggled-on tool's name up (app.css
+   .hover-btn.is-active .hover-btn__label: Customize while its panel is open, Add Gear while the
+   library is) and keeps naming whichever button holds the focus a click leaves behind it (Import
+   SVG went on showing its name after its picker was cancelled). A button focused from the
+   keyboard still names itself, as its focus ring alone doesn't say what the tool is. A click's
+   focus doesn't count: the rail takes it back off (SystainerDialog.tsx), and until a key is
+   pressed the browser doesn't treat it as the keyboard's either. */
+.sys-rail .hover-btn:not(:hover, :has(:focus-visible)) .hover-btn__label {
+  opacity: 0;
 }
 
-/* Floating toolbar under the selected item; the viewer moves it every frame. */
-.sys-toolbar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 3;
+/* ---------- Selection bar ----------
+   The selected gear's settings, in Studio's bottom action bar (app.css .action-bar, .ladder and
+   .hover-btn; editor/Chrome.tsx ActionBar): round dark buttons that fly up one at a time from the
+   bottom of the view, each naming itself above on hover. The round buttons are Studio's own. A
+   button with a reading or the depth slider flush after it (Rotate's angle, the count, Depth) is
+   a pill, as Studio's stacked pairs are flush dark pills. */
+
+/* Spacing is a gap between the tools, not Studio's margin on each slot: the bar can wrap on a
+   narrow view, and a slot with nothing to show leaves no hole wherever it stands. Closed, a slot
+   is nothing wide and its margin takes one gap back. */
+.sys-bar {
+  --sys-bar-gap: 25px;
+  width: max-content;
+  max-width: calc(100% - 30px);
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 12px;
+  column-gap: var(--sys-bar-gap);
+}
+.action-bar.sys-bar > * + * {
+  margin-left: 0;
+}
+.action-bar.sys-bar > .is-collapsed {
+  margin-left: calc(-1 * var(--sys-bar-gap));
+}
+/* Two grid tracks, the button's and what follows it, either of which closes to nothing. A pill is
+   as wide as what it holds, so its tracks are flexed (0fr to 1fr) rather than given widths. Each
+   track's minimum is spelled out as zero: a bare 0fr track would keep its content's padding. */
+.sys-bar > .sys-pill {
+  --sys-pill-btn: 40px;
+  display: grid;
+  grid-template-columns: minmax(0, var(--sys-pill-btn)) minmax(0, 0fr);
+  align-items: center;
+  border-radius: 20px;
+  background: var(--gray-800);
+  transition:
+    transform 0.26s cubic-bezier(0.34, 1.4, 0.64, 1) calc(var(--i, 0) * 22ms),
+    opacity 0.16s ease-out calc(var(--i, 0) * 22ms),
+    grid-template-columns 0.26s cubic-bezier(0.34, 1.4, 0.64, 1),
+    margin-left 0.26s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+/* The slider is out. */
+.sys-bar > .sys-pill.is-open {
+  grid-template-columns: minmax(0, var(--sys-pill-btn)) minmax(0, 1fr);
+}
+/* Nothing to show (several items have no ring to turn, one item has no count to read): as a
+   Studio slot out of work (.hover-btn.is-collapsed), the pill sinks and fades first and only then
+   closes, letting its neighbours slide together. */
+.sys-bar > .sys-pill.is-collapsed {
+  grid-template-columns: minmax(0, 0px) minmax(0, 0fr);
+  margin-left: calc(-1 * var(--sys-bar-gap));
+  opacity: 0;
+  transform: var(--ladder-out);
   pointer-events: none;
-  will-change: transform;
+  transition:
+    transform 0.22s cubic-bezier(0.55, 0, 0.75, 0.2) calc(var(--i, 0) * 22ms),
+    opacity 0.18s ease-in calc(var(--i, 0) * 22ms + 40ms),
+    grid-template-columns 0.26s cubic-bezier(0.34, 1.4, 0.64, 1) calc(var(--i, 0) * 22ms + 300ms),
+    margin-left 0.26s cubic-bezier(0.34, 1.4, 0.64, 1) calc(var(--i, 0) * 22ms + 300ms);
 }
-.sys-toolbar__inner {
-  transform: translate(-50%, 10px);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  padding: 3px;
-  background: var(--white);
-  border: 1px solid var(--gray-200);
-  border-radius: 10px;
-  box-shadow: var(--shadow-pop);
-  pointer-events: auto;
+/* The count pill has no button: its reading takes the second track all the same. */
+.sys-bar > .sys-pill--count {
+  --sys-pill-btn: 0px;
 }
-.sys-tb-btn--flip {
-  color: var(--blue-050);
-  padding: 0 10px 0 8px;
+.sys-bar .sys-pill--count > .sys-pill__text {
+  grid-column: 2;
 }
-.sys-toolbar__angle {
-  font: 500 12px var(--font-ui);
+.sys-bar .sys-pill .ui-round--dark {
+  background: transparent;
+}
+.sys-bar .sys-pill .ui-round--dark:hover {
+  background: var(--blue-050);
+}
+/* A button toggled on (Rotate's ring, Depth's slider) turns blue, as an active Studio bar button
+   does. Its name still shows only on hover: Studio's rail keeps an active tool's name up (app.css
+   .hover-btn.is-active .hover-btn__label), the bar names a button only while it's hovered. */
+.sys-bar .hover-btn.is-active .hover-btn__label {
+  opacity: 0;
+}
+.sys-bar .hover-btn.is-active:hover .hover-btn__label,
+.sys-bar .hover-btn.is-active:focus-within .hover-btn__label {
+  opacity: 1;
+}
+.sys-bar .sys-pill__text,
+.sys-bar .sys-pill__slider {
+  overflow: hidden;
+  font: 500 15px var(--font-ui);
   font-variant-numeric: tabular-nums;
-  color: var(--gray-500);
-  min-width: 34px;
+  color: var(--white);
+  white-space: nowrap;
+}
+.sys-bar .sys-pill__text {
+  padding-right: 16px;
+  line-height: 40px;
+}
+/* The angle keeps a three-digit space, so the bar holds still as it passes 9° or 99°. */
+.sys-bar .sys-pill--angle .sys-pill__text {
+  min-width: calc(3ch + 0.7em);
   text-align: center;
 }
-.sys-toolbar__row {
+.sys-bar .sys-pill--count .sys-pill__text {
+  padding-left: 16px;
+}
+/* The depth slider, out from its button. Its room at the end is the value's margin, not the
+   slider's padding: a shut track clips what it holds but keeps its own padding, and the start of
+   the slider would show beside the button. */
+.sys-bar .sys-pill__slider {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 10px;
+  height: 40px;
+  font-size: 12px;
 }
-/* Depth slider: a second row under the buttons. */
-.sys-toolbar__depth {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 6px 2px;
-  border-top: 1px solid var(--gray-100);
-  font: 500 12px var(--font-ui);
-  color: var(--gray-500);
-}
-.sys-toolbar__label {
+.sys-bar .sys-pill__label {
   flex: none;
+  opacity: 0.62;
 }
-.sys-toolbar__value {
+.sys-bar .sys-pill__value {
   flex: none;
   min-width: 46px;
+  margin-right: 16px;
   text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--gray-900);
 }
 .sys-depth {
   -webkit-appearance: none;
   appearance: none;
-  flex: 1;
-  min-width: 96px;
+  flex: none;
+  width: 132px;
   height: 24px;
   margin: 0;
   background: transparent;
@@ -185,42 +258,97 @@
   cursor: default;
   opacity: 0.5;
 }
+/* The track: the depth reached in the accent, the rest faint on the pill (--white is the pill's
+   contrast colour in either appearance). */
 .sys-depth::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--blue-050) var(--p, 0%), var(--gray-200) var(--p, 0%));
+  background: linear-gradient(to right, var(--blue-050) var(--p, 0%), color-mix(in srgb, var(--white) 26%, transparent) var(--p, 0%));
 }
 .sys-depth::-moz-range-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--blue-050) var(--p, 0%), var(--gray-200) var(--p, 0%));
+  background: linear-gradient(to right, var(--blue-050) var(--p, 0%), color-mix(in srgb, var(--white) 26%, transparent) var(--p, 0%));
 }
 .sys-depth::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 14px;
   height: 14px;
   margin-top: -5px;
-  border: 2px solid var(--white);
   border-radius: 50%;
-  background: var(--blue-050);
-  box-shadow: 0 0 0 1px var(--blue-050);
+  background: var(--white);
 }
 .sys-depth::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--white);
+  width: 14px;
+  height: 14px;
+  border: none;
   border-radius: 50%;
-  background: var(--blue-050);
-  box-shadow: 0 0 0 1px var(--blue-050);
+  background: var(--white);
 }
 .sys-depth:focus-visible {
   outline: none;
 }
 .sys-depth:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 1px var(--blue-050), 0 0 0 4px color-mix(in srgb, var(--blue-050) 30%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue-050) 60%, transparent);
 }
 .sys-depth:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 1px var(--blue-050), 0 0 0 4px color-mix(in srgb, var(--blue-050) 30%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue-050) 60%, transparent);
+}
+/* The model note clears the bar. */
+.sys-view.has-bar .sys-model-note {
+  bottom: calc(var(--sys-bar-h, 40px) + 32px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sys-bar > .sys-pill,
+  .sys-bar > .sys-pill.is-collapsed {
+    transform: none;
+    transition: opacity 0.12s;
+  }
+  .sys-view.has-bar .sys-panel-dock {
+    transition: none;
+  }
+}
+/* Phones: closer together, so the five tools fit one row; the slider says its value only (the
+   button's own name labels it), and out it is a row of its own: Depth stands last, and the other
+   tools hold their places as it opens. The settings card lies along the bottom of the view here,
+   so with the bar in it the card stands clear above, as high as the bar is tall (see --sys-bar-h). */
+@media (max-width: 700px) {
+  /* Studio swaps its bar for floating buttons on phones (mobile-fab.css hides .action-bar, as it
+     does the rail). The Systainer has none of those: its bar stays, as its rail does below. */
+  .action-bar.sys-bar {
+    display: flex !important;
+  }
+  .sys-bar {
+    --sys-bar-gap: 14px;
+    max-width: calc(100% - 24px);
+  }
+  .sys-bar > .sys-pill--depth {
+    order: 1;
+  }
+  .sys-bar .sys-pill__text {
+    padding-right: 12px;
+    font-size: 13px;
+  }
+  .sys-bar .sys-pill--count .sys-pill__text {
+    padding-left: 12px;
+  }
+  .sys-bar .sys-pill__label {
+    display: none;
+  }
+  .sys-bar .sys-pill__slider {
+    gap: 8px;
+  }
+  .sys-bar .sys-pill__value {
+    margin-right: 12px;
+  }
+  .sys-bar .sys-depth {
+    width: 96px;
+  }
+  .sys-view.has-bar .sys-panel-dock {
+    bottom: calc(var(--sys-bar-h, 40px) + 30px);
+    max-height: calc(45% - var(--sys-bar-h, 40px) - 22px);
+    transition: bottom 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
 }
 
 /* Gear library: Studio's Make Shape popover (app.css .shape-creator) beside the left rail, with
@@ -945,6 +1073,40 @@
 .sys-settings {
   pointer-events: auto;
   z-index: 16;
+  width: 310px;
+  /* The Navigation section makes it tall: short views scroll it rather than cut it off. */
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+.sys-settings .ss-seg button {
+  padding: 0 8px;
+}
+/* Navigation: a section label, the camera shortcuts in one row, and a controls hint to close. */
+.sys-settings__head {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--gray-200);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--gray-500);
+}
+.sys-settings__views {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 10px 0 4px;
+}
+.sys-settings__views .ss-btn {
+  justify-content: center;
+  padding: 0 6px;
+}
+.sys-settings__hint {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--gray-500);
 }
 @media (max-width: 700px) {
   /* Studio's phone size (mobile-topbar.css, not loaded on tool pages). */
@@ -1192,4 +1354,651 @@ button.sys-auto:hover {
   background: var(--blue-050);
   color: var(--on-accent);
   cursor: default;
+}
+
+/* ---------- Customize ----------
+   The side panel's colours (a native colour well per part) and the two lid art fields, each a
+   button with a picture of its field; the art editor opens over the dialog (LidArtEditor.tsx). */
+.sys-look__header {
+  justify-content: space-between;
+  align-items: center;
+  margin: -4px -6px -6px 0;
+}
+.sys-look__header .sys-tb-btn {
+  height: 24px;
+  min-width: 24px;
+  color: var(--panel-text);
+}
+.sys-look__colors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sys-look__color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+.sys-look__name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ui-text);
+}
+.sys-look__art {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  background: var(--input-bg);
+  color: var(--ui-text);
+  font: 500 12px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.sys-look__art:hover {
+  border-color: var(--blue-050);
+}
+.sys-look__art-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sys-art-thumb {
+  display: block;
+  width: 100%;
+  height: 44px;
+}
+.sys-look__reset {
+  align-self: flex-start;
+}
+
+.sys-art {
+  width: min(760px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px 18px;
+  box-shadow: var(--shadow-pop);
+  overflow: auto;
+}
+.sys-art__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.sys-art__head strong {
+  font-size: 15px;
+  color: var(--ui-text);
+}
+.sys-art__head .ss-muted {
+  font-size: 12px;
+}
+.sys-art__close {
+  margin-left: auto;
+  align-self: center;
+}
+.sys-art__tools,
+.sys-art__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sys-art__tools .ss-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sys-art__spacer {
+  flex: 1;
+}
+.sys-art .sys-tb-btn {
+  color: var(--ui-text);
+}
+.sys-art .sys-tb-btn:disabled {
+  color: var(--gray-300);
+}
+/* The snapping toggle: Studio's Smart Alignment magnet, blue while it is on. */
+.sys-art__snap.is-on {
+  background: var(--blue-light);
+  color: var(--blue-060);
+}
+.sys-art__snap.is-on:hover:not(:disabled) {
+  background: var(--blue-tint);
+}
+.sys-art__stage {
+  position: relative;
+  border-radius: var(--radius);
+  background: var(--gray-50);
+  border: 1px solid var(--panel-border);
+  padding: 10px;
+}
+.sys-art__stage.is-dropping {
+  border-color: var(--blue-050);
+  box-shadow: inset 0 0 0 2px var(--blue-040-a);
+}
+.sys-art__canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 56vh;
+  touch-action: none;
+  user-select: none;
+}
+.sys-art__edge {
+  stroke: var(--gray-400);
+  stroke-width: 1;
+}
+.sys-art__hit {
+  fill: transparent;
+  cursor: move;
+}
+.sys-art__sel {
+  fill: none;
+  stroke: var(--sel-stroke);
+  stroke-width: 1.5;
+}
+.sys-art__handle {
+  fill: #fff;
+  stroke: var(--sel-stroke);
+  stroke-width: 1.5;
+}
+.sys-art__handle.is-nesw {
+  cursor: nesw-resize;
+}
+.sys-art__handle.is-nwse {
+  cursor: nwse-resize;
+}
+.sys-art__guide {
+  stroke: var(--snap-red);
+  stroke-width: 1;
+  pointer-events: none;
+}
+.sys-art__empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  font-size: 13px;
+  color: var(--panel-text);
+  text-align: center;
+  pointer-events: none;
+}
+.sys-art__layers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 26px;
+}
+.sys-art__chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-pill);
+  background: var(--input-bg);
+  max-width: 220px;
+}
+.sys-art__chip.is-selected {
+  border-color: var(--sel-stroke);
+  background: var(--blue-lighter);
+}
+.sys-art__chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 4px 3px 10px;
+  border: none;
+  background: none;
+  color: var(--ui-text);
+  font: 500 12px var(--font-ui);
+  cursor: pointer;
+}
+.sys-art__chip-del {
+  display: inline-flex;
+  padding: 4px 8px 4px 4px;
+  border: none;
+  background: none;
+  color: var(--panel-text);
+  cursor: pointer;
+}
+.sys-art__chip-del:hover {
+  color: var(--error-text);
+}
+.sys-art__size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.sys-art__size .ss-input {
+  width: 110px;
+}
+.sys-art__note {
+  font-size: 12px;
+  color: var(--panel-text);
+}
+.sys-art__note.is-error {
+  color: var(--error-text);
+}
+
+/* Customize's colour chooser (ColorChooser.tsx): a swatch button and its preset palette. */
+.sys-chooser {
+  flex: none;
+  width: 34px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--input-bg);
+  cursor: pointer;
+}
+.sys-chooser:focus-visible {
+  outline: 2px solid var(--sel-stroke);
+  outline-offset: 1px;
+}
+.sys-chooser.is-mixed {
+  background: conic-gradient(#db011c 0 25%, #febd17 0 50%, #008c95 0 75%, #57a639 0);
+}
+.sys-swatches {
+  position: fixed;
+  z-index: 400;
+  width: 284px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-lg);
+  background: var(--panel-bg);
+  color: var(--panel-text);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.35);
+}
+.sys-swatches__search {
+  flex: none;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--panel-text);
+  font: 400 12px var(--font-ui);
+}
+.sys-swatches__search:focus {
+  outline: none;
+  border-color: var(--sel-stroke);
+}
+/* The groups scroll under the search; a fixed height, so filtering doesn't move the palette. */
+.sys-swatches__scroll {
+  height: min(380px, calc(100vh - 160px));
+  margin-right: -8px;
+  padding: 4px 8px 2px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sys-swatches__none {
+  font: 12px var(--font-ui);
+}
+.sys-swatches__label {
+  margin-bottom: 6px;
+  font: 500 11px var(--font-ui);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+}
+.sys-swatches__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* A brand's colours sit together as one chip, a little apart from the next brand's. */
+.sys-swatches__brand {
+  display: inline-flex;
+  gap: 6px;
+}
+.sys-swatches__grid.is-brands {
+  gap: 6px 10px;
+}
+.sys-swatches__grid.is-brands .sys-swatches__brand {
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgb(128 128 128 / 0.12);
+}
+.sys-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgb(128 128 128 / 0.45);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.sys-swatch:hover {
+  transform: scale(1.12);
+}
+.sys-swatch.is-on {
+  box-shadow:
+    0 0 0 2px var(--panel-bg),
+    0 0 0 4px var(--sel-stroke);
+}
+/* A swatch's name, over it while hovered or focused. */
+.sys-swatches__tip {
+  position: absolute;
+  z-index: 1;
+  transform: translate(-50%, calc(-100% - 6px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--ui-text, #1b1d22);
+  color: var(--panel-bg, #fff);
+  font: 500 11px/1.3 var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.25);
+}
+.sys-swatches__tip span {
+  font-weight: 400;
+  font-size: 10px;
+  opacity: 0.7;
+}
+.sys-swatches__tip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -4px;
+  border: 4px solid transparent;
+  border-top-color: var(--ui-text, #1b1d22);
+}
+.sys-swatches__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--panel-border);
+  font: 12px var(--font-ui);
+}
+.sys-swatches__custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.sys-swatches__custom input {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  cursor: pointer;
+}
+.sys-swatches__custom input::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+.sys-swatches__custom input::-webkit-color-swatch {
+  border: none;
+  border-radius: 3px;
+}
+.sys-swatches__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.7;
+  text-align: right;
+}
+
+/* The lid art editor's shape selection and box. */
+.sys-art__shape-sel {
+  fill: none;
+  stroke: var(--sel-stroke);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.sys-art__marquee {
+  fill: rgba(97, 133, 224, 0.3);
+  stroke: rgb(97, 133, 224);
+  stroke-width: 1.5;
+}
+.sys-art__paint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The lid art editor's logo library (LogoLibrary.tsx): Add Gear's library, centred over the
+   editor; wider tiles for wide logos. On phones a bottom sheet, as Add Gear is. */
+.sys-library.sys-library--logos {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  width: 476px;
+  max-width: calc(100% - 32px);
+  max-height: min(560px, calc(100% - 48px));
+}
+.sys-library--logos .sys-library__grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sys-tile.sys-tile--logo {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* A light card under each logo, so dark logos (Hitachi, Wagner) read in dark mode too. Files that
+   declare a small size (Graco's is 28 px) are scaled up to fill it. */
+.sys-tile--logo .sys-tile__img {
+  width: 100%;
+  height: 56px;
+  padding: 7px 10px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: #fff;
+}
+.sys-tile--logo .sys-tile__img img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.sys-art__tools .ss-btn.is-on {
+  border-color: var(--sel-stroke);
+  color: var(--sel-stroke);
+}
+@media (max-width: 700px) {
+  .sys-library.sys-library--logos {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    transform: none;
+    width: 100%;
+    max-width: none;
+    max-height: 72%;
+  }
+  .sys-library--logos .sys-library__grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+}
+
+/* ---------- Customize view ----------
+   Customize is a view of its own (SystainerDialog.tsx enterCustomize): the brand presets
+   (PresetLibrary.tsx) take the left in place of the rail, the colours and lid art card the right,
+   and the top bar trades the steps and view toggles for the view's title, camera shortcuts and
+   Done. */
+.sys-custom-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+.sys-custom-bar__title {
+  font: 600 15px var(--font-ui);
+  color: var(--ui-text);
+  margin-right: 4px;
+}
+.sys-custom-bar__views button {
+  white-space: nowrap;
+}
+.sys-custom-bar__lid,
+.sys-custom-done {
+  pointer-events: auto;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+.sys-custom-done {
+  margin-left: auto;
+}
+.sys-view.is-customizing .sys-overlay__info {
+  display: none;
+}
+.sys-view.is-customizing .sys-overlay__end {
+  margin-left: auto;
+}
+
+.sys-presets {
+  position: absolute;
+  left: 15px;
+  top: 64px;
+  bottom: 15px;
+  z-index: 15;
+  width: 300px;
+  max-width: calc(100% - 240px);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 14px 10px;
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  color: var(--gray-900);
+}
+.sys-presets__head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.sys-presets__count {
+  font-size: 12px;
+}
+.sys-library__search.sys-presets__search {
+  width: 100%;
+  margin-bottom: 10px;
+}
+.sys-presets__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  margin-right: -8px;
+  padding-right: 8px;
+}
+.sys-presets__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sys-preset {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 6px 6px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--gray-50);
+  font: 500 12px/1.2 var(--font-ui);
+  color: var(--gray-800);
+  cursor: pointer;
+}
+.sys-preset:hover {
+  border-color: var(--gray-200);
+  background: var(--white);
+}
+.sys-preset.is-on {
+  border-color: var(--sel-stroke);
+  box-shadow: 0 0 0 1px var(--sel-stroke);
+}
+.sys-preset__thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+}
+.sys-preset__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+.sys-look__preset {
+  margin-top: -10px;
+  font-size: 12px;
+}
+
+/* Phones: the presets are a bottom sheet under the case, the colours card stays where it is. */
+@media (max-width: 700px) {
+  .sys-presets {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 42%;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .sys-presets__grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+  .sys-custom-bar__title {
+    display: none;
+  }
+}
+/* Customize's Done stands in for the steps: back in Design they return. */
+.sys-view.is-customizing .sys-steps,
+.sys-view.is-customizing .sys-settings {
+  display: none;
+}
+/* Phones: the presets sheet along the bottom, the colours card stacked above it (scrolling), the
+   case in the room left at the top. */
+@media (max-width: 700px) {
+  .sys-view.is-customizing .sys-presets {
+    max-height: none;
+    height: 36%;
+  }
+  .sys-view.is-customizing .sys-panel-dock {
+    bottom: calc(36% + 8px);
+    max-height: 26%;
+  }
+  .sys-view.is-customizing .sys-presets .sys-library__hint {
+    display: none;
+  }
 }

@@ -172,9 +172,29 @@ export async function renameTrace(id: string, name: string): Promise<void> {
 }
 
 export async function deleteTrace(id: string): Promise<void> {
+  await deleteTraces([id])
+}
+
+/** Remove several traces in one go (one refresh for listeners). */
+export async function deleteTraces(ids: string[]): Promise<void> {
+  if (!ids.length) return
   await loadTraces()
-  await (await getBackend()).remove(id)
-  cache = (cache ?? []).filter((x) => x.id !== id)
+  const b = await getBackend()
+  for (const id of ids) await b.remove(id)
+  const gone = new Set(ids)
+  cache = (cache ?? []).filter((x) => !gone.has(x.id))
+  emit()
+  ping()
+}
+
+/** Put deleted traces back exactly as they were (same ids, names and dates): Undo of a delete. */
+export async function restoreTraces(list: SavedTrace[]): Promise<void> {
+  if (!list.length) return
+  await loadTraces()
+  const b = await getBackend()
+  for (const t of list) await b.put(t)
+  const ids = new Set(list.map((t) => t.id))
+  cache = [...(cache ?? []).filter((x) => !ids.has(x.id)), ...list].sort(newestFirst)
   emit()
   ping()
 }

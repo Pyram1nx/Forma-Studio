@@ -38,6 +38,20 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "publisher": "Forma Studio",
+    "homepage": "https://github.com/Pyram1nx/Forma-Studio",
+    "license": "MIT",
+    "copyright": "MIT License, Forma Studio contributors",
+    "longDescription": "Forma Studio is a design studio for Shaper Origin: draw shapes and text, plan cuts, trace drawings from photos, and make 3D carves, joinery and Systainer inserts. Everything runs on your computer and works offline.",
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "minimumSystemVersion": "10.15"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
     "createUpdaterArtifacts": true
   },
   "plugins": {
@@ -45,7 +59,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdFRjREMzU0REY4RDM2RkIKUldUN05vM2ZWTlAwZnNuRWpNSklDc002WHN6UDkzVkJhaEVQQ1M4S2hOYjRHbENPR2Q1VnpFZ1cK",
       "endpoints": [
         "https://github.com/Pyram1nx/Forma-Studio/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

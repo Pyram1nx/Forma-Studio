@@ -59,10 +59,18 @@ export function NumInput({
         data-pad-int={decimals === 0 ? '' : undefined}
         disabled={disabled}
         value={text}
-        onChange={(e) => {
-          setText(e.target.value)
-          const v = parseNumber(e.target.value)
-          if (v !== null) onChange(v)
+        // Typing only edits the text; the value is applied on Enter (so the plan isn't rebuilt per
+        // keystroke). Escape or leaving the field drops the unapplied text.
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            const v = parseNumber(text)
+            if (v !== null && Math.abs(v - value) >= 1e-9) onChange(v)
+            else setText(value.toFixed(decimals))
+          } else if (e.key === 'Escape') {
+            setText(value.toFixed(decimals))
+          }
         }}
         onBlur={() => setText(value.toFixed(decimals))}
       />

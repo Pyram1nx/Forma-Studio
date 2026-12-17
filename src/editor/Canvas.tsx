@@ -276,7 +276,11 @@ export default function Canvas() {
   }
 
   // References (locked shapes) exist only in Design: Plan and Review neither draw nor hit them.
-  const visible = useMemo(() => doc.shapes.filter((s) => !s.hidden && (mode === 'design' || !s.locked)), [doc.shapes, mode])
+  // Reference images are Design-only too, and always sit underneath the shapes (drawn first, hit last).
+  const visible = useMemo(() => {
+    const shown = doc.shapes.filter((s) => !s.hidden && (mode === 'design' || (!s.locked && s.kind !== 'image')))
+    return shown.some((s) => s.kind === 'image') ? [...shown.filter((s) => s.kind === 'image'), ...shown.filter((s) => s.kind !== 'image')] : shown
+  }, [doc.shapes, mode])
   const selSet = useMemo(() => new Set(selection), [selection])
   const selShapes = useMemo(() => visible.filter((s) => selSet.has(s.id)), [visible, selSet])
   const selBBox = useMemo(() => (selShapes.length ? unionBBox(selShapes) : null), [selShapes])

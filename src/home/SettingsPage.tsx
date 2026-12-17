@@ -9,6 +9,8 @@ import { DEFAULT_PREFS, usePrefs, type Prefs } from '../state/prefs'
 import { lastUnits } from '../state/store'
 import { THEME_LABELS, THEME_PREFS, useTheme } from '../state/theme'
 import * as Ic from '../ui/icons'
+import { isDesktop } from '../desktop/runtime'
+import { UpdatesSettings } from '../desktop/UpdatePrompt'
 import '../styles/settings.css'
 
 const SNAP_LABELS: Record<SnapKind, string> = {
@@ -113,6 +115,12 @@ export default function SettingsPage() {
       </header>
 
       <div className="prefs-cards">
+        {isDesktop() && (
+          <Card title="Updates" sub="New versions install inside the app and it opens again; your designs are saved first.">
+            <UpdatesSettings />
+          </Card>
+        )}
+
         <Card title="Appearance" sub="Light or dark, for the studio and this window. Saved on this device.">
           <Row icon={<Ic.IconMoon size={20} />} label="Theme" hint={theme.pref === 'system' ? 'Following your system setting.' : undefined}>
             <div className="ss-seg" role="group" aria-label="Theme">
