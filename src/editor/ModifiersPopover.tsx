@@ -51,6 +51,27 @@ function Choice<T extends string | number>({ label, value, options, onChange }: 
   )
 }
 
+const SIDES: [number, string][] = [[180, 'Left'], [0, 'Right'], [270, 'Up'], [90, 'Down']]
+
+/** Where the mirrored copies go: each side switches on and off by itself. */
+function Sides({ angles, onChange }: { angles: number[]; onChange: (angles: number[]) => void }) {
+  const turn = (a: number) => ((Math.round(a) % 360) + 360) % 360
+  return (
+    <Row label="Copy to">
+      <div className="ss-seg" role="group" aria-label="Copy to">
+        {SIDES.map(([side, text]) => {
+          const on = angles.some((a) => turn(a) === side)
+          return (
+            <button key={side} type="button" aria-pressed={on} onClick={() => onChange(on ? angles.filter((a) => turn(a) !== side) : [...angles, side])}>
+              {text}
+            </button>
+          )
+        })}
+      </div>
+    </Row>
+  )
+}
+
 function Fields({ m, units }: { m: Modifier; units: Units }) {
   const set = (patch: Partial<Modifier>, coalesced = false) => mut(coalesced, () => updateModifier(m.id, patch))
   const num = (label: string, key: string, value: number, kind: 'length' | 'angle' | 'count' = 'length') => (
@@ -83,12 +104,7 @@ function Fields({ m, units }: { m: Modifier; units: Units }) {
     case 'mirror':
       return (
         <>
-          <Choice
-            label="Copy to"
-            value={((Math.round(m.angle) % 360) + 360) % 360}
-            options={[[180, 'Left'], [0, 'Right'], [270, 'Up'], [90, 'Down']]}
-            onChange={(angle) => set({ angle })}
-          />
+          <Sides angles={m.angles} onChange={(angles) => set({ angles })} />
           {num('Gap', 'gap', m.gap)}
           {merge}
         </>
@@ -98,7 +114,7 @@ function Fields({ m, units }: { m: Modifier; units: Units }) {
         <>
           {num('Distance', 'distance', m.distance)}
           <Choice label="Corners" value={m.join} options={[['round', 'Round'], ['miter', 'Sharp'], ['square', 'Square']]} onChange={(join) => set({ join })} />
-          <Toggle label="Keep original" on={m.keep} onChange={(keep) => set({ keep })} />
+          <Choice label="Result" value={m.result} options={[['offset', 'Offset'], ['cutout', 'Cutout'], ['layered', 'Layered']]} onChange={(result) => set({ result })} />
         </>
       )
   }

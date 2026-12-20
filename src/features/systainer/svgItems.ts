@@ -84,7 +84,7 @@ function lineFits(t: SvgShape): (bit: number) => LineFit {
     if (f) return f
     const fp = kerfFootprint(regions, lines, k)
     const b = boundsOf(fp.length ? fp : lines)
-    const shift = (cs: Contour[]) => cs.map((c) => ({ closed: c.closed, pts: c.pts.map((p) => ({ x: p.x - b.cx, y: p.y - b.cy })) }))
+    const shift = (cs: Contour[]) => cs.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x - b.cx, y: p.y - b.cy })) }))
     f = { contours: shift(fp), lines: shift(lines), regions: shift(regions) }
     cache.set(k, f)
     // A bit typed in by hand at every step must not grow this without end.
@@ -173,7 +173,7 @@ function normalizedWindings(cs: Contour[]): Contour[] {
     for (let j = 0; j < cs.length; j++) if (j !== i && inContour(c.pts[0], cs[j])) depth++
     // Even depth is an outline (y toward the back: counter-clockwise, positive area), odd a hole.
     const a = signedArea(c.pts)
-    return (a > 0) === (depth % 2 === 0) ? c : { closed: c.closed, pts: c.pts.slice().reverse() }
+    return (a > 0) === (depth % 2 === 0) ? c : { ...c, pts: c.pts.slice().reverse() }
   })
 }
 
@@ -205,7 +205,7 @@ export function svgItemsFromImport(payload: ShapesImport, newId: () => string): 
     // Guides are not cut, so they bring no pocket (as in Studio; any depth on them is ignored).
     if (type === 'guide') continue
     // Sheet y runs down, the Systainer's toward the back: mirror into the insert's frame.
-    const mirrored = s.contours.map((c) => ({ closed: c.closed, pts: c.pts.map((p) => ({ x: p.x + s.x, y: -(p.y + s.y) })) }))
+    const mirrored = s.contours.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x + s.x, y: -(p.y + s.y) })) }))
     // Areas the shape closes, and single lines (open, or closed round no area: drawn there and back).
     const regions: Contour[] = []
     const lines: Contour[] = []

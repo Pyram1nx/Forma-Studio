@@ -62,7 +62,8 @@ function repairShape(raw: unknown): Shape | null {
     if (!isObj(c) || !Array.isArray(c.pts)) continue
     const pts = c.pts.filter((p): p is { x: number; y: number } => isObj(p) && finite(p.x) && finite(p.y)).map((p) => ({ x: p.x, y: p.y }))
     if (pts.length < 2) continue
-    contours.push({ pts, closed: c.closed === true && pts.length >= 3 })
+    const layer = Number.isInteger(c.layer) && (c.layer as number) > 0 && (c.layer as number) < 100 ? { layer: c.layer as number } : {}
+    contours.push({ pts, closed: c.closed === true && pts.length >= 3, ...layer })
   }
   // Curves saved without their contours (see serialize): flatten them again.
   if (!contours.length && pen) contours = penGeometry(pen).contours.filter((c) => c.pts.length >= 2)

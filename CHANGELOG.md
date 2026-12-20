@@ -15,6 +15,9 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 - **Modifiers** in the studio's left toolbar: add an **Array**, **Circular Array**, **Mirror** or
   **Offset** to the selected object. They stay editable: change their values, switch them off,
   reorder or remove them at any time, or **Apply modifiers** to turn the result into plain paths.
+  Offset has three results: **Offset** (the new outline alone), **Cutout** (the band between it and
+  the original) and **Layered** (the original on top of the new outline, moving as one object).
+  Mirror copies to any mix of Left, Right, Up and Down, and starts with no gap.
 
 - **Undo with the Pen** takes back the points of the path you are drawing, one at a time. Only when
   none are left does another Undo step back through the design, and that puts the Pen away.

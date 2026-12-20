@@ -1,6 +1,7 @@
 import type { Contour, FreeOrigin, Pt, Shape } from '../model/types'
 import { mapCurves, penOf } from './pen'
 import { hasModifiers, modifiedLocal, rotateModifiers } from './modifiers'
+import { layersOf } from './layers'
 
 export interface BBox {
   minX: number
@@ -55,12 +56,12 @@ export function worldContours(s: Shape): Contour[] {
   if (!hasModifiers(s)) return baseContours(s)
   // The stack's result is already scaled, so it is only turned and placed here.
   const place = { x: s.x, y: s.y, rotation: s.rotation, sx: 1, sy: 1 }
-  return modifiedLocal(s).map((c) => ({ closed: c.closed, pts: c.pts.map((p) => toWorld(place, p)) }))
+  return modifiedLocal(s).map((c) => ({ ...c, pts: c.pts.map((p) => toWorld(place, p)) }))
 }
 
 /** World-space contours of the shape itself, without its modifiers. */
 function baseContours(s: Shape): Contour[] {
-  return s.contours.map((c) => ({ closed: c.closed, pts: c.pts.map((p) => toWorld(s, p)) }))
+  return s.contours.map((c) => ({ ...c, pts: c.pts.map((p) => toWorld(s, p)) }))
 }
 
 export function shapeBBox(s: Shape): BBox {
@@ -95,7 +96,7 @@ export function recenter(s: Shape): Shape {
     ...s,
     x: w.x,
     y: w.y,
-    contours: s.contours.map((ct) => ({ closed: ct.closed, pts: ct.pts.map((p) => ({ x: p.x - c.x, y: p.y - c.y })) })),
+    contours: s.contours.map((ct) => ({ ...ct, pts: ct.pts.map((p) => ({ x: p.x - c.x, y: p.y - c.y })) })),
     pen: undefined,
   }
 }
@@ -121,7 +122,7 @@ export function bake(s: Shape): Shape {
       const w = toWorld(s, p)
       return { x: w.x - c.x, y: w.y - c.y }
     })
-    : { pen: undefined, contours: cs.map((ct) => ({ closed: ct.closed, pts: ct.pts.map((p) => ({ x: p.x - c.x, y: p.y - c.y })) })) }
+    : { pen: undefined, contours: cs.map((ct) => ({ ...ct, pts: ct.pts.map((p) => ({ x: p.x - c.x, y: p.y - c.y })) })) }
   return {
     ...s,
     ...geom,
@@ -138,6 +139,9 @@ export function bake(s: Shape): Shape {
 
 /** Even-odd point-in-polygon test over all closed contours. */
 export function pointInContours(p: Pt, cs: Contour[]): boolean {
+  // Layers are solid each on their own.
+  const layers = layersOf(cs)
+  if (layers.length > 1) return layers.some((l) => pointInContours(p, l))
   let inside = false
   for (const c of cs) {
     if (!c.closed) continue

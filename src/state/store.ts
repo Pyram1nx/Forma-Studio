@@ -589,7 +589,7 @@ export const useStore = create<State>((set, get) => {
       get().updateShapes(ids, (s0) => {
         const s = bake(s0)
         const flip = (cs: Contour[]) =>
-          cs.map((ct) => ({ closed: ct.closed, pts: ct.pts.map((p) => (axis === 'h' ? { x: -p.x, y: p.y } : { x: p.x, y: -p.y })) }))
+          cs.map((ct) => ({ ...ct, pts: ct.pts.map((p) => (axis === 'h' ? { x: -p.x, y: p.y } : { x: p.x, y: -p.y })) }))
         const pen = penOf(s)
         return {
           ...s,

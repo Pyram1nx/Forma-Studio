@@ -228,7 +228,7 @@ export function finishShapeShifter(sources: Shape[], chosen: Contour[][], keepEx
     ...shape.meta,
     shifterOf: provenance,
     shifterSources: sources.map((s) =>
-      world(s).map((ct) => ({ closed: ct.closed, pts: ct.pts.map((p) => ({ x: p.x - shape.x, y: p.y - shape.y })) })),
+      world(s).map((ct) => ({ ...ct, pts: ct.pts.map((p) => ({ x: p.x - shape.x, y: p.y - shape.y })) })),
     ),
   }
   if (keepExisting && !editId) st.addShapes([shape])

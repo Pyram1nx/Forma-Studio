@@ -60,7 +60,7 @@ export function moveModifier(id: string, by: -1 | 1) {
 /** The shape with its stack made into real outlines: a plain path, no longer procedural. */
 export function applied(s: Shape): Shape {
   if (!s.modifiers?.length) return s
-  const contours = modifiedLocal(s).map((c) => ({ closed: c.closed, pts: c.pts.map((p) => ({ ...p })) }))
+  const contours = modifiedLocal(s).map((c) => ({ ...c, pts: c.pts.map((p) => ({ ...p })) }))
   // The geometry is already scaled, so only the rotation and position are left to the shape.
   const placed: Shape = { ...s, contours, sx: 1, sy: 1, kind: 'path', params: undefined, pen: undefined, modifiers: undefined }
   return recenter(placed)

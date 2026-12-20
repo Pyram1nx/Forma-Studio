@@ -6,7 +6,7 @@ import { MM_PER_IN } from '../model/types'
 import { fmtNum } from '../model/factory'
 import * as Ic from '../ui/icons'
 import { mirrorSlide, ScrubAdorn, scrubStep } from '../ui/scrub'
-import { world, worldD } from './geomCache'
+import { world, layerDs } from './geomCache'
 import { worldContours } from '../geometry/transform'
 import { anchorBBox, anchorPoint, ownAnchorPoint, parseLength, resizeSelection, rotateSelection, selectionBBox, type Anchor, type AnchorRef } from './ops'
 import { withParams } from './shapeFactory'
@@ -978,7 +978,9 @@ function ShapeThumb({ s }: { s: Shape }) {
       preserveAspectRatio="xMidYMid meet"
       aria-hidden="true"
     >
-      <path d={worldD(s)} fillRule="evenodd" />
+      {layerDs(s).map((d, i) => (
+        <path key={i} d={d} fillRule="evenodd" />
+      ))}
     </svg>
   )
 }

@@ -13,6 +13,7 @@ import { bboxOfContours, bboxValid, emptyBBox, toWorld, worldContours } from '..
 import { affineOf, composeAffine, mapPen, penOf, penToD } from '../geometry/pen'
 import { liveSource, sourceAttrs } from './svgSource'
 import { hasModifiers } from '../geometry/modifiers'
+import { joinLayers, layersOf } from '../geometry/layers'
 import { penBounds } from '../geometry/curves'
 
 export const SHAPER_NS = 'http://www.shapertools.com/namespaces/shaper'
@@ -38,7 +39,11 @@ const inches = (mm: number) => +(mm / 25.4).toFixed(5)
  * Guides are never offset.
  */
 export function exportContours(s: Shape, type: CutType): Contour[] {
-  const w = worldContours(s)
+  const all = worldContours(s)
+  return layersOf(all).length > 1 ? joinLayers(layersOf(all).map((l) => offsetCut(s, l, type))) : offsetCut(s, all, type)
+}
+
+function offsetCut(s: Shape, w: Contour[], type: CutType): Contour[] {
   const off = s.cut.offset
   if (!off || type === 'guide') return w
   const closed = w.filter((c) => c.closed)
@@ -103,33 +108,39 @@ export function exportSVG(doc: StudioDoc, only?: Shape[], { includeReference = f
 
   const pathEl = ({ s, type, allOpen, cs, pen, src }: (typeof items)[number]) => {
     const toDoc = (p: { x: number; y: number }) => ({ x: p.x - minX, y: p.y - minY })
+    // A layered shape goes out as one path per layer: in one path, the upper outline would be a hole.
+    const layers = pen || src ? [cs] : layersOf(cs)
     const st = STYLE[type]
     // The file's own paint while the shape is still cut the way that paint said; Shaper's colours otherwise.
     const ownPaint = src && src.cutType === type
     const fill = ownPaint && src.fill ? src.fill : st.fill
     const stroke = ownPaint && src.stroke ? src.stroke : st.stroke
     const tag = src ? src.tag : 'path'
-    const geometry = src
-      ? sourceAttrs(src, composeAffine(affineOf((p) => toDoc(toWorld(s, p))), src.m))
-      : [`d="${pen ? penToD(pen, (p) => toDoc(toWorld(s, p))) : contoursToD(cs.map((c) => ({ closed: c.closed, pts: c.pts.map(toDoc) })))}"`]
-    const attrs = [
-      `id="${esc(s.id)}"`,
-      ...geometry,
-      `fill="${esc(fill)}"`,
-      `stroke="${esc(stroke)}"`,
-      `stroke-width="0.1"`,
-      // Pocket holes and any other inner contours stay holes (an imported element keeps its own rule).
-      `fill-rule="${src?.fillRule === 'nonzero' ? 'nonzero' : 'evenodd'}"`,
-      `vector-effect="non-scaling-stroke"`,
-      `shaper:cutType="${type}"`,
-    ]
-    // Guides are not cut, so they carry no depth.
-    if (type !== 'guide' && s.cut.depth != null) attrs.push(`shaper:cutDepth="${inches(s.cut.depth)} in"`)
-    // A baked offset is already in the geometry; an imported element is written as it was, so its offset is stated.
-    attrs.push(`shaper:cutOffset="${src && type !== 'guide' ? inches(s.cut.offset) : 0}in"`)
-    if (s.cut.bitDia) attrs.push(`shaper:toolDia="${inches(s.cut.bitDia)}in"`)
-    attrs.push(`shaper:pathType="${allOpen ? 'open' : 'closed'}"`)
-    return `    <${tag} ${attrs.join(' ')}><title>${esc(s.name)}</title></${tag}>`
+    return layers
+      .map((layer, i) => {
+        const geometry = src
+          ? sourceAttrs(src, composeAffine(affineOf((p) => toDoc(toWorld(s, p))), src.m))
+          : [`d="${pen ? penToD(pen, (p) => toDoc(toWorld(s, p))) : contoursToD(layer.map((c) => ({ closed: c.closed, pts: c.pts.map(toDoc) })))}"`]
+        const attrs = [
+          `id="${esc(s.id)}${i ? `-${i + 1}` : ''}"`,
+          ...geometry,
+          `fill="${esc(fill)}"`,
+          `stroke="${esc(stroke)}"`,
+          `stroke-width="0.1"`,
+          // Pocket holes and any other inner contours stay holes (an imported element keeps its own rule).
+          `fill-rule="${src?.fillRule === 'nonzero' ? 'nonzero' : 'evenodd'}"`,
+          `vector-effect="non-scaling-stroke"`,
+          `shaper:cutType="${type}"`,
+        ]
+        // Guides are not cut, so they carry no depth.
+        if (type !== 'guide' && s.cut.depth != null) attrs.push(`shaper:cutDepth="${inches(s.cut.depth)} in"`)
+        // A baked offset is already in the geometry; an imported element is written as it was, so its offset is stated.
+        attrs.push(`shaper:cutOffset="${src && type !== 'guide' ? inches(s.cut.offset) : 0}in"`)
+        if (s.cut.bitDia) attrs.push(`shaper:toolDia="${inches(s.cut.bitDia)}in"`)
+        attrs.push(`shaper:pathType="${allOpen ? 'open' : 'closed'}"`)
+        return `    <${tag} ${attrs.join(' ')}><title>${esc(s.name)}</title></${tag}>`
+      })
+      .join('\n')
   }
 
   const body: string[] = []

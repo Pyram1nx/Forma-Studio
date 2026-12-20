@@ -3,6 +3,7 @@
 // frame after scale and before rotation, so distances are true mm and the result turns with the shape.
 import type { Contour, Modifier, ModifierType, Pt, Shape } from '../model/types'
 import { uid } from '../model/ids'
+import { joinLayers, layersOf } from './layers'
 import { boolean, offsetContours, unionNonZero } from './offset'
 
 export const MAX_COPIES = 100
@@ -28,9 +29,9 @@ export function createModifier(type: ModifierType, w: number, h: number): Modifi
     case 'radial':
       return { id, type, count: 6, radius: size * 1.5, start: -90, sweep: 360, rotate: true, merge: true }
     case 'mirror':
-      return { id, type, angle: 0, gap: Math.max(size * 0.25, 1), merge: true }
+      return { id, type, angles: [0], gap: 0, merge: true }
     case 'offset':
-      return { id, type, distance: 3.175, join: 'round', keep: true }
+      return { id, type, distance: 3.175, join: 'round', result: 'layered' }
   }
 }
 
@@ -73,7 +74,8 @@ const unit = (deg: number): Pt => {
 
 const copyCount = (n: number) => Math.max(1, Math.min(MAX_COPIES, Math.round(n) || 1))
 
-function applyOne(cs: Contour[], m: Modifier): Contour[] {
+/** A step that repeats the outlines. `all` is the whole shape, so every layer is placed alike. */
+function applyCopies(cs: Contour[], m: Exclude<Modifier, { type: 'offset' }>, all: Contour[]): Contour[] {
   if (!cs.length) return cs
   const points = cs.reduce((n, c) => n + c.pts.length, 0)
   switch (m.type) {
@@ -86,7 +88,7 @@ function applyOne(cs: Contour[], m: Modifier): Contour[] {
     case 'radial': {
       const n = copyCount(m.count)
       if (n * points > MAX_POINTS) return cs
-      const b = bounds(cs)
+      const b = bounds(all)
       const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }
       // A full turn leaves a gap before the first copy comes round again; an arc ends on its last one.
       const step = Math.abs(m.sweep) >= 360 ? m.sweep / n : m.sweep / Math.max(n - 1, 1)
@@ -104,27 +106,49 @@ function applyOne(cs: Contour[], m: Modifier): Contour[] {
       return combine(copies, m.merge)
     }
     case 'mirror': {
-      const d = unit(m.angle)
-      let edge = -Infinity
-      for (const c of cs) for (const p of c.pts) edge = Math.max(edge, p.x * d.x + p.y * d.y)
-      const line = edge + m.gap / 2
-      const copy = mapPts(cs, (p) => {
-        const k = 2 * (p.x * d.x + p.y * d.y - line)
-        return { x: p.x - k * d.x, y: p.y - k * d.y }
-      })
-      return combine([cs, copy], m.merge)
-    }
-    case 'offset': {
-      const out = offsetContours(cs, m.distance, m.join)
-      // Shrunk away to nothing: keep the shape, so it can still be seen and selected.
-      if (!out.length || !m.distance) return cs
-      return m.keep ? [...cs, ...out] : out
+      // Sides on the same axis each add one reflection of the shape; sides on the two axes also
+      // fill the corners between them, so Right + Down makes a 2 × 2 block.
+      const axes: ((p: Pt) => Pt)[][] = [[], []]
+      const first = unit(m.angles[0] ?? 0)
+      for (const angle of m.angles) {
+        const d = unit(angle)
+        let edge = -Infinity
+        for (const c of all) for (const p of c.pts) edge = Math.max(edge, p.x * d.x + p.y * d.y)
+        const line = edge + m.gap / 2
+        axes[Math.abs(d.x * first.x + d.y * first.y) > 0.5 ? 0 : 1].push((p) => {
+          const k = 2 * (p.x * d.x + p.y * d.y - line)
+          return { x: p.x - k * d.x, y: p.y - k * d.y }
+        })
+      }
+      const same = (p: Pt) => p
+      const copies = [same, ...axes[1]].flatMap((v) => [same, ...axes[0]].map((h) => (h === same && v === same ? cs : mapPts(cs, (p) => v(h(p))))))
+      if (copies.length * points > MAX_POINTS) return cs
+      return combine(copies, m.merge)
     }
   }
 }
 
+/** Offset works on the outermost layer when growing, and the innermost when shrinking. */
+function applyOffset(layers: Contour[][], m: Extract<Modifier, { type: 'offset' }>): Contour[][] {
+  const grow = m.distance > 0
+  const out = offsetContours(layers[grow ? 0 : layers.length - 1], m.distance, m.join)
+  // Shrunk away to nothing: keep the shape, so it can still be seen and selected.
+  if (!out.length || !m.distance) return layers
+  if (m.result === 'offset') return [out]
+  if (m.result === 'cutout') return [[...layers.flat(), ...out]]
+  // Layered: the smaller outline lies on top of the bigger one.
+  return grow ? [out, ...layers] : [...layers, out]
+}
+
 export function applyModifiers(contours: Contour[], modifiers: readonly Modifier[]): Contour[] {
-  return modifiers.reduce((cs, m) => (m.off ? cs : applyOne(cs, m)), contours)
+  const on = modifiers.filter((m) => !m.off)
+  if (!on.length) return contours
+  const layers = on.reduce((ls, m) => {
+    if (m.type === 'offset') return applyOffset(ls, m)
+    const all = ls.flat()
+    return ls.map((cs) => applyCopies(cs, m, all))
+  }, layersOf(contours))
+  return joinLayers(layers)
 }
 
 const cache = new WeakMap<Contour[], { mods: Modifier[]; sx: number; sy: number; out: Contour[] }>()
@@ -155,9 +179,12 @@ export function scaleModifiers(mods: Modifier[] | undefined, fx: number, fy: num
         return { ...m, start, sweep, radius: m.radius * Math.sqrt(Math.abs(fx * fy)) }
       }
       case 'mirror': {
-        const d = unit(m.angle)
-        const angle = (Math.atan2(flipY ? -d.y : d.y, flipX ? -d.x : d.x) * 180) / Math.PI
-        return { ...m, angle, gap: m.gap * Math.hypot(d.x * fx, d.y * fy) }
+        const angles = m.angles.map((a) => {
+          const d = unit(a)
+          return (Math.atan2(flipY ? -d.y : d.y, flipX ? -d.x : d.x) * 180) / Math.PI
+        })
+        const d = unit(m.angles[0] ?? 0)
+        return { ...m, angles, gap: m.gap * Math.hypot(d.x * fx, d.y * fy) }
       }
       case 'offset':
         return m
@@ -176,7 +203,7 @@ export function rotateModifiers(mods: Modifier[] | undefined, deg: number): Modi
       case 'radial':
         return { ...m, start: m.start + deg }
       case 'mirror':
-        return { ...m, angle: m.angle + deg }
+        return { ...m, angles: m.angles.map((a) => a + deg) }
       case 'offset':
         return m
     }
@@ -190,11 +217,21 @@ export function parseModifiers(raw: unknown): Modifier[] | undefined {
   for (const r of raw) {
     if (!r || typeof r !== 'object' || !MODIFIERS.some((m) => m.type === r.type)) continue
     const base = createModifier(r.type as ModifierType, 10, 10) as unknown as Record<string, unknown>
+    // Offsets saved with the old "Keep original" switch: on is now Layered, off is the offset alone.
+    if (r.type === 'offset' && (r as { keep?: unknown }).keep === false) base.result = 'offset'
     for (const [k, v] of Object.entries(base)) {
       const got = (r as Record<string, unknown>)[k]
-      if (typeof got === typeof v && (typeof got !== 'number' || Number.isFinite(got))) base[k] = got
+      if (!Array.isArray(v) && typeof got === typeof v && (typeof got !== 'number' || Number.isFinite(got))) base[k] = got
     }
     if (!['round', 'miter', 'square'].includes((base.join ?? 'round') as string)) base.join = 'round'
+    if (r.type === 'mirror') {
+      // Mirrors saved when there was one side to pick carry `angle`.
+      const { angles, angle } = r as { angles?: unknown; angle?: unknown }
+      const got = Array.isArray(angles) ? angles : [angle]
+      base.angles = got.filter((a): a is number => typeof a === 'number' && Number.isFinite(a)).slice(0, 4)
+      if (!Array.isArray(angles) && !(base.angles as number[]).length) base.angles = [0]
+    }
+    if (r.type === 'offset' && !['offset', 'cutout', 'layered'].includes(base.result as string)) base.result = 'layered'
     if ((r as { off?: unknown }).off === true) base.off = true
     out.push(base as unknown as Modifier)
   }

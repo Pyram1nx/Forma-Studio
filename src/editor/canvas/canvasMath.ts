@@ -2,7 +2,8 @@
 // No React or DOM imports, so everything here can be unit tested directly.
 import type { Contour, CutSettings } from '../../model/types'
 import type { BBox } from '../../geometry/transform'
-import { offsetContours, strokeOutline } from '../../geometry/offset'
+import { boolean, offsetContours, strokeOutline } from '../../geometry/offset'
+import { layersOf } from '../../geometry/layers'
 import { contoursToD } from '../../geometry/svgPath'
 
 export type CutGeomType = 'outside' | 'inside' | 'online' | 'pocket' | 'guide'
@@ -25,6 +26,14 @@ export interface CutGeometry {
  * Pocket: the centre path is the bit-edge inset, `swept` is the whole cleared area.
  */
 export function computeCutGeometry(world: Contour[], cut: CutSettings): CutGeometry {
+  const layers = layersOf(world)
+  if (layers.length > 1) {
+    // Each layer is cut like a shape of its own; what they clear is welded, so overlaps don't cancel.
+    const parts = layers.map((l) => computeCutGeometry(l, cut))
+    const centre = parts.flatMap((g) => g.centre)
+    const swept = parts.reduce<Contour[]>((acc, g) => boolean('union', acc, g.swept), [])
+    return { type: parts[0].type, centre, swept, centreD: contoursToD(centre), sweptD: contoursToD(swept) }
+  }
   const anyClosed = world.some((c) => c.closed)
   const type: CutGeomType = cut.type === 'guide' ? 'guide' : anyClosed ? cut.type : 'online'
   if (type === 'guide') return { type, centre: [], swept: [], centreD: '', sweptD: '' }

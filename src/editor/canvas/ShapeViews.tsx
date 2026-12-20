@@ -3,7 +3,7 @@
 // shapes whose flags actually changed.
 import { memo } from 'react'
 import type { Shape } from '../../model/types'
-import { world, worldD } from '../geomCache'
+import { layerDs, world, worldD } from '../geomCache'
 import { imageMatrix } from '../../features/refimage/refImage'
 import { depthLevel, REVIEW_SHADOW_DY, type CutGeometry } from './canvasMath'
 
@@ -24,7 +24,8 @@ export const DesignShape = memo(function DesignShape({ s, selected, hovered }: {
   // Stacked 3D slice layers would fill to an opaque block, so draw them as outlines.
   const outlineOnly = !closed || s.meta?.source === '3d'
   const cls = 'cv-shape' + (selected ? ' is-selected' : '') + (hovered ? ' is-hover' : '')
-  return <path d={worldD(s)} fillRule="evenodd" className={cls} fill={outlineOnly ? 'none' : undefined} vectorEffect="non-scaling-stroke" />
+  const paths = layerDs(s).map((d, i) => <path key={i} d={d} fillRule="evenodd" className={cls} fill={outlineOnly ? 'none' : undefined} vectorEffect="non-scaling-stroke" />)
+  return paths.length > 1 ? <g>{paths}</g> : paths[0]
 })
 
 /**
@@ -97,7 +98,9 @@ export const PlanShape = memo(function PlanShape({
       {band && !pocket && geom.centreD && (
         <path d={geom.centreD} className="pl-band" fill="none" strokeWidth={s.cut.bitDia} strokeLinecap="round" strokeLinejoin="round" />
       )}
-      <path d={worldD(s)} className="pl-base" fillRule="evenodd" vectorEffect="non-scaling-stroke" />
+      {layerDs(s).map((d, i) => (
+        <path key={i} d={d} className="pl-base" fillRule="evenodd" vectorEffect="non-scaling-stroke" />
+      ))}
       {band && !pocket && geom.centreD && (
         <path d={geom.centreD} className={'pl-cut' + (CUT_CLASS[t] ?? '')} fill="none" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
       )}

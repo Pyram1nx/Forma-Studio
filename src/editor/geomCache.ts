@@ -5,6 +5,7 @@ import { worldContours, bboxOfContours, toWorld, type BBox } from '../geometry/t
 import { contoursToD } from '../geometry/svgPath'
 import { penOf, penToD } from '../geometry/pen'
 import { hasModifiers } from '../geometry/modifiers'
+import { layersOf } from '../geometry/layers'
 import { computeCutGeometry, type CutGeometry } from './canvas/canvasMath'
 
 const worldCache = new WeakMap<Shape, Contour[]>()
@@ -39,6 +40,12 @@ export function worldD(s: Shape): string {
     dCache.set(s, d)
   }
   return d
+}
+
+/** One path per layer, bottom first; an ordinary shape has just the one. */
+export function layerDs(s: Shape): string[] {
+  const layers = layersOf(world(s))
+  return layers.length > 1 ? layers.map(contoursToD) : [worldD(s)]
 }
 
 /** Synchronous, cached tool-centre path and swept region for a shape. */

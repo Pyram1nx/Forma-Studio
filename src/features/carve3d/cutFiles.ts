@@ -105,7 +105,7 @@ function planShapes(plan: CarvePlan, block: Contour): { s: Omit<Shape, 'id'> & {
 }
 
 function svgFile(title: string, frame: { minX: number; minY: number; w: number; h: number }, block: Contour, items: ReturnType<typeof planShapes>): string {
-  const toDoc = (cs: Contour[]) => cs.map((c) => ({ closed: c.closed, pts: c.pts.map((p) => ({ x: p.x - frame.minX, y: p.y - frame.minY })) }))
+  const toDoc = (cs: Contour[]) => cs.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x - frame.minX, y: p.y - frame.minY })) }))
   const body: string[] = []
   body.push(
     `  <path id="block" d="${contoursToD(toDoc([block]))}" fill="none" stroke="${STYLE.guide.stroke}" stroke-width="0.1" vector-effect="non-scaling-stroke" shaper:cutType="guide" shaper:pathType="closed"><title>Block outline — line this up with the stock</title></path>`,

@@ -8,6 +8,8 @@ export interface Pt {
 }
 
 export interface Contour {
+  /** Place in a layered shape, bottom = 0 (geometry/layers). Absent on ordinary shapes. */
+  layer?: number
   pts: Pt[]
   closed: boolean
 }
@@ -97,6 +99,8 @@ export interface SvgSource {
 }
 
 export type ModifierType = 'array' | 'radial' | 'mirror' | 'offset'
+/** What an offset leaves: the new outline alone, the band between it and the original, or both stacked. */
+export type OffsetResult = 'offset' | 'cutout' | 'layered'
 
 /**
  * One step of a shape's procedural stack (geometry/modifiers). Lengths are mm and angles degrees,
@@ -109,9 +113,9 @@ export type Modifier = {
 } & (
   | { type: 'array'; count: number; dx: number; dy: number; merge: boolean }
   | { type: 'radial'; count: number; radius: number; start: number; sweep: number; rotate: boolean; merge: boolean }
-  /** `angle` is the side the reflected copy goes to (0 = right, 90 = below). */
-  | { type: 'mirror'; angle: number; gap: number; merge: boolean }
-  | { type: 'offset'; distance: number; join: 'round' | 'miter' | 'square'; keep: boolean }
+  /** `angles` are the sides reflected copies go to (0 = right, 90 = below), any number of them. */
+  | { type: 'mirror'; angles: number[]; gap: number; merge: boolean }
+  | { type: 'offset'; distance: number; join: 'round' | 'miter' | 'square'; result: OffsetResult }
 )
 
 export interface Shape {

@@ -433,7 +433,7 @@ export interface Evaluation {
 function transform(cs: Contour[], x: number, y: number, rot: number): Contour[] {
   const c = Math.cos(rot * DEG)
   const s = Math.sin(rot * DEG)
-  return cs.map((k) => ({ closed: k.closed, pts: k.pts.map((p) => ({ x: x + p.x * c - p.y * s, y: y + p.x * s + p.y * c })) }))
+  return cs.map((k) => ({ ...k, pts: k.pts.map((p) => ({ x: x + p.x * c - p.y * s, y: y + p.x * s + p.y * c })) }))
 }
 
 /** Outer boundaries only, or with islands kept when they are big enough to be worth leaving. */
@@ -687,7 +687,7 @@ export function placedDepth(e: PlacedEval, ev: Evaluation, sink: number): number
 
 // ---------- Export ----------
 
-const toCanvas = (cs: Contour[]): Contour[] => cs.map((c) => ({ closed: c.closed, pts: c.pts.map((p) => ({ x: p.x, y: -p.y })) }))
+const toCanvas = (cs: Contour[]): Contour[] => cs.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x, y: -p.y })) }))
 
 /** One cut of the insert as the cut file holds it, with what the layout alone would give it. */
 export interface InsertCut {

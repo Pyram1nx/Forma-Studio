@@ -6,6 +6,7 @@ import { mapPen, penOf, penToD } from '../geometry/pen'
 import { penBounds } from '../geometry/curves'
 import { bboxOfContours, bboxValid, emptyBBox, toWorld, worldContours } from '../geometry/transform'
 import { hasModifiers } from '../geometry/modifiers'
+import { layersOf } from '../geometry/layers'
 import { loadRecent } from './projectFile'
 
 const STROKE = '#2c65ff'
@@ -41,9 +42,10 @@ export function designThumb(id: string): string | null {
         d = penToD(world)
       } else d = contoursToD(cs)
       if (!d) continue
+      const ds = pen ? [d] : layersOf(cs).map(contoursToD)
       // Open paths have no inside to tint.
       const fill = cs.some((c) => c.closed) ? FILL : 'none'
-      paths.push(`<path d="${d}" fill="${fill}" fill-rule="evenodd"/>`)
+      for (const layer of ds) paths.push(`<path d="${layer}" fill="${fill}" fill-rule="evenodd"/>`)
     }
     if (!paths.length || !bboxValid(b)) return null
 

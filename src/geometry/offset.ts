@@ -1,5 +1,6 @@
 // Thin wrapper around Clipper (clipper-lib) for polygon offsetting and booleans.
 // Clipper works on integers, so mm coordinates are scaled by SCALE (1 unit = 1 µm).
+import { layersOf } from './layers'
 import ClipperLib from 'clipper-lib'
 import type { Contour, Pt } from '../model/types'
 
@@ -107,8 +108,19 @@ export function strokeOutline(contours: Contour[], width: number): Contour[] {
   }
 }
 
+function unite(paths: IntPath[]): IntPath[] {
+  const c = new ClipperLib.Clipper()
+  c.AddPaths(paths, ClipperLib.PolyType.ptSubject, true)
+  const out: IntPath[] = []
+  c.Execute(ClipperLib.ClipType.ctUnion, out, ClipperLib.PolyFillType.pftNonZero, ClipperLib.PolyFillType.pftNonZero)
+  return out
+}
+
 /** Union all closed contours using even-odd fill (so holes stay holes). */
 export function normalize(contours: Contour[], fill: 'evenodd' | 'nonzero' = 'evenodd'): IntPath[] {
+  // The layers of a layered shape are resolved one by one, then welded: overlaps stay solid.
+  const layers = layersOf(contours)
+  if (layers.length > 1) return unite(layers.flatMap((l) => normalize(l, fill)))
   const c = new ClipperLib.Clipper()
   c.AddPaths(closedPaths(contours), ClipperLib.PolyType.ptSubject, true)
   const out: IntPath[] = []
