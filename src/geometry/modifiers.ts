@@ -1,8 +1,9 @@
 // Procedural modifiers: a non-destructive stack on a shape. The shape's own contours stay as they
 // are; the stack is run over them whenever its world geometry is needed. It works in the shape's
 // frame after scale and before rotation, so distances are true mm and the result turns with the shape.
-import type { Contour, Modifier, ModifierType, Pt, Shape } from '../model/types'
+import type { Contour, CurveRef, Modifier, ModifierType, Pt, Shape } from '../model/types'
 import { uid } from '../model/ids'
+import { curveTrack, followCurve, spreadAlong } from './alongCurve'
 import { joinLayers, layersOf } from './layers'
 import { boolean, offsetContours, unionNonZero } from './offset'
 
@@ -11,10 +12,11 @@ export const MAX_COPIES = 100
 const MAX_POINTS = 200_000
 
 export const MODIFIERS: { type: ModifierType; label: string; hint: string }[] = [
-  { type: 'array', label: 'Array', hint: 'Repeat in a line' },
+  { type: 'array', label: 'Array', hint: 'Repeat in a line or along a curve' },
   { type: 'radial', label: 'Circular Array', hint: 'Repeat around a circle' },
   { type: 'mirror', label: 'Mirror', hint: 'Add a reflected copy' },
   { type: 'offset', label: 'Offset', hint: 'Grow or shrink the outline' },
+  { type: 'curve', label: 'Curve', hint: 'Make text follow a curve' },
 ]
 
 export const modifierLabel = (type: ModifierType) => MODIFIERS.find((m) => m.type === type)!.label
@@ -25,13 +27,15 @@ export function createModifier(type: ModifierType, w: number, h: number): Modifi
   const size = Math.max(w, h, 1)
   switch (type) {
     case 'array':
-      return { id, type, count: 3, dx: w + Math.max(size * 0.25, 1), dy: 0, merge: true }
+      return { id, type, count: 3, dx: w + Math.max(size * 0.25, 1), dy: 0, merge: true, along: 'line', rotate: true, rise: 0, shift: 0, flip: false }
     case 'radial':
       return { id, type, count: 6, radius: size * 1.5, start: -90, sweep: 360, rotate: true, merge: true }
     case 'mirror':
       return { id, type, angles: [0], gap: 0, merge: true }
     case 'offset':
       return { id, type, distance: 3.175, join: 'round', result: 'layered' }
+    case 'curve':
+      return { id, type, spacing: 0, align: 'center', seat: 'above', rise: 0, shift: 0, flip: false, bend: false, merge: true }
   }
 }
 
@@ -82,6 +86,11 @@ function applyCopies(cs: Contour[], m: Exclude<Modifier, { type: 'offset' }>, al
     case 'array': {
       const n = copyCount(m.count)
       if (n * points > MAX_POINTS) return cs
+      if (m.along === 'curve') {
+        // Until a curve is picked the shape stays as it is.
+        const track = m.curve && curveTrack(m.curve, m.flip)
+        return track ? combine(spreadAlong(cs, all, track, n, m), m.merge) : cs
+      }
       const copies = Array.from({ length: n }, (_, i) => (i ? mapPts(cs, (p) => ({ x: p.x + m.dx * i, y: p.y + m.dy * i })) : cs))
       return combine(copies, m.merge)
     }
@@ -125,6 +134,12 @@ function applyCopies(cs: Contour[], m: Exclude<Modifier, { type: 'offset' }>, al
       if (copies.length * points > MAX_POINTS) return cs
       return combine(copies, m.merge)
     }
+    case 'curve': {
+      const track = m.curve && curveTrack(m.curve, m.flip)
+      if (!track) return cs
+      const out = combine(followCurve(cs, all, track, m), m.merge)
+      return out.reduce((n, c) => n + c.pts.length, 0) > MAX_POINTS ? cs : out
+    }
   }
 }
 
@@ -163,6 +178,8 @@ export function modifiedLocal(s: Pick<Shape, 'contours' | 'modifiers' | 'sx' | '
   return out
 }
 
+const mapCurve = (curve: CurveRef | undefined, f: (p: Pt) => Pt): CurveRef | undefined => curve && { ...curve, pts: curve.pts.map(f) }
+
 /** The stack after the shape is resized or mirrored by (fx, fy): spacings scale with it, offsets don't. */
 export function scaleModifiers(mods: Modifier[] | undefined, fx: number, fy: number): Modifier[] | undefined {
   if (!mods?.length || (fx === 1 && fy === 1)) return mods
@@ -171,7 +188,12 @@ export function scaleModifiers(mods: Modifier[] | undefined, fx: number, fy: num
   return mods.map((m): Modifier => {
     switch (m.type) {
       case 'array':
-        return { ...m, dx: m.dx * fx, dy: m.dy * fy }
+      case 'curve': {
+        const k = Math.sqrt(Math.abs(fx * fy))
+        const curve = mapCurve(m.curve, (p) => ({ x: p.x * fx, y: p.y * fy }))
+        if (m.type === 'curve') return { ...m, curve, spacing: m.spacing * k, rise: m.rise * k, shift: m.shift * k }
+        return { ...m, curve, dx: m.dx * fx, dy: m.dy * fy, rise: m.rise * k, shift: m.shift * k }
+      }
       case 'radial': {
         let { start, sweep } = m
         if (flipX) [start, sweep] = [180 - start, -sweep]
@@ -199,7 +221,13 @@ export function rotateModifiers(mods: Modifier[] | undefined, deg: number): Modi
   return mods.map((m): Modifier => {
     switch (m.type) {
       case 'array':
-        return { ...m, dx: m.dx * r.x - m.dy * r.y, dy: m.dx * r.y + m.dy * r.x }
+      case 'curve': {
+        const turn = (p: Pt) => ({ x: p.x * r.x - p.y * r.y, y: p.x * r.y + p.y * r.x })
+        const curve = mapCurve(m.curve, turn)
+        if (m.type === 'curve') return { ...m, curve }
+        const d = turn({ x: m.dx, y: m.dy })
+        return { ...m, curve, dx: d.x, dy: d.y }
+      }
       case 'radial':
         return { ...m, start: m.start + deg }
       case 'mirror':
@@ -208,6 +236,13 @@ export function rotateModifiers(mods: Modifier[] | undefined, deg: number): Modi
         return m
     }
   })
+}
+
+function parseCurve(raw: unknown): CurveRef | undefined {
+  const c = raw as Partial<CurveRef> | null | undefined
+  if (!c || typeof c.id !== 'string' || !Array.isArray(c.pts)) return undefined
+  const pts = c.pts.filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map((p) => ({ x: p.x, y: p.y }))
+  return { id: c.id, pts, closed: c.closed === true }
 }
 
 /** Modifiers from untrusted JSON; unusable entries are dropped. */
@@ -232,6 +267,13 @@ export function parseModifiers(raw: unknown): Modifier[] | undefined {
       if (!Array.isArray(angles) && !(base.angles as number[]).length) base.angles = [0]
     }
     if (r.type === 'offset' && !['offset', 'cutout', 'layered'].includes(base.result as string)) base.result = 'layered'
+    if (r.type === 'array' && base.along !== 'curve') base.along = 'line'
+    if (r.type === 'curve' && !['start', 'center', 'end'].includes(base.align as string)) base.align = 'center'
+    if (r.type === 'curve' && !['above', 'middle', 'below'].includes(base.seat as string)) base.seat = 'above'
+    if (r.type === 'array' || r.type === 'curve') {
+      const curve = parseCurve((r as { curve?: unknown }).curve)
+      if (curve) base.curve = curve
+    }
     if ((r as { off?: unknown }).off === true) base.off = true
     out.push(base as unknown as Modifier)
   }

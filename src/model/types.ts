@@ -98,9 +98,20 @@ export interface SvgSource {
   cutType: CutType
 }
 
-export type ModifierType = 'array' | 'radial' | 'mirror' | 'offset'
+export type ModifierType = 'array' | 'radial' | 'mirror' | 'offset' | 'curve'
 /** What an offset leaves: the new outline alone, the band between it and the original, or both stacked. */
 export type OffsetResult = 'offset' | 'cutout' | 'layered'
+
+/**
+ * The curve a modifier follows. `pts` are in reading order (geometry/alongCurve), in the shape's own
+ * frame before its rotation; while the
+ * shape `id` exists they are kept in step with it (editor/curveLink), and stay as they are after.
+ */
+export interface CurveRef {
+  id: string
+  pts: Pt[]
+  closed: boolean
+}
 
 /**
  * One step of a shape's procedural stack (geometry/modifiers). Lengths are mm and angles degrees,
@@ -111,7 +122,33 @@ export type Modifier = {
   /** Switched off: kept in the stack but not applied. */
   off?: boolean
 } & (
-  | { type: 'array'; count: number; dx: number; dy: number; merge: boolean }
+  /** `along: 'curve'` spreads the copies over `curve` instead of stepping by dx, dy. */
+  | {
+      type: 'array'
+      count: number
+      dx: number
+      dy: number
+      merge: boolean
+      along: 'line' | 'curve'
+      curve?: CurveRef
+      rotate: boolean
+      rise: number
+      shift: number
+      flip: boolean
+    }
+  /** Each letter (or separate part) follows the curve. `rise` lifts them off it, `shift` slides them along. */
+  | {
+      type: 'curve'
+      curve?: CurveRef
+      spacing: number
+      align: 'start' | 'center' | 'end'
+      seat: 'above' | 'middle' | 'below'
+      rise: number
+      shift: number
+      flip: boolean
+      bend: boolean
+      merge: boolean
+    }
   | { type: 'radial'; count: number; radius: number; start: number; sweep: number; rotate: boolean; merge: boolean }
   /** `angles` are the sides reflected copies go to (0 = right, 90 = below), any number of them. */
   | { type: 'mirror'; angles: number[]; gap: number; merge: boolean }

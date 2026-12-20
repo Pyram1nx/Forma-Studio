@@ -1,6 +1,6 @@
 // The Modifiers popover: the Make Shape card, holding the modifiers to add and the selection's stack.
-import type { ReactNode } from 'react'
-import type { Modifier, ModifierType, Units } from '../model/types'
+import { useEffect, type ReactNode } from 'react'
+import type { CurveRef, Modifier, ModifierType, Units } from '../model/types'
 import { MODIFIERS, modifierLabel } from '../geometry/modifiers'
 import { useStore, withoutCheckpoint } from '../state/store'
 import * as Ic from '../ui/icons'
@@ -13,6 +13,7 @@ const ICONS: Record<ModifierType, (p: { size?: number }) => ReactNode> = {
   radial: Ic.IconRadialArray,
   mirror: Ic.IconMirrorH,
   offset: Ic.IconOffset,
+  curve: Ic.IconCurve,
 }
 
 const INSIDE = '.shape-creator, .hover-btn, .mode-switcher, .settings-pop, .numpad'
@@ -72,6 +73,26 @@ function Sides({ angles, onChange }: { angles: number[]; onChange: (angles: numb
   )
 }
 
+/** The shape being followed, with the button that picks it on the canvas. */
+function CurvePicker({ id, curve }: { id: string; curve?: CurveRef }) {
+  const picking = useStore((s) => s.curvePick === id)
+  const name = useStore((s) => s.doc.shapes.find((x) => x.id === curve?.id)?.name)
+  const label = picking ? 'Click a shape…' : curve ? (name ?? 'Detached curve') : 'Pick a curve'
+  return (
+    <Row label="Curve">
+      <button
+        type="button"
+        className="ss-btn ss-btn--sm modifier-card__pick"
+        aria-pressed={picking}
+        title="Click a line, path or shape on the canvas"
+        onClick={() => useStore.getState().setCurvePick(picking ? null : id)}
+      >
+        {label}
+      </button>
+    </Row>
+  )
+}
+
 function Fields({ m, units }: { m: Modifier; units: Units }) {
   const set = (patch: Partial<Modifier>, coalesced = false) => mut(coalesced, () => updateModifier(m.id, patch))
   const num = (label: string, key: string, value: number, kind: 'length' | 'angle' | 'count' = 'length') => (
@@ -84,9 +105,36 @@ function Fields({ m, units }: { m: Modifier; units: Units }) {
     case 'array':
       return (
         <>
+          <Choice label="Along" value={m.along} options={[['line', 'Line'], ['curve', 'Curve']]} onChange={(along) => set({ along })} />
+          {m.along === 'curve' && <CurvePicker id={m.id} curve={m.curve} />}
           {num('Count', 'count', m.count, 'count')}
-          {num('Step X', 'dx', m.dx)}
-          {num('Step Y', 'dy', m.dy)}
+          {m.along === 'curve' ? (
+            <>
+              {num('Raise', 'rise', m.rise)}
+              {num('Slide', 'shift', m.shift)}
+              <Toggle label="Turn copies" on={m.rotate} onChange={(rotate) => set({ rotate })} />
+              <Toggle label="Flip side" on={m.flip} onChange={(flip) => set({ flip })} />
+            </>
+          ) : (
+            <>
+              {num('Step X', 'dx', m.dx)}
+              {num('Step Y', 'dy', m.dy)}
+            </>
+          )}
+          {merge}
+        </>
+      )
+    case 'curve':
+      return (
+        <>
+          <CurvePicker id={m.id} curve={m.curve} />
+          {num('Spacing', 'spacing', m.spacing)}
+          <Choice label="Align" value={m.align} options={[['start', 'Start'], ['center', 'Center'], ['end', 'End']]} onChange={(align) => set({ align })} />
+          <Choice label="Sits" value={m.seat} options={[['above', 'Above'], ['middle', 'Middle'], ['below', 'Below']]} onChange={(seat) => set({ seat })} />
+          {num('Raise', 'rise', m.rise)}
+          {num('Slide', 'shift', m.shift)}
+          <Toggle label="Flip side" on={m.flip} onChange={(flip) => set({ flip })} />
+          <Toggle label="Bend letters" on={m.bend} onChange={(bend) => set({ bend })} />
           {merge}
         </>
       )
@@ -126,7 +174,19 @@ export function ModifiersPopover() {
   const shapes = useStore((s) => s.doc.shapes)
   const selection = useStore((s) => s.selection)
   const units = useStore((s) => s.doc.units)
-  useOutsideDismiss(popover === 'modifiers' && mode === 'design', INSIDE)
+  const picking = useStore((s) => s.curvePick !== null)
+  // While a curve is being picked, the click on the canvas must not close the card.
+  useOutsideDismiss(popover === 'modifiers' && mode === 'design' && !picking, INSIDE)
+  useEffect(() => {
+    if (!picking) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      useStore.getState().setCurvePick(null)
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [picking])
   if (popover !== 'modifiers' || mode !== 'design') return null
   const targets = modifiableShapes(shapes, selection)
   // With several objects selected the first one's stack is shown; edits reach the modifiers they share.

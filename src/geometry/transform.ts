@@ -110,6 +110,9 @@ const PARAMETRIC_KINDS = new Set(['circle', 'ellipse', 'rect', 'polygon', 'trian
  * rotation or the non-uniform scale that was just applied to the geometry.
  */
 export function bake(s: Shape): Shape {
+  // Letters laid on a curve take their angle from it, so the shape's rotation is dropped rather than
+  // baked: that would tilt the letters before they are laid out.
+  if (s.rotation && s.modifiers?.some((m) => m.type === 'curve' && !m.off && m.curve?.id)) s = { ...s, rotation: 0 }
   // The stack is not baked: it stays live, turned to match.
   const cs = baseContours(s)
   const b = bboxOfContours(cs)

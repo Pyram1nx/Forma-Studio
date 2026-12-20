@@ -4,6 +4,7 @@ import { boxJointKind } from '../geometry/boxJoints'
 import { createModifier, modifiedLocal } from '../geometry/modifiers'
 import { bboxOfContours, recenter } from '../geometry/transform'
 import { editableIds, useStore } from '../state/store'
+import { follows } from './curveLink'
 
 /** Reference images have no outline to modify, and box joints are laid out by their own settings. */
 export const canModify = (s: Shape) =>
@@ -39,6 +40,20 @@ export function addModifier(type: ModifierType) {
 
 export function updateModifier(id: string, patch: Partial<Modifier>) {
   edit((mods) => mods.map((m) => (m.id === id ? ({ ...m, ...patch } as Modifier) : m)))
+}
+
+/** The shape clicked while a modifier was waiting for its curve. */
+export function pickCurve(sourceId: string) {
+  const st = useStore.getState()
+  const id = st.curvePick
+  if (!id) return
+  if (targets().some((s) => s.id === sourceId || follows(st.doc.shapes, sourceId, s.id))) {
+    st.showToast('That shape already follows this one')
+    return
+  }
+  st.setCurvePick(null)
+  // The outline itself is filled in from the picked shape (editor/curveLink).
+  updateModifier(id, { curve: { id: sourceId, pts: [], closed: false } })
 }
 
 export function removeModifier(id: string) {

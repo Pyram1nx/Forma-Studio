@@ -1398,7 +1398,7 @@ kbd {
 }
 .modifier-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 8px;
   margin: 8px 0 20px;
 }
@@ -1465,6 +1465,13 @@ kbd {
 }
 .modifier-card__row .ss-seg button {
   flex: 1;
+}
+.modifier-card__pick {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Full-screen modes (ShapeShifter, Offset) */

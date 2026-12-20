@@ -5,6 +5,7 @@ import type { DocHandle } from '../io/projectFile'
 import { mapCurves, penOf } from '../geometry/pen'
 import { bake, bboxCenter, bboxH, bboxValid, bboxW, shapesBBox, type BBox } from '../geometry/transform'
 import { scaleModifiers } from '../geometry/modifiers'
+import { relinkCurves, syncCurves } from '../editor/curveLink'
 import { getPrefs, newDocSettings } from './prefs'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../storage/space'
 import { registerScrubSnapshot } from './scrubRestore'
@@ -203,6 +204,8 @@ interface State {
   tool: Tool
   /** Shape Anchor mode: the canvas shows the selection's nine anchor points until one is picked. */
   anchorPicking: boolean
+  /** The modifier waiting for a click on the shape it should follow. */
+  curvePick: string | null
   /** The pen path whose nodes are being edited on the canvas (double-click a pen path), if any. */
   penEditId: string | null
   /** The points picked in the Edit Points editor (contour and node index). */
@@ -289,6 +292,7 @@ interface State {
   setMode: (m: Mode) => void
   setTool: (t: Tool) => void
   setAnchorPicking: (on: boolean) => void
+  setCurvePick: (modifierId: string | null) => void
   setPenEdit: (id: string | null) => void
   setPlanHighlight: (id: string | null) => void
   setView: (v: Partial<View>) => void
@@ -360,6 +364,7 @@ export const useStore = create<State>((set, get) => {
     mode: 'design',
     tool: 'select',
     anchorPicking: false,
+    curvePick: null,
     penEditId: null,
     penPicked: [],
     planHighlight: null,
@@ -569,6 +574,7 @@ export const useStore = create<State>((set, get) => {
         if (s.groupId) c.groupId = groupMap.get(s.groupId)
         return c
       })
+      relinkCurves(sel, copies)
       commitDoc({ ...doc, shapes: [...doc.shapes, ...copies], groups: [...doc.groups, ...newGroups] })
       set({ selection: copies.map((s) => s.id) })
     },
@@ -742,10 +748,11 @@ export const useStore = create<State>((set, get) => {
       }
       // References exist only in Design: they are hidden in Plan and Review, so they leave the selection.
       if (mode !== 'design') next = next.filter((id) => !doc.shapes.find((s) => s.id === id)?.locked)
-      set({ mode, selection: next, tool: 'select', popover: null, anchorPicking: false, penEditId: null })
+      set({ mode, selection: next, tool: 'select', popover: null, anchorPicking: false, curvePick: null, penEditId: null })
     },
-    setTool: (tool) => set({ tool, popover: null, penEditId: null }),
+    setTool: (tool) => set({ tool, popover: null, curvePick: null, penEditId: null }),
     setAnchorPicking: (anchorPicking) => set({ anchorPicking }),
+    setCurvePick: (curvePick) => set({ curvePick }),
     setPenEdit: (penEditId) => set({ penEditId }),
     setPlanHighlight: (planHighlight) => set({ planHighlight }),
     setView: (v) => set({ view: { ...get().view, ...v } }),
@@ -777,8 +784,8 @@ export const useStore = create<State>((set, get) => {
     },
     zoomIn: () => get().zoomBy(1.25),
     zoomOut: () => get().zoomBy(0.8),
-    openDialog: (dialog) => set({ dialog, popover: null, menuOpen: false }),
-    setPopover: (popover) => set({ popover }),
+    openDialog: (dialog) => set({ dialog, popover: null, curvePick: null, menuOpen: false }),
+    setPopover: (popover) => set({ popover, curvePick: null }),
     enterShapeShifter: () => {
       const sel = editableIds(get().selection)
       // A lone result of an earlier merge re-opens ShapeShifter on its surviving sources,
@@ -829,6 +836,13 @@ export const useStore = create<State>((set, get) => {
       toastTimer = setTimeout(() => set({ toast: null, toastInfo: null }), opts?.ms ?? 2600)
     },
   }
+})
+
+// Whatever changes the shapes, the curves that modifiers follow are brought up to date with them.
+useStore.subscribe((state, prev) => {
+  if (state.doc.shapes === prev.doc.shapes) return
+  const shapes = syncCurves(state.doc.shapes)
+  if (shapes !== state.doc.shapes) useStore.setState({ doc: { ...state.doc, shapes } })
 })
 
 export const selectedShapes = (s: { doc: StudioDoc; selection: string[] }) => {

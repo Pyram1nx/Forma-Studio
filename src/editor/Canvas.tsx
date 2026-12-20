@@ -4,6 +4,7 @@ import { activeOrigin, useStore } from '../state/store'
 import { requestCut, subscribeCut, wbbox, world } from './geomCache'
 import { bake, bboxValid, distToContours, emptyBBox, pointInContours, type BBox } from '../geometry/transform'
 import { scaleModifiers } from '../geometry/modifiers'
+import { pickCurve } from './modifierOps'
 import { anchorBBox, anchorPoint, ownAnchorPoint } from './ops'
 import { gridShown, gridSizeMm, gridSnaps, labelsShown } from './grid'
 import { GRID_SNAP_PX, OBJECT_SNAP_PX, alignLines, guideFor, orthoDelta, snapAxis, snapKindsOn, snapPoint, penTarget } from './snapTargets'
@@ -241,6 +242,7 @@ export default function Canvas() {
   const planHighlight = useStore((s) => s.planHighlight)
   const viewport = useStore((s) => s.viewport)
   const anchorPicking = useStore((s) => s.anchorPicking)
+  const curvePicking = useStore((s) => s.curvePick !== null)
 
   const [drag, setDrag] = useState<Drag | null>(null)
   const dragRef = useRef<Drag | null>(null)
@@ -359,11 +361,12 @@ export default function Canvas() {
   // Double-click on a pen path opens its node editor (shared with the panel's Edit Points button).
   const enterPenEdit = openPenEdit
 
-  const hitTest = (p: Pt): Shape | null => {
+  const hitTest = (p: Pt, skip?: (s: Shape) => boolean): Shape | null => {
     if (mode === 'review') return null // review shapes are display-only
     const tol = 6 / useStore.getState().view.zoom
     for (let i = visible.length - 1; i >= 0; i--) {
       const s = visible[i]
+      if (skip?.(s)) continue
       const b = wbbox(s)
       if (p.x < b.minX - tol || p.x > b.maxX + tol || p.y < b.minY - tol || p.y > b.maxY + tol) continue
       const w = world(s)
@@ -558,7 +561,13 @@ export default function Canvas() {
   // ---------- pointer handlers ----------
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     const st = useStore.getState()
-    if (st.popover) st.setPopover(null)
+    if (st.curvePick && e.button === 0 && !spaceDown) {
+      // Picking the curve a modifier follows: the click chooses it and leaves the selection alone.
+      const hit = hitTest(toWorld(e.clientX, e.clientY), (s) => s.kind === 'image' || st.selection.includes(s.id))
+      if (hit) pickCurve(hit.id)
+      return
+    }
+    if (st.popover && !st.curvePick) st.setPopover(null)
     if (st.anchorPicking) {
       // Shape Anchor mode: any click picks the origin for the selection (no pan, no selection change).
       const joint = boxJointForSelection(st.doc, st.selection)
@@ -1195,7 +1204,9 @@ export default function Canvas() {
         )
       })
 
-  const cursorStyle = anchorPicking
+  const cursorStyle = curvePicking
+    ? 'crosshair'
+    : anchorPicking
     ? 'default'
     : drag?.kind === 'pan' || spaceDown
       ? drag

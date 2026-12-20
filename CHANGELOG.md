@@ -4,6 +4,11 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Curve** modifier: make text follow a line, path, circle or any other shape. Pick the curve on the
+  canvas, then set letter **Spacing**, **Align**, whether it sits **Above**, in the **Middle** or
+  **Below** the curve, **Raise**, **Slide**, **Flip side** and **Bend letters**. The text stays linked
+  to the curve. **Array** can now go **Along** a curve too, spreading its copies evenly over it.
+
 - **Drag to change numbers**: drag a number field's units (in, mm, º) left or right to slide its
   value. Hold **Shift** at any point in the drag for finer steps, keep going past the edge of the
   screen with a mouse, or right-click while dragging to put the old value back. Sliding a shape's
