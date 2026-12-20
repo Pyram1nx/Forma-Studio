@@ -40,9 +40,9 @@ export interface CutFilesOptions {
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 const n4 = (v: number) => +v.toFixed(4)
-const inches = (mm: number) => +(mm / 25.4).toFixed(5)
+export const inches = (mm: number) => +(mm / 25.4).toFixed(5)
 /** Safe in file names on every OS: 1/4" → 1-4in. */
-const safe = (s: string) =>
+export const safe = (s: string) =>
   s
     .replace(/"/g, 'in')
     .replace(/[\\/:*?<>|]+/g, '-')
@@ -104,12 +104,30 @@ function planShapes(plan: CarvePlan, block: Contour): { s: Omit<Shape, 'id'> & {
     .filter((x) => x.cs.length)
 }
 
-function svgFile(title: string, frame: { minX: number; minY: number; w: number; h: number }, block: Contour, items: ReturnType<typeof planShapes>): string {
+/** One path of a cut file: its name, its cut settings and its contours (design space, y down). */
+export interface CutFileItem {
+  s: { name: string; cut: { type: Shape['cut']['type']; depth: number | null; offset: number; bitDia: number } }
+  cs: Contour[]
+}
+
+/** A cut file: the block outline (blue guide) and the cuts, every one in the shared frame. */
+export function svgFile(title: string, frame: { minX: number; minY: number; w: number; h: number }, block: Contour, items: CutFileItem[], anchor?: { x: number; y: number }): string {
   const toDoc = (cs: Contour[]) => cs.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x - frame.minX, y: p.y - frame.minY })) }))
   const body: string[] = []
   body.push(
     `  <path id="block" d="${contoursToD(toDoc([block]))}" fill="none" stroke="${STYLE.guide.stroke}" stroke-width="0.1" vector-effect="non-scaling-stroke" shaper:cutType="guide" shaper:pathType="closed"><title>Block outline — line this up with the stock</title></path>`,
   )
+  if (anchor) {
+    // The anchor: a cross on the workpiece's bottom-left corner (design space is y-down).
+    const r = Math.max(2, Math.min(6, Math.min(frame.w, frame.h) / 20))
+    const cross: Contour[] = [
+      { closed: false, pts: [{ x: anchor.x - r, y: anchor.y }, { x: anchor.x + r, y: anchor.y }] },
+      { closed: false, pts: [{ x: anchor.x, y: anchor.y - r }, { x: anchor.x, y: anchor.y + r }] },
+    ]
+    body.push(
+      `  <path id="anchor" d="${contoursToD(toDoc(cross))}" fill="none" stroke="${STYLE.guide.stroke}" stroke-width="0.1" vector-effect="non-scaling-stroke" shaper:cutType="guide" shaper:pathType="open"><title>Anchor — bottom-left corner of the workpiece</title></path>`,
+    )
+  }
   items.forEach(({ s, cs }, i) => {
     const allOpen = cs.every((c) => !c.closed)
     const type = allOpen && s.cut.type !== 'guide' ? 'online' : s.cut.type
@@ -125,7 +143,7 @@ function svgFile(title: string, frame: { minX: number; minY: number; w: number; 
       `shaper:cutType="${type}"`,
     ]
     if (type !== 'guide' && s.cut.depth != null) attrs.push(`shaper:cutDepth="${inches(s.cut.depth)} in"`)
-    attrs.push(`shaper:cutOffset="0in"`)
+    attrs.push(`shaper:cutOffset="${inches(s.cut.offset)}in"`)
     if (s.cut.bitDia) attrs.push(`shaper:toolDia="${inches(s.cut.bitDia)}in"`)
     attrs.push(`shaper:pathType="${allOpen ? 'open' : 'closed'}"`)
     body.push(`  <path ${attrs.join(' ')}><title>${esc(s.name)}</title></path>`)

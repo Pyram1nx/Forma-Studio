@@ -555,3 +555,5 @@ button.dt-card {
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   }
 }
+
+.jt-export { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 14px; }

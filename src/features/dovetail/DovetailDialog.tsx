@@ -8,7 +8,9 @@ import { NumField, StepperParam } from '../../editor/Panels'
 import { useScrubRestore } from '../../state/scrubRestore'
 import { BITS, DEFAULT_BIT_ID } from '../carve3d/bits'
 import BitPhoto from '../bitlibrary/BitPhoto'
+import { saveCutFiles } from '../carve3d/saveCutFiles'
 import JointViewer from './JointViewer'
+import { buildJointCutFiles } from './cutFiles'
 import { autoTails, DEFAULT_PRESET, DOVETAIL_PRESETS, dovetailLayout, DEFAULT_GLUE_GAP, maxTails, type DovetailBit, type DovetailParams } from './dovetail'
 import {
   angleToSlope,
@@ -1006,6 +1008,22 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
       </div>
     ) : null
 
+  const [exportMsg, setExportMsg] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  async function exportFiles() {
+    setExporting(true)
+    setExportMsg(null)
+    try {
+      const files = buildJointCutFiles(model, { baseName: `${info.name} joint`, units })
+      const where = await saveCutFiles(files, `${info.name} joint`)
+      setExportMsg(`${files.length - 1} cut files and the cut sheet saved to ${where}`)
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setExportMsg(`Export failed: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const steps: GuideStep[] = STEP_ORDER.flatMap((id): GuideStep[] => {
     if (id === 'joint')
       return [
@@ -1048,7 +1066,8 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
           title: 'Cut it',
           lead: 'Your joint is planned. Follow these steps at the machine; click a layout under the 3D view to see it larger.',
           body: (
-            <ol className="jt-cutsteps" aria-label="Cut card">
+            <>
+              <ol className="jt-cutsteps" aria-label="Cut card">
                 {model.steps.map((s, i) => (
                   <li key={i} className={`jt-cutstep jt-cutstep--${s.board}`}>
                     <span className="jt-cutstep__title">{s.title}</span>
@@ -1056,7 +1075,20 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
                     <span className="jt-cutstep__text">{s.text}</span>
                   </li>
                 ))}
-            </ol>
+              </ol>
+              <div className="jt-export">
+                <button
+                  type="button"
+                  className="ss-btn ss-btn--primary"
+                  disabled={!model.ok || exporting}
+                  title="One SVG per board and bit, numbered in cut order, plus a cut sheet. Each carries its cut types and depths, and every file of a board shares the board's frame, so they line up with the workpiece at the origin."
+                  onClick={() => void exportFiles()}
+                >
+                  {exporting ? 'Saving…' : 'Export cut files'}
+                </button>
+                {exportMsg && <span className={exportMsg.startsWith('Export failed') ? 'c3d-error' : 'ss-muted c3d-note'}>{exportMsg}</span>}
+              </div>
+            </>
           ),
         },
       ]
