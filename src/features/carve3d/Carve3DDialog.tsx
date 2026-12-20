@@ -65,7 +65,7 @@ export interface Carve3DDialogProps {
   onUnitsChange?: (u: Units) => void
 }
 
-export default function Carve3DDialog({ units, onClose, onImport }: Carve3DDialogProps) {
+export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport }: Carve3DDialogProps) {
   // ---- model -------------------------------------------------------------
   /** The model's file name (inside a zip: the model's own name). */
   const [file, setFile] = useState<{ name: string } | null>(null)
@@ -695,6 +695,15 @@ export default function Carve3DDialog({ units, onClose, onImport }: Carve3DDialo
       {(loading || computing || carving || partBusy) && <LoadingDomino withOverlay passThrough />}
       <div className="ss-dialog__header">
         <h1 className="ss-dialog__title">3D Carve</h1>
+        {onUnitsChange && (
+          <div className="ss-seg ss-seg--units c3d-units" role="group" aria-label="Units">
+            {(['in', 'mm'] as const).map((u) => (
+              <button key={u} type="button" aria-pressed={units === u} className={units === u ? 'is-active' : ''} onClick={() => onUnitsChange(u)}>
+                {u}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="ss-dialog__body">

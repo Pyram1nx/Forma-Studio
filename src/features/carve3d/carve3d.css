@@ -961,3 +961,11 @@
 .c3d-bridged__bridge.is-drag .c3d-bridged__handle {
   cursor: grabbing;
 }
+
+/* in / mm switch, top right of the dialog header. */
+.c3d-units {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+}
