@@ -19,6 +19,15 @@ export const IMPORT_ACCEPT = '.svg,image/svg+xml,.forma,.formastudio,.shaperstud
 
 const st = useStore.getState
 
+export const IMPORT_MAX_MB = 20
+
+/** Says so, and returns true, when a file is over the size the Import pop-up takes. */
+export function tooLarge(file: File): boolean {
+  if (file.size <= IMPORT_MAX_MB * 1024 * 1024) return false
+  st().showToast(`${file.name} is over ${IMPORT_MAX_MB}MB`)
+  return true
+}
+
 async function importSvgShapes(file: File) {
   try {
     const payload = await importSVGFile(file)
@@ -60,12 +69,13 @@ export async function importFile(file: File, dropped?: { at: Pt }) {
   }
 }
 
-/** The File Import button. */
+/** Select File in the Import pop-up. */
 export async function pickAndImport() {
   // The picker takes focus and gives no outside pointer-down, so close the popover first.
   st().setPopover(null)
   try {
-    await importFile(await pickFile(IMPORT_ACCEPT))
+    const file = await pickFile(IMPORT_ACCEPT)
+    if (!tooLarge(file)) await importFile(file)
   } catch (e) {
     if ((e as Error).message !== 'No file') st().showToast('Import failed: ' + (e as Error).message)
   }
@@ -93,6 +103,8 @@ const covered = () => !!st().dialog || !!st().unsavedAsk
 export function FileDropLayer() {
   const [over, setOver] = useState(false)
   const depth = useRef(0)
+  // The Import pop-up has its own drop zone, which the highlight would cover.
+  const importOpen = useStore((s) => s.popover === 'import')
   useEffect(() => {
     const enter = (e: DragEvent) => {
       if (!hasFiles(e)) return
@@ -137,7 +149,7 @@ export function FileDropLayer() {
   }, [])
   return (
     <>
-      {over && (
+      {over && !importOpen && (
         <div className="file-drop" aria-hidden="true">
           <div className="file-drop__card">
             Drop to import

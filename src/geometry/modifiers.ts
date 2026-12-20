@@ -1,0 +1,202 @@
+// Procedural modifiers: a non-destructive stack on a shape. The shape's own contours stay as they
+// are; the stack is run over them whenever its world geometry is needed. It works in the shape's
+// frame after scale and before rotation, so distances are true mm and the result turns with the shape.
+import type { Contour, Modifier, ModifierType, Pt, Shape } from '../model/types'
+import { uid } from '../model/ids'
+import { boolean, offsetContours, unionNonZero } from './offset'
+
+export const MAX_COPIES = 100
+/** Stacked arrays multiply: a step that would pass this many points is left out. */
+const MAX_POINTS = 200_000
+
+export const MODIFIERS: { type: ModifierType; label: string; hint: string }[] = [
+  { type: 'array', label: 'Array', hint: 'Repeat in a line' },
+  { type: 'radial', label: 'Circular Array', hint: 'Repeat around a circle' },
+  { type: 'mirror', label: 'Mirror', hint: 'Add a reflected copy' },
+  { type: 'offset', label: 'Offset', hint: 'Grow or shrink the outline' },
+]
+
+export const modifierLabel = (type: ModifierType) => MODIFIERS.find((m) => m.type === type)!.label
+
+/** A new modifier sized to suit a shape `w` × `h` mm, so its effect is visible at once. */
+export function createModifier(type: ModifierType, w: number, h: number): Modifier {
+  const id = uid('m')
+  const size = Math.max(w, h, 1)
+  switch (type) {
+    case 'array':
+      return { id, type, count: 3, dx: w + Math.max(size * 0.25, 1), dy: 0, merge: true }
+    case 'radial':
+      return { id, type, count: 6, radius: size * 1.5, start: -90, sweep: 360, rotate: true, merge: true }
+    case 'mirror':
+      return { id, type, angle: 0, gap: Math.max(size * 0.25, 1), merge: true }
+    case 'offset':
+      return { id, type, distance: 3.175, join: 'round', keep: true }
+  }
+}
+
+export const hasModifiers = (s: Pick<Shape, 'modifiers'>): boolean => !!s.modifiers?.some((m) => !m.off)
+
+const bounds = (cs: Contour[]) => {
+  const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+  for (const c of cs)
+    for (const p of c.pts) {
+      b.minX = Math.min(b.minX, p.x)
+      b.minY = Math.min(b.minY, p.y)
+      b.maxX = Math.max(b.maxX, p.x)
+      b.maxY = Math.max(b.maxY, p.y)
+    }
+  return b
+}
+
+const mapPts = (cs: Contour[], f: (p: Pt) => Pt): Contour[] => cs.map((c) => ({ closed: c.closed, pts: c.pts.map(f) }))
+
+/** Join copies into one set of contours, welding closed outlines where copies overlap. */
+function combine(copies: Contour[][], merge: boolean): Contour[] {
+  const all = copies.flat()
+  if (!merge) return all
+  const boxes = copies.map(bounds)
+  const overlap = boxes.some((a, i) =>
+    boxes.some((b, j) => j > i && a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY),
+  )
+  if (!overlap) return all
+  // Each copy is resolved on its own first (holes stay holes), then the copies are welded together.
+  const closed = copies.flatMap((cs) => boolean('union', cs.filter((c) => c.closed), []))
+  return [...unionNonZero(closed), ...all.filter((c) => !c.closed)]
+}
+
+const unit = (deg: number): Pt => {
+  const a = (deg * Math.PI) / 180
+  // Snap the right angles, so copies along an axis don't pick up 1e-15 noise.
+  const snap = (v: number) => (Math.abs(v) < 1e-12 ? 0 : v)
+  return { x: snap(Math.cos(a)), y: snap(Math.sin(a)) }
+}
+
+const copyCount = (n: number) => Math.max(1, Math.min(MAX_COPIES, Math.round(n) || 1))
+
+function applyOne(cs: Contour[], m: Modifier): Contour[] {
+  if (!cs.length) return cs
+  const points = cs.reduce((n, c) => n + c.pts.length, 0)
+  switch (m.type) {
+    case 'array': {
+      const n = copyCount(m.count)
+      if (n * points > MAX_POINTS) return cs
+      const copies = Array.from({ length: n }, (_, i) => (i ? mapPts(cs, (p) => ({ x: p.x + m.dx * i, y: p.y + m.dy * i })) : cs))
+      return combine(copies, m.merge)
+    }
+    case 'radial': {
+      const n = copyCount(m.count)
+      if (n * points > MAX_POINTS) return cs
+      const b = bounds(cs)
+      const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }
+      // A full turn leaves a gap before the first copy comes round again; an arc ends on its last one.
+      const step = Math.abs(m.sweep) >= 360 ? m.sweep / n : m.sweep / Math.max(n - 1, 1)
+      const u0 = unit(m.start)
+      const copies = Array.from({ length: n }, (_, i) => {
+        if (!i) return cs
+        const u = unit(m.start + step * i)
+        const t = m.rotate ? unit(step * i) : { x: 1, y: 0 }
+        return mapPts(cs, (p) => {
+          const x = p.x - c.x
+          const y = p.y - c.y
+          return { x: c.x + x * t.x - y * t.y + m.radius * (u.x - u0.x), y: c.y + x * t.y + y * t.x + m.radius * (u.y - u0.y) }
+        })
+      })
+      return combine(copies, m.merge)
+    }
+    case 'mirror': {
+      const d = unit(m.angle)
+      let edge = -Infinity
+      for (const c of cs) for (const p of c.pts) edge = Math.max(edge, p.x * d.x + p.y * d.y)
+      const line = edge + m.gap / 2
+      const copy = mapPts(cs, (p) => {
+        const k = 2 * (p.x * d.x + p.y * d.y - line)
+        return { x: p.x - k * d.x, y: p.y - k * d.y }
+      })
+      return combine([cs, copy], m.merge)
+    }
+    case 'offset': {
+      const out = offsetContours(cs, m.distance, m.join)
+      // Shrunk away to nothing: keep the shape, so it can still be seen and selected.
+      if (!out.length || !m.distance) return cs
+      return m.keep ? [...cs, ...out] : out
+    }
+  }
+}
+
+export function applyModifiers(contours: Contour[], modifiers: readonly Modifier[]): Contour[] {
+  return modifiers.reduce((cs, m) => (m.off ? cs : applyOne(cs, m)), contours)
+}
+
+const cache = new WeakMap<Contour[], { mods: Modifier[]; sx: number; sy: number; out: Contour[] }>()
+
+/** The shape's scaled geometry with its stack applied: not yet rotated or placed. Cached, so moving is cheap. */
+export function modifiedLocal(s: Pick<Shape, 'contours' | 'modifiers' | 'sx' | 'sy'>): Contour[] {
+  const mods = s.modifiers ?? []
+  const hit = cache.get(s.contours)
+  if (hit && hit.mods === mods && hit.sx === s.sx && hit.sy === s.sy) return hit.out
+  const out = applyModifiers(mapPts(s.contours, (p) => ({ x: p.x * s.sx, y: p.y * s.sy })), mods)
+  cache.set(s.contours, { mods, sx: s.sx, sy: s.sy, out })
+  return out
+}
+
+/** The stack after the shape is resized or mirrored by (fx, fy): spacings scale with it, offsets don't. */
+export function scaleModifiers(mods: Modifier[] | undefined, fx: number, fy: number): Modifier[] | undefined {
+  if (!mods?.length || (fx === 1 && fy === 1)) return mods
+  const flipX = fx < 0
+  const flipY = fy < 0
+  return mods.map((m): Modifier => {
+    switch (m.type) {
+      case 'array':
+        return { ...m, dx: m.dx * fx, dy: m.dy * fy }
+      case 'radial': {
+        let { start, sweep } = m
+        if (flipX) [start, sweep] = [180 - start, -sweep]
+        if (flipY) [start, sweep] = [-start, -sweep]
+        return { ...m, start, sweep, radius: m.radius * Math.sqrt(Math.abs(fx * fy)) }
+      }
+      case 'mirror': {
+        const d = unit(m.angle)
+        const angle = (Math.atan2(flipY ? -d.y : d.y, flipX ? -d.x : d.x) * 180) / Math.PI
+        return { ...m, angle, gap: m.gap * Math.hypot(d.x * fx, d.y * fy) }
+      }
+      case 'offset':
+        return m
+    }
+  })
+}
+
+/** The stack after the shape's rotation is baked into its geometry. */
+export function rotateModifiers(mods: Modifier[] | undefined, deg: number): Modifier[] | undefined {
+  if (!mods?.length || !(deg % 360)) return mods
+  const r = unit(deg)
+  return mods.map((m): Modifier => {
+    switch (m.type) {
+      case 'array':
+        return { ...m, dx: m.dx * r.x - m.dy * r.y, dy: m.dx * r.y + m.dy * r.x }
+      case 'radial':
+        return { ...m, start: m.start + deg }
+      case 'mirror':
+        return { ...m, angle: m.angle + deg }
+      case 'offset':
+        return m
+    }
+  })
+}
+
+/** Modifiers from untrusted JSON; unusable entries are dropped. */
+export function parseModifiers(raw: unknown): Modifier[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: Modifier[] = []
+  for (const r of raw) {
+    if (!r || typeof r !== 'object' || !MODIFIERS.some((m) => m.type === r.type)) continue
+    const base = createModifier(r.type as ModifierType, 10, 10) as unknown as Record<string, unknown>
+    for (const [k, v] of Object.entries(base)) {
+      const got = (r as Record<string, unknown>)[k]
+      if (typeof got === typeof v && (typeof got !== 'number' || Number.isFinite(got))) base[k] = got
+    }
+    if (!['round', 'miter', 'square'].includes((base.join ?? 'round') as string)) base.join = 'round'
+    if ((r as { off?: unknown }).off === true) base.off = true
+    out.push(base as unknown as Modifier)
+  }
+  return out.length ? out : undefined
+}

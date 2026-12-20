@@ -6,6 +6,7 @@ import { DEFAULT_CUT, SNAP_KINDS } from '../model/types'
 import { uid } from '../model/ids'
 import { parsePen, penGeometry, penOf } from '../geometry/pen'
 import { bboxValid, localBBox, toWorld } from '../geometry/transform'
+import { parseModifiers } from '../geometry/modifiers'
 import { withParams } from '../editor/shapeFactory'
 import { useStore } from '../state/store'
 import { isDesktop } from '../desktop/runtime'
@@ -99,6 +100,8 @@ function repairShape(raw: unknown): Shape | null {
   if (typeof raw.groupId === 'string') shape.groupId = raw.groupId
   if (isObj(raw.meta)) shape.meta = raw.meta as Shape['meta']
   if (pen) shape.pen = pen
+  const modifiers = parseModifiers(raw.modifiers)
+  if (modifiers) shape.modifiers = modifiers
   return migrateKeyhole(shape)
 }
 

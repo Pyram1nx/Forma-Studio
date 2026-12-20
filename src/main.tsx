@@ -24,6 +24,7 @@ import { installNumpad } from './ui/numpad'
 import { installTheme } from './state/theme'
 import { initStorage } from './storage/init'
 import { toolForPath } from './features/toolRoutes'
+import { installAnalytics } from './analytics'
 
 // The bit gallery and the tool pages are code-split like the other heavy features.
 const ToolPage = lazy(() => import('./features/ToolPage'))
@@ -60,6 +61,7 @@ function Root() {
 installPinchZoomGuard()
 installCaliperInput()
 installNumpad()
+installAnalytics()
 // Everything but the landing page (and the printed Trace card) follows the light/dark setting.
 // index.html makes the same call before the first paint; keep the routes in step.
 if (appPage) installTheme()

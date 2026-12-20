@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PenContour } from '../src/model/types'
-import { cubicAt, deleteNode, flattenPen, moveHandle, nearestOnPen, penOf, penToD, segment, splitSegment, toggleSmooth } from '../src/geometry/pen'
+import { cubicAt, deleteNode, deleteNodes, flattenPen, moveHandle, nearestOnPen, nodesInBox, penOf, penToD, segment, splitSegment, toggleSmooth } from '../src/geometry/pen'
 import { bake } from '../src/geometry/transform'
 import { penShapeFrom } from '../src/editor/canvas/usePen'
 import { newDoc } from '../src/state/store'
@@ -13,6 +13,19 @@ const curve: PenContour = {
     { x: 20, y: 0, in: { x: 10, y: -10 } },
   ],
 }
+
+describe('multi-point editing', () => {
+  const square: PenContour = { closed: true, nodes: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] }
+
+  it('picks the nodes inside a box dragged in any direction', () => {
+    expect(nodesInBox([square], { x: 12, y: 2 }, { x: -2, y: -2 })).toEqual([{ c: 0, i: 0 }, { c: 0, i: 1 }])
+  })
+
+  it('deletes several nodes at once, opening or dropping the contour', () => {
+    expect(deleteNodes([square], [{ c: 0, i: 0 }, { c: 0, i: 1 }])).toEqual([{ closed: false, nodes: square.nodes.slice(2) }])
+    expect(deleteNodes([square, square], [0, 1, 2].map((i) => ({ c: 0, i })))).toEqual([square])
+  })
+})
 
 describe('pen geometry', () => {
   it('keeps straight segments as single edges and flattens curves', () => {

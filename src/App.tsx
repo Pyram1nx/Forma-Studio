@@ -5,6 +5,8 @@ import Canvas from './editor/Canvas'
 import { ActionBar, HelpButton, LeftRail, Toast, TopLeft, TopRight, ZoomControls } from './editor/Chrome'
 import { DesignPanel, PlanPanel } from './editor/Panels'
 import { ReferenceDialog, ShapesPopover, ShortcutsDialog } from './editor/Popovers'
+import { ModifiersPopover } from './editor/ModifiersPopover'
+import { ImportMenu } from './editor/ImportMenu'
 import OffsetMode from './editor/OffsetMode'
 import RadiusMode from './editor/RadiusMode'
 import ShapeShifter from './editor/ShapeShifter'
@@ -44,7 +46,7 @@ const BitLibraryDialog = lazy(() => import('./features/bitlibrary/BitLibrary').t
 
 /**
  * Keyboard shortcuts, in one place. Escape closes the topmost thing (menu, popover,
- * dialog), then leaves the draw tool, then clears the selection. The canvas calls
+ * dialog), then leaves the pen tool, then clears the selection. The canvas calls
  * preventDefault() when it consumes Escape/Enter/Backspace for its own drafts, and
  * this handler runs after it, so a consumed key is ignored here.
  */
@@ -152,10 +154,8 @@ function useKeyboard() {
         if (selectionHasReference(st.doc, st.selection)) return
         const step = (st.doc.units === 'in' ? MM_PER_IN / 16 : 1) * (e.shiftKey ? 10 : 1)
         nudgeSelection(k === 'arrowleft' ? -step : k === 'arrowright' ? step : 0, k === 'arrowup' ? -step : k === 'arrowdown' ? step : 0)
-      } else if (k === 'p' && e.shiftKey && st.mode === 'design') {
-        st.setTool(st.tool === 'pen' ? 'select' : 'pen')
       } else if (k === 'p' && st.mode === 'design') {
-        st.setTool(st.tool === 'draw' ? 'select' : 'draw')
+        st.setTool(st.tool === 'pen' ? 'select' : 'pen')
       } else if (k === '1' || k === '2' || k === '3') {
         st.setMode(k === '1' ? 'design' : k === '2' ? 'plan' : 'review')
       } else if (k === 'f') {
@@ -310,6 +310,8 @@ export default function App() {
         <ActionBar />
       <ZoomControls />
         <ShapesPopover />
+        <ModifiersPopover />
+        <ImportMenu />
         <ShapeShifter />
         <OffsetMode />
         <RadiusMode />

@@ -1,5 +1,6 @@
 import type { Contour, FreeOrigin, Pt, Shape } from '../model/types'
 import { mapCurves, penOf } from './pen'
+import { hasModifiers, modifiedLocal, rotateModifiers } from './modifiers'
 
 export interface BBox {
   minX: number
@@ -49,8 +50,16 @@ export function toWorld(s: Pick<Shape, 'x' | 'y' | 'rotation' | 'sx' | 'sy'>, p:
   return { x: s.x + x * cos - y * sin, y: s.y + x * sin + y * cos }
 }
 
-/** World-space contours of a shape. */
+/** World-space contours of a shape, modifiers included. */
 export function worldContours(s: Shape): Contour[] {
+  if (!hasModifiers(s)) return baseContours(s)
+  // The stack's result is already scaled, so it is only turned and placed here.
+  const place = { x: s.x, y: s.y, rotation: s.rotation, sx: 1, sy: 1 }
+  return modifiedLocal(s).map((c) => ({ closed: c.closed, pts: c.pts.map((p) => toWorld(place, p)) }))
+}
+
+/** World-space contours of the shape itself, without its modifiers. */
+function baseContours(s: Shape): Contour[] {
   return s.contours.map((c) => ({ closed: c.closed, pts: c.pts.map((p) => toWorld(s, p)) }))
 }
 
@@ -100,7 +109,8 @@ const PARAMETRIC_KINDS = new Set(['circle', 'ellipse', 'rect', 'polygon', 'trian
  * rotation or the non-uniform scale that was just applied to the geometry.
  */
 export function bake(s: Shape): Shape {
-  const cs = worldContours(s)
+  // The stack is not baked: it stays live, turned to match.
+  const cs = baseContours(s)
   const b = bboxOfContours(cs)
   const c = bboxCenter(b)
   const parametric = PARAMETRIC_KINDS.has(s.kind)
@@ -117,6 +127,7 @@ export function bake(s: Shape): Shape {
     ...geom,
     kind: parametric ? 'path' : s.kind,
     params: parametric ? undefined : s.params,
+    ...(s.modifiers && { modifiers: rotateModifiers(s.modifiers, s.rotation) }),
     x: c.x,
     y: c.y,
     rotation: 0,

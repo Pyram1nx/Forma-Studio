@@ -4,12 +4,22 @@ import { uid } from '../model/ids'
 import type { DocHandle } from '../io/projectFile'
 import { mapCurves, penOf } from '../geometry/pen'
 import { bake, bboxCenter, bboxH, bboxValid, bboxW, shapesBBox, type BBox } from '../geometry/transform'
+import { scaleModifiers } from '../geometry/modifiers'
 import { getPrefs, newDocSettings } from './prefs'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../storage/space'
+import { registerScrubSnapshot } from './scrubRestore'
 
-export type Tool = 'select' | 'pen' | 'draw'
+export type Tool = 'select' | 'pen'
+
+/** The points of the path the pen is still drawing: undo and redo step through these before the design. */
+export interface DraftHistory {
+  canUndo: boolean
+  canRedo: boolean
+  undo: () => void
+  redo: () => void
+}
 export type Dialog = null | 'text' | 'trace' | 'offset' | 'radius' | 'shortcuts' | 'account' | 'reference' | 'bits' | 'refimage'
-export type Popover = null | 'shapes' | 'settings'
+export type Popover = null | 'shapes' | 'modifiers' | 'settings' | 'import'
 /**
  * What is about to replace a design that has unsaved changes, as the warning asks it
  * ("Are you sure you want to …?").
@@ -195,6 +205,8 @@ interface State {
   anchorPicking: boolean
   /** The pen path whose nodes are being edited on the canvas (double-click a pen path), if any. */
   penEditId: string | null
+  /** The points picked in the Edit Points editor (contour and node index). */
+  penPicked: { c: number; i: number }[]
   /** Plan mode: a shape lit on the canvas while its Manage Selection tile is held down. */
   planHighlight: string | null
   selection: string[]
@@ -223,6 +235,8 @@ interface State {
   checkpoint: () => void
   undo: () => void
   redo: () => void
+  /** Set by the pen tool while its unfinished path has steps to undo or redo. */
+  draftHistory: DraftHistory | null
 
   // document
   setDoc: (doc: StudioDoc, handle?: DocHandle | null) => void
@@ -347,6 +361,7 @@ export const useStore = create<State>((set, get) => {
     tool: 'select',
     anchorPicking: false,
     penEditId: null,
+    penPicked: [],
     planHighlight: null,
     selection: [],
     view: { zoom: 4, panX: 0, panY: 0 },
@@ -370,15 +385,24 @@ export const useStore = create<State>((set, get) => {
       const { doc, past } = get()
       set({ past: [...past.slice(-HISTORY_LIMIT + 1), doc], future: [], lastNudge: 0 })
     },
+    draftHistory: null,
     undo: () => {
-      const { past, doc, future, selection } = get()
+      const { past, doc, future, selection, tool, draftHistory } = get()
+      if (tool === 'pen' && draftHistory?.canUndo) return draftHistory.undo()
       if (!past.length) return
       // Keep the current view preferences (units, settings) — they aren't part of history.
       const prev = { ...past[past.length - 1], units: doc.units, settings: doc.settings }
       set({ doc: prev, past: past.slice(0, -1), future: [doc, ...future], selection: carrySelection(doc, prev, selection), dirty: true, lastNudge: 0 })
+      // This step is older than the pen tool's session, so the tool goes with it.
+      if (tool === 'pen') set({ tool: 'select' })
     },
     redo: () => {
-      const { past, doc, future, selection } = get()
+      const { past, doc, future, selection, tool, draftHistory } = get()
+      if (tool === 'pen' && draftHistory) {
+        if (draftHistory.canRedo) return draftHistory.redo()
+        // Nothing of the path to bring back: leave the design alone while it is being drawn.
+        if (draftHistory.canUndo) return
+      }
       if (!future.length) return
       const next = { ...future[0], units: doc.units, settings: doc.settings }
       set({ doc: next, past: [...past, doc], future: future.slice(1), selection: carrySelection(doc, next, selection), dirty: true, lastNudge: 0 })
@@ -572,6 +596,7 @@ export const useStore = create<State>((set, get) => {
           ...(pen
             ? mapCurves(s, pen, (p) => (axis === 'h' ? { x: -p.x, y: p.y } : { x: p.x, y: -p.y }))
             : { contours: flip(s.contours), pen: undefined }),
+          ...(s.modifiers && { modifiers: scaleModifiers(s.modifiers, axis === 'h' ? -1 : 1, axis === 'v' ? -1 : 1) }),
           x: axis === 'h' ? 2 * c.x - s.x : s.x,
           y: axis === 'v' ? 2 * c.y - s.y : s.y,
           // Text keeps its params (it can be re-typeset) and a reference image its picture (drawn through its
@@ -810,3 +835,11 @@ export const selectedShapes = (s: { doc: StudioDoc; selection: string[] }) => {
   const sel = new Set(s.selection)
   return s.doc.shapes.filter((x) => sel.has(x.id))
 }
+
+// A cancelled drag on a field's units leaves the design and its history as they were.
+registerScrubSnapshot(() => {
+  const { doc, past, future, dirty, lastNudge } = useStore.getState()
+  return () => {
+    if (useStore.getState().doc !== doc) useStore.setState({ doc, past, future, dirty, lastNudge })
+  }
+})

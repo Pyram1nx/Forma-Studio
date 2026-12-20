@@ -5,6 +5,7 @@ import { contoursToD } from '../geometry/svgPath'
 import { mapPen, penOf, penToD } from '../geometry/pen'
 import { penBounds } from '../geometry/curves'
 import { bboxOfContours, bboxValid, emptyBBox, toWorld, worldContours } from '../geometry/transform'
+import { hasModifiers } from '../geometry/modifiers'
 import { loadRecent } from './projectFile'
 
 const STROKE = '#2c65ff'
@@ -28,7 +29,7 @@ export function designThumb(id: string): string | null {
     for (const s of shapes) {
       const cs = worldContours(s)
       bboxOfContours(cs, b)
-      const pen = penOf(s)
+      const pen = hasModifiers(s) ? null : penOf(s)
       let d: string
       if (pen) {
         const world = mapPen(pen, (p) => toWorld(s, p))

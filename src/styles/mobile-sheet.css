@@ -104,7 +104,8 @@
   .design-panel[data-mtab='radius'] [data-tab='radius'],
   .design-panel[data-mtab='params'] [data-tab='params'],
   .design-panel[data-mtab='image'] [data-tab='image'],
-  .design-panel[data-mtab='rotation'] [data-tab='rotation'] {
+  .design-panel[data-mtab='rotation'] [data-tab='rotation'],
+  .design-panel[data-mtab='points'] [data-tab='points'] {
     display: flex;
   }
   .design-panel[data-mtab='more'] [data-tab='more'] {

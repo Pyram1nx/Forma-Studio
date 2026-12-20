@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import type { ImportPayload, Units } from '../../model/types'
 import { fmtLen } from '../../model/factory'
 import { NumField, StepperParam } from '../../editor/Panels'
+import { useScrubRestore } from '../../state/scrubRestore'
 import { BITS, DEFAULT_BIT_ID } from '../carve3d/bits'
 import BitPhoto from '../bitlibrary/BitPhoto'
 import JointViewer from './JointViewer'
@@ -453,6 +454,16 @@ function useDovetailBit(units: Units, start: JointLayout | null, L: (mm: number)
   const [pinSet, setPinSet] = useState<number | null>(() => (s ? s.pinSet : start === 'wide-pins' ? 2 * DEFAULT_PRESET.bit.diameter : null))
   const [straightId, setStraightId] = useState(s?.straightId ?? DEFAULT_BIT_ID)
   const [glueGap, setGlueGap] = useState<number>(s?.glueGap ?? DEFAULT_GLUE_GAP[units])
+  useScrubRestore(() => () => {
+    setPresetId(presetId)
+    setBit(bit)
+    setWidth(width)
+    setTailThick(tailThick)
+    setPinThick(pinThick)
+    setTailsSet(tailsSet)
+    setPinSet(pinSet)
+    setGlueGap(glueGap)
+  })
   const draft: DovetailDraft = useMemo(
     () => ({ presetId, bit, width, tailThick, pinThick, tails: tailsSet === Infinity ? 'max' : tailsSet, pinSet, straightId, glueGap }),
     [presetId, bit, width, tailThick, pinThick, tailsSet, pinSet, straightId, glueGap],
@@ -595,6 +606,11 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
   const [fg, setFg] = useState<FingerDraft>(() => (start && START_KIND[start] === 'finger' ? defaultFinger(units, start) : (saved.finger ?? defaultFinger(units))))
   const [apart, setApart] = useState(false)
   const [big, setBig] = useState<'tail' | 'pin' | null>(null)
+  useScrubRestore(() => () => {
+    setFp(fp)
+    setKn(kn)
+    setFg(fg)
+  })
   /**
    * Where the guide opens: a new joint starts at the joint picker; a layout picked on the Joints
    * page has its joint already, so it starts at the boards; a saved joint opens on its cut card.

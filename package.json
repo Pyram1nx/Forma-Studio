@@ -21,6 +21,7 @@
     "@tauri-apps/plugin-fs": "^2.7.1",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.0",
+    "@vercel/analytics": "^2.0.1",
     "clipper-lib": "^6.4.2",
     "opentype.js": "^2.0.0",
     "react": "^19.2.8",

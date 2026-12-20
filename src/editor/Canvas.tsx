@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type JSX } from 'react'
-import type { OriginPoint, OriginRef, Pt, Shape } from '../model/types'
+import type { OriginPoint, OriginRef, Pt, Shape, PenContour } from '../model/types'
 import { activeOrigin, useStore } from '../state/store'
 import { requestCut, subscribeCut, wbbox, world } from './geomCache'
 import { bake, bboxValid, distToContours, emptyBBox, pointInContours, type BBox } from '../geometry/transform'
+import { scaleModifiers } from '../geometry/modifiers'
 import { anchorBBox, anchorPoint, ownAnchorPoint } from './ops'
 import { gridShown, gridSizeMm, gridSnaps, labelsShown } from './grid'
-import { GRID_SNAP_PX, OBJECT_SNAP_PX, alignLines, guideFor, orthoDelta, snapAxis, snapKindsOn, snapPoint } from './snapTargets'
+import { GRID_SNAP_PX, OBJECT_SNAP_PX, alignLines, guideFor, orthoDelta, snapAxis, snapKindsOn, snapPoint, penTarget } from './snapTargets'
 import { fmtLen } from '../model/factory'
-import { uid } from '../model/ids'
-import { getPrefs, newShapeCut } from '../state/prefs'
-import { contoursToD } from '../geometry/svgPath'
+import { getPrefs } from '../state/prefs'
 import { disallowedHandles, normalizeParametric } from './shapeFactory'
 import { IconArrowDown } from '../ui/icons'
 import { boxJointForSelection, boxJointPartsOf, scaleBoxJoint, setBoxJointAnchor, stockAnchorOf, stockAnchorWorld, syncBoxJointGuides } from './boxJointGuides'
@@ -54,11 +53,18 @@ type Handle = 'tl' | 'tm' | 'tr' | 'rm' | 'br' | 'bm' | 'bl' | 'lm'
 type Drag =
   | { kind: 'pan'; sx: number; sy: number; px: number; py: number; moved: boolean; tap: boolean }
   | { kind: 'move'; start: Pt; orig: Map<string, Pt>; bbox: BBox; moved: boolean }
-  | { kind: 'marquee'; start: Pt; cur: Pt; additive: boolean }
+  /** `away` is set in the pen's point editor: the box picks points, and a press that never drags is a click away. */
+  | { kind: 'marquee'; start: Pt; cur: Pt; additive: boolean; away?: Press }
   | { kind: 'scale'; handle: Handle; anchor: Pt; ref: Pt; start: Pt; orig: Map<string, Shape>; bbox: BBox; moved: boolean }
   | { kind: 'pinch'; dist: number; zoom: number; anchor: Pt }
   /** Mouse Nav 'pan' preset: middle-button drag zooms about its anchor point, like a pinch. */
   | { kind: 'zoom'; sy: number; zoom: number; anchor: Pt }
+
+/** What a press on the canvas needs from its pointer event. */
+type Press = Pick<React.PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'metaKey' | 'altKey' | 'pointerType'>
+
+/** Screen px a box must span to count as a drag rather than a click. */
+const MARQUEE_PX = 3
 
 interface Guide {
   axis: 'x' | 'y'
@@ -242,10 +248,6 @@ export default function Canvas() {
   const [guides, setGuides] = useState<Guide[]>([])
   /** Shape Anchor mode: where a free pick would land (snapped), or null over the nine stock points. */
   const [anchorHover, setAnchorHover] = useState<Pt | null>(null)
-  const [draft, setDraft] = useState<Pt[]>([])
-  const draftRef = useRef<Pt[]>([])
-  draftRef.current = draft
-  const [cursor, setCursor] = useState<Pt | null>(null)
   const [spaceDown, setSpaceDown] = useState(false)
   /** Re-renders when lazily computed cut geometry arrives. */
   const [, bumpCut] = useReducer((n: number) => n + 1, 0)
@@ -265,9 +267,9 @@ export default function Canvas() {
     setAnchorHover(null)
     setGuides((prev) => (prev.length ? [] : prev))
   }, [anchorPicking])
-  // The draw tool's snap guides go with it.
+  // The pen tool's snap guides go with it.
   useEffect(() => {
-    if (tool !== 'draw') setGuides((prev) => (prev.length ? [] : prev))
+    if (tool !== 'pen') setGuides((prev) => (prev.length ? [] : prev))
   }, [tool])
 
   const setDragBoth = (d: Drag | null) => {
@@ -303,34 +305,17 @@ export default function Canvas() {
   useEffect(() => subscribeCut(bumpCut), [])
 
   // Latest callbacks for window-level listeners that are registered once.
-  const latest = useRef({ finishDraft: (_close: boolean) => {}, endDrag: () => {} })
+  const latest = useRef({ endDrag: () => {} })
 
-  // ---------- keyboard: space-to-pan, draw tool keys, window blur ----------
+  // ---------- keyboard: space-to-pan, window blur ----------
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       const t = e.target as HTMLElement | null
       if (t?.closest?.('input, textarea, select, [contenteditable]')) return
-      const st = useStore.getState()
       if (e.code === 'Space' && !t?.closest?.('button, a, [role="button"]')) {
         setSpaceDown(true)
         e.preventDefault()
-      }
-      if (st.tool === 'draw' && st.mode === 'design' && !st.dialog && !st.menuOpen && !st.popover) {
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          if (draftRef.current.length >= 2) latest.current.finishDraft(false)
-          else {
-            setDraft([])
-            st.setTool('select')
-          }
-        } else if (e.key === 'Enter' && draftRef.current.length >= 2) {
-          e.preventDefault()
-          latest.current.finishDraft(false)
-        } else if (e.key === 'Backspace' && draftRef.current.length) {
-          e.preventDefault()
-          setDraft((d) => d.slice(0, -1))
-        }
       }
     }
     const up = (e: KeyboardEvent) => {
@@ -351,10 +336,6 @@ export default function Canvas() {
     }
   }, [])
 
-  useEffect(() => {
-    if (tool !== 'draw') setDraft([])
-  }, [tool])
-
   // ---------- coordinate helpers ----------
   const toWorld = (cx: number, cy: number): Pt => {
     const r = svgRef.current!.getBoundingClientRect()
@@ -364,11 +345,13 @@ export default function Canvas() {
   const sx = (x: number) => x * view.zoom + view.panX
   const sy = (y: number) => y * view.zoom + view.panY
 
-  /** Pen anchors snap like the draw tool's points; the node editor leaves the edited path out of the targets. */
-  const snapPen = (raw: Pt, e: { ctrlKey: boolean; altKey: boolean }, exclude?: string): Pt => {
+  /** Pen anchors snap to target lines and the grid; the node editor leaves the edited path out of the targets. */
+  const snapPen = (raw: Pt, e: { ctrlKey: boolean; altKey: boolean }, own: PenContour[], exclude?: string): Pt => {
     const st = useStore.getState()
-    const snap = exclude ? snapSetup(st, e, (q) => q.id !== exclude) : null
-    const hit = snap?.smart ? snapPoint(raw, snap.targets, snap.on, snap.tol, { grid: snap.grid }) : snapFreePoint(raw, st, e)
+    const snap = snapSetup(st, e, (q) => q.id !== exclude)
+    // The path's own resting points count like any other shape's.
+    const targets = snap?.smart && own.length ? [...snap.targets, penTarget(own)] : snap?.targets
+    const hit = snap?.smart ? snapPoint(raw, targets!, snap.on, snap.tol, { grid: snap.grid }) : snapFreePoint(raw, st, e)
     setGuides((prev) => (hit.guides.length || prev.length ? hit.guides : prev))
     return hit.pt
   }
@@ -428,37 +411,6 @@ export default function Canvas() {
     return () => el.removeEventListener('wheel', onWheel)
   }, [])
 
-  // ---------- draw tool ----------
-  const finishDraft = (close: boolean) => {
-    const pts = draftRef.current
-    setDraft([])
-    if (pts.length < 2) return
-    const st = useStore.getState()
-    const s: Shape = bake({
-      id: uid(),
-      name: close ? 'Closed Path' : 'Path',
-      kind: 'path',
-      contours: [{ pts, closed: close && pts.length >= 3 }],
-      x: 0,
-      y: 0,
-      rotation: 0,
-      sx: 1,
-      sy: 1,
-      cut: close ? newShapeCut() : newShapeCut('online'),
-    })
-    st.addShapes([s])
-    st.setTool('select')
-  }
-  latest.current.finishDraft = finishDraft
-
-  const snapAngle = (from: Pt, p: Pt): Pt => {
-    const dx = p.x - from.x
-    const dy = p.y - from.y
-    const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4)
-    const len = Math.hypot(dx, dy)
-    return { x: from.x + Math.cos(a) * len, y: from.y + Math.sin(a) * len }
-  }
-
   /**
    * What a drag snaps to, as in Studio: the lines of the targets on screen while Smart Alignment is on, and the grid
    * while Snap to grid is on. Ctrl (as in Studio) or Alt holds snapping off. Null when nothing snaps.
@@ -485,19 +437,16 @@ export default function Canvas() {
     return { xs, ys, targets, on, smart, tol: OBJECT_SNAP_PX / z, grid: onGrid ? { size: gridSizeMm(st.doc), tol: GRID_SNAP_PX / z } : null }
   }
 
-  /** A free point (draw tool, anchor pick) snapped to what `snapSetup` allows; `extra` points are aligned with too. */
-  const snapFreePoint = (p: Pt, st: ReturnType<typeof useStore.getState>, e: { ctrlKey: boolean; altKey: boolean }, extra: Pt[] = []): { pt: Pt; guides: Guide[] } => {
+  /** A free point (pen tool, anchor pick) snapped to what `snapSetup` allows. */
+  const snapFreePoint = (p: Pt, st: ReturnType<typeof useStore.getState>, e: { ctrlKey: boolean; altKey: boolean }): { pt: Pt; guides: Guide[] } => {
     const snap = snapSetup(st, e)
     if (!snap) return { pt: p, guides: [] }
-    if (snap.smart) return snapPoint(p, snap.targets, snap.on, snap.tol, { grid: snap.grid, extra })
+    if (snap.smart) return snapPoint(p, snap.targets, snap.on, snap.tol, { grid: snap.grid })
     const hx = snapAxis([p.x], 0, [], snap.tol, snap.grid)
     const hy = snapAxis([p.y], 0, [], snap.tol, snap.grid)
     const pt = { x: p.x + (hx?.shift ?? 0), y: p.y + (hy?.shift ?? 0) }
     return { pt, guides: [...(hx ? [guideFor('x', hx, pt.y, pt.y)] : []), ...(hy ? [guideFor('y', hy, pt.x, pt.x)] : [])] }
   }
-
-  /** The draw tool's point, snapped as Studio's line tool does: each axis to target lines, the path's own points and the grid. */
-  const snapDrawPoint = (p: Pt, e: { ctrlKey: boolean; altKey: boolean }) => snapFreePoint(p, useStore.getState(), e, draftRef.current)
 
   /**
    * Whether a click on empty canvas at this screen point clears the selection. With several objects selected,
@@ -525,7 +474,10 @@ export default function Canvas() {
         maxX: Math.max(d.start.x, d.cur.x),
         maxY: Math.max(d.start.y, d.cur.y),
       }
-      if ((b.maxX - b.minX) * st.view.zoom > 3 || (b.maxY - b.minY) * st.view.zoom > 3) {
+      const dragged = (b.maxX - b.minX) * st.view.zoom > MARQUEE_PX || (b.maxY - b.minY) * st.view.zoom > MARQUEE_PX
+      if (d.away) {
+        if (dragged) pen.selectBox(d.start, d.cur, d.additive)
+      } else if (dragged) {
         let inside = visible
           .filter((s) => {
             if (s.locked) return false
@@ -669,31 +621,25 @@ export default function Canvas() {
     }
     if (pen.editing) {
       if (pen.editDown(e)) return
-      // A click away from the path leaves the node editor and then acts as usual.
+      // A drag from anywhere off the path boxes points; only a click there leaves the node editor.
+      // Touch has no box: its drag on empty canvas pans, as elsewhere.
+      if (e.pointerType !== 'touch') {
+        const { clientX, clientY, shiftKey, metaKey, altKey, pointerType } = e
+        setDragBoth({ kind: 'marquee', start: p, cur: p, additive: shiftKey, away: { clientX, clientY, shiftKey, metaKey, altKey, pointerType } })
+        return
+      }
       st.setPenEdit(null)
     }
 
-    if (tool === 'draw' && mode === 'design') {
-      const dr = draftRef.current
-      const last = dr[dr.length - 1]
-      const q = last && e.shiftKey ? snapAngle(last, p) : snapDrawPoint(p, e).pt
-      if (dr.length >= 3 && Math.hypot(dr[0].x - q.x, dr[0].y - q.y) * st.view.zoom < 10) {
-        finishDraft(true)
-        return
-      }
-      // Double click finishes the path (time and distance, not PointerEvent.detail).
-      const now = performance.now()
-      const prev = lastClick.current
-      lastClick.current = { t: now, x: e.clientX, y: e.clientY }
-      if (prev && now - prev.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 8 && dr.length >= 2) {
-        lastClick.current = null
-        finishDraft(false)
-        return
-      }
-      setDraft([...dr, q])
-      return
-    }
+    pressSelect(e)
+  }
 
+  /** A press that selects: picks what is under it and starts the move, pan or marquee drag. */
+  const pressSelect = (e: Press) => {
+    const st = useStore.getState()
+    const p = toWorld(e.clientX, e.clientY)
+    const pan = (tap: boolean) =>
+      setDragBoth({ kind: 'pan', sx: e.clientX, sy: e.clientY, px: st.view.panX, py: st.view.panY, moved: false, tap })
     const hit = hitTest(p)
     // Double-click on a pen path opens its node editor.
     if (hit && mode === 'design' && isPenShape(hit) && !e.shiftKey && !e.metaKey && !e.altKey) {
@@ -842,18 +788,6 @@ export default function Canvas() {
       return
     }
     if (pen.editing && pen.editMove(e)) return
-    if (tool === 'draw' && !d) {
-      const dr = draftRef.current
-      const last = dr[dr.length - 1]
-      if (last && e.shiftKey) {
-        setCursor(snapAngle(last, p))
-        setGuides((prev) => (prev.length ? [] : prev))
-      } else {
-        const hit = snapDrawPoint(p, e)
-        setCursor(hit.pt)
-        setGuides((prev) => (hit.guides.length || prev.length ? hit.guides : prev))
-      }
-    }
     if (!d) {
       if (tool === 'select' && mode !== 'review' && e.pointerType !== 'touch') scheduleHover(p)
       return
@@ -956,6 +890,7 @@ export default function Canvas() {
             y: anchor.y + (o.y - anchor.y) * fy,
             sx: o.sx * fx,
             sy: o.sy * fy,
+            ...(o.modifiers && { modifiers: scaleModifiers(o.modifiers, fx, fy) }),
           })
         })
         for (const id of joints.outlines) syncBoxJointGuides(id)
@@ -969,6 +904,13 @@ export default function Canvas() {
     touches.current.delete(e.pointerId)
     pen.draftUp()
     pen.editUp()
+    const box = dragRef.current
+    if (box?.kind === 'marquee' && box.away && Math.max(Math.abs(box.cur.x - box.start.x), Math.abs(box.cur.y - box.start.y)) * view.zoom <= MARQUEE_PX) {
+      // It never dragged: a click away. Leave the editor and let the click act as usual.
+      setDragBoth(null)
+      useStore.getState().setPenEdit(null)
+      pressSelect(box.away)
+    }
     const tog = toggleOnUp.current
     toggleOnUp.current = null
     const d = dragRef.current
@@ -1253,22 +1195,6 @@ export default function Canvas() {
         )
       })
 
-  let draftEl: React.ReactNode = null
-  if (tool === 'draw' && (draft.length || cursor)) {
-    const pts = cursor ? [...draft, cursor] : draft
-    const d = contoursToD([{ pts, closed: false }])
-    const nearStart = draft.length >= 3 && cursor && Math.hypot(draft[0].x - cursor.x, draft[0].y - cursor.y) * z < 10
-    draftEl = (
-      <g className="cv-draft">
-        <path d={d} transform={worldTransform} vectorEffect="non-scaling-stroke" />
-        {draft.map((p, i) => (
-          <rect key={i} x={sx(p.x) - 4} y={sy(p.y) - 4} width={8} height={8} rx={1.5} className={i === 0 && nearStart ? 'is-close' : ''} />
-        ))}
-        {cursor && <circle cx={sx(cursor.x)} cy={sy(cursor.y)} r={10} className="cv-draft-cursor" />}
-      </g>
-    )
-  }
-
   const cursorStyle = anchorPicking
     ? 'default'
     : drag?.kind === 'pan' || spaceDown
@@ -1279,7 +1205,7 @@ export default function Canvas() {
         ? 'grabbing'
         : drag?.kind === 'zoom'
           ? 'ns-resize'
-          : tool === 'draw' || tool === 'pen'
+          : tool === 'pen'
           ? 'crosshair'
           : pen.cursorStyle
             ? pen.cursorStyle
@@ -1300,7 +1226,6 @@ export default function Canvas() {
       onPointerLeave={() => {
         setAnchorHover(null)
         setHover(null)
-        setCursor(null)
         pen.clearCursor()
         if (!dragRef.current) setGuides((prev) => (prev.length ? [] : prev))
       }}
@@ -1364,7 +1289,6 @@ export default function Canvas() {
         </g>
       )}
       {marquee}
-      {draftEl}
       {pen.render(sx, sy)}
     </svg>
   )

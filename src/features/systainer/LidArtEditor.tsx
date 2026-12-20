@@ -13,6 +13,7 @@ import { IconClose, IconDelete, IconMagnet, IconSystainer, IconText, IconUpload 
 import LogoLibrary, { LOGO_TOGGLE } from './LogoLibrary'
 import { logoUrl, type LidLogo } from './lidLogos'
 import { NumField } from '../../editor/Panels'
+import { useScrubRestore } from '../../state/scrubRestore'
 import ColorChooser from './ColorChooser'
 import { colorPopOpen } from './colorPresets'
 import { recolorSvg, shapeAt, shapeColor, shapeOutline, shapesIn, svgArt } from './lidRelief'
@@ -122,6 +123,7 @@ export default function LidArtEditor({ place, layers: initial, units, lid, lette
   const [sel, setSel] = useState<string | null>(initial.length === 1 ? initial[0].id : null)
   const [shapes, setShapes] = useState<string[]>([])
   const [logosOpen, setLogosOpen] = useState(false)
+  useScrubRestore(() => () => setLayers(layers))
   const [marquee, setMarquee] = useState<Marquee | null>(null)
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null })
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null)

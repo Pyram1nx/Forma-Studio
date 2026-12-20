@@ -4,6 +4,7 @@ import type { Contour, FreeOrigin, Pt, Shape } from '../model/types'
 import { editableIds, useStore } from '../state/store'
 import { newShapeCut } from '../state/prefs'
 import { bake, bboxValid, recenter, type BBox } from '../geometry/transform'
+import { scaleModifiers } from '../geometry/modifiers'
 import { boolean, offsetContours, type JoinStyle } from '../geometry/offset'
 import { uid } from '../model/ids'
 import { hasOwnAnchor, normalizeParametric } from './shapeFactory'
@@ -88,6 +89,7 @@ export function resizeSelection(ids: string[], w: number | null, h: number | nul
       y: a.y + (s.y - a.y) * fy,
       sx: s.sx * fx,
       sy: s.sy * fy,
+      ...(s.modifiers && { modifiers: scaleModifiers(s.modifiers, fx, fy) }),
     })
   })
   for (const id of joints.outlines) syncBoxJointGuides(id)
@@ -124,6 +126,66 @@ export function nudgeSelection(dx: number, dy: number) {
   if (now - st.lastNudge > NUDGE_MERGE_MS) st.checkpoint()
   st.patchShapes(target, (s) => ({ ...s, x: s.x + dx, y: s.y + dy }))
   useStore.setState({ lastNudge: now })
+}
+
+export type AlignTo = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
+
+/**
+ * The objects an alignment moves: each group is one object (its members keep their places within it),
+ * every other shape is its own. Locked shapes are never moved, so they take no part.
+ */
+export function alignUnits(shapes: readonly Shape[]): Shape[][] {
+  const units = new Map<string, Shape[]>()
+  for (const s of shapes) {
+    if (s.locked) continue
+    const key = s.groupId ?? s.id
+    const unit = units.get(key)
+    if (unit) unit.push(s)
+    else units.set(key, [s])
+  }
+  return [...units.values()]
+}
+
+/** How far each box must move to line up with that side (or middle) of the box around all of them. */
+export function alignOffsets(boxes: readonly BBox[], to: AlignTo): Pt[] {
+  const horizontal = to === 'left' || to === 'center' || to === 'right'
+  const at = (b: BBox): number => {
+    if (to === 'left') return b.minX
+    if (to === 'right') return b.maxX
+    if (to === 'top') return b.minY
+    if (to === 'bottom') return b.maxY
+    return to === 'center' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2
+  }
+  const all: BBox = {
+    minX: Math.min(...boxes.map((b) => b.minX)),
+    minY: Math.min(...boxes.map((b) => b.minY)),
+    maxX: Math.max(...boxes.map((b) => b.maxX)),
+    maxY: Math.max(...boxes.map((b) => b.maxY)),
+  }
+  return boxes.map((b) => {
+    const d = at(all) - at(b)
+    return horizontal ? { x: d, y: 0 } : { x: 0, y: d }
+  })
+}
+
+/** Align the selected objects with each other, as one undo step. Nothing to move adds no step. */
+export function alignSelection(to: AlignTo) {
+  const st = useStore.getState()
+  const sel = new Set(st.selection)
+  const units = alignUnits(st.doc.shapes.filter((s) => sel.has(s.id)))
+    .map((shapes) => ({ shapes, box: selectionBBox(shapes) }))
+    .filter((u): u is { shapes: Shape[]; box: BBox } => !!u.box)
+  if (units.length < 2) return
+  const moves = new Map<string, Pt>()
+  alignOffsets(units.map((u) => u.box), to).forEach((d, i) => {
+    if (Math.abs(d.x) < 1e-9 && Math.abs(d.y) < 1e-9) return
+    for (const s of units[i].shapes) moves.set(s.id, d)
+  })
+  if (!moves.size) return
+  st.updateShapes([...moves.keys()], (s) => {
+    const d = moves.get(s.id)!
+    return { ...s, x: s.x + d.x, y: s.y + d.y }
+  })
 }
 
 function pathShape(name: string, contours: Contour[], template?: Shape): Shape {

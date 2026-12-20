@@ -1,5 +1,6 @@
 // Small form controls shared by the 3D Carve dialog and its panels.
 import { useState, type ReactNode } from 'react'
+import { ScrubAdorn, scrubStep } from '../../ui/scrub'
 
 /**
  * Parse a typed length: "2", "2.5", "2,5", ".5", "1/8", "1 1/2". Returns null for anything else,
@@ -48,6 +49,10 @@ export function NumInput({
     const p = parseNumber(text)
     if (p === null || Math.abs(p - value) >= 1e-9) setText(value.toFixed(decimals))
   }
+  const commit = (v: number) => {
+    if (Math.abs(v - value) >= 1e-9) onChange(v)
+    else setText(value.toFixed(decimals))
+  }
   return (
     <label className="ss-input">
       <input
@@ -74,7 +79,18 @@ export function NumInput({
         }}
         onBlur={() => setText(value.toFixed(decimals))}
       />
-      {suffix && <span className="ss-input__adorn">{suffix}</span>}
+      {suffix && (
+        // A drag on the units only edits the text and applies on release, so the plan is rebuilt once.
+        <ScrubAdorn
+          value={value}
+          disabled={disabled}
+          step={scrubStep(suffix === 'mm' || suffix === 'in' ? suffix : '')}
+          onScrub={(v) => setText(Math.max(0, v).toFixed(decimals))}
+          onEnd={(v) => commit(Number(Math.max(0, v).toFixed(decimals)))}
+        >
+          {suffix}
+        </ScrubAdorn>
+      )}
     </label>
   )
 }

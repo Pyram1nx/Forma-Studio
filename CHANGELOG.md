@@ -4,6 +4,38 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Drag to change numbers**: drag a number field's units (in, mm, º) left or right to slide its
+  value. Hold **Shift** at any point in the drag for finer steps, keep going past the edge of the
+  screen with a mouse, or right-click while dragging to put the old value back. Sliding a shape's
+  width or height past zero mirrors it.
+
+- **File Import** now opens a pop-up like Shaper Studio's: drag a file in or **Select File** (20MB
+  max), or add a saved design or trace to the open design from **My Files**.
+
+- **Modifiers** in the studio's left toolbar: add an **Array**, **Circular Array**, **Mirror** or
+  **Offset** to the selected object. They stay editable: change their values, switch them off,
+  reorder or remove them at any time, or **Apply modifiers** to turn the result into plain paths.
+
+- **Undo with the Pen** takes back the points of the path you are drawing, one at a time. Only when
+  none are left does another Undo step back through the design, and that puts the Pen away.
+
+- **Edit Points** can select several points: drag a box (from anywhere off the path) or Shift-click,
+  then drag, nudge or delete them together. Only a click away, not a drag, leaves the editor.
+
+- **Align** in the studio's bottom toolbar: with two or more objects selected, line them up left,
+  centre, right, top, middle or bottom, relative to the selection, in one undo step. A group moves
+  as one object; locked references stay put. In **Edit Points**, the same button lines up the picked
+  points, handles and all.
+
+- **Edit Points** has new tools in the settings panel: the six alignments, and a curve type for the
+  picked points (no curve, parallel arms of equal length, parallel arms of their own lengths, or
+  free arms).
+- **Snapping** while drawing with the Pen and while moving points now also reaches the path's own
+  points and segments, following the snap settings in the Design menu.
+
+- **The Draw tool is gone** from the studio; the Pen tool covers it (click for corners, drag for
+  curves). **P** now picks the Pen. Paths drawn earlier are unchanged.
+
 - **Desktop app updates** install inside the app: an **Update to x.y.z** button in the home
   sidebar, the studio toolbar and Settings → Updates downloads the new version, saves your designs,
   installs it and reopens the app. No installer to download by hand. The app checks a few seconds
@@ -40,7 +72,7 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 - **Snapping** now behaves like Shaper Studio's. A moved selection lines up its left, right and centre
   (not just the anchor) with other shapes' bounding box and centre lines within 12 px, and grid lines
   within 6 px; whichever is nearest wins on each axis. Edge handles snap the dragged edge while
-  resizing (corners don't), the draw tool snaps its points the same way, Shift locks a move to an
+  resizing (corners don't), the pen tool snaps its points the same way, Shift locks a move to an
   axis or a 45° diagonal, and Ctrl (or Alt) holds snapping off. Guides now run between the two
   shapes. The Points, Midpoints, Edges and Origin targets stay as extra snap targets.
 

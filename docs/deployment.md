@@ -63,6 +63,19 @@ Everything is local-first. The app never waits for the network to save.
    installers with it.
 7. Redeploy once (*Deployments → … → Redeploy*) so the build picks up the variables.
 
+## Visitor statistics
+
+The web app counts visitors with **Vercel Web Analytics** (`src/analytics.ts`). To switch it
+on, open the project on vercel.com, choose *Analytics → Enable*, then redeploy. The numbers
+show on that same tab.
+
+- **Visitors** are people, not page loads: reloading or moving between pages counts once.
+  **Page views** is the separate total of pages opened.
+- No cookies and no stored IP addresses. Vercel recognises a visitor by a hash that it
+  discards after a day, so someone who comes back on another day is counted again.
+- The desktop app and local development are not counted, and query strings are not sent.
+- Ad blockers can block the script, so the real numbers are somewhat higher.
+
 ## Deploying
 
 Merging a pull request into `main` deploys production automatically. `main` is protected

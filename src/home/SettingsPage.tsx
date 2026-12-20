@@ -208,7 +208,7 @@ export default function SettingsPage() {
         <Card title="Cutting" sub="Cut settings new shapes start with in Plan mode.">
           <div className="prefs-block">
             <span className="prefs-row__label">Cut type</span>
-            <span className="prefs-row__hint">Open paths from the pen or freehand tool start as On Line.</span>
+            <span className="prefs-row__hint">Open paths from the pen tool start as On Line.</span>
             <div className="prefs-tiles" role="radiogroup" aria-label="Cut type">
               {CUT_TYPES.map((c) => (
                 <button

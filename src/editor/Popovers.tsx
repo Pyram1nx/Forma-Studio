@@ -15,11 +15,11 @@ function viewCentre() {
   return { x: (viewport.w / 2 - view.panX) / view.zoom, y: (viewport.h / 2 - view.panY) / view.zoom }
 }
 
-const dismissPopover = () => useStore.getState().setPopover(null)
+export const dismissPopover = () => useStore.getState().setPopover(null)
 
 /** Close a popover on a pointer-down outside it. Clicks on chrome that toggles or changes
  *  state itself (hover buttons, the mode tabs) are left to those controls. */
-function useOutsideDismiss(active: boolean, inside: string) {
+export function useOutsideDismiss(active: boolean, inside: string) {
   useEffect(() => {
     if (!active) return
     const down = (e: PointerEvent) => {
@@ -208,8 +208,7 @@ export function ShortcutsDialog() {
     ['Space + drag', mouseNav === 'pan' ? 'Pan (also right drag)' : 'Pan (also middle or right drag)'],
     ['Scroll', mouseNav === 'pan' ? 'Pan (middle drag zooms)' : 'Zoom'],
     ['Pinch / ⌘ scroll', 'Zoom'],
-    ['⇧ P', 'Pen tool (drag for curves, ⌥ breaks handles)'],
-    ['P', 'Draw tool'],
+    ['P', 'Pen tool (drag for curves, ⌥ breaks handles)'],
     ['Enter / Backspace / Esc', 'Finish / remove last point / cancel while drawing'],
     ['Double-click a pen path', 'Edit its points (click a segment to add one, ⌥ click to toggle smooth)'],
     ['1 / 2 / 3', 'Design / Plan / Review'],

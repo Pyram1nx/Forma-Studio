@@ -20,7 +20,7 @@ export const DesignShape = memo(function DesignShape({ s, selected, hovered }: {
       </g>
     )
   }
-  const closed = s.contours.some((c) => c.closed)
+  const closed = world(s).some((c) => c.closed)
   // Stacked 3D slice layers would fill to an opaque block, so draw them as outlines.
   const outlineOnly = !closed || s.meta?.source === '3d'
   const cls = 'cv-shape' + (selected ? ' is-selected' : '') + (hovered ? ' is-hover' : '')

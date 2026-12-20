@@ -7,6 +7,7 @@ import type { Group, ImportPayload, Units } from '../../model/types'
 import { fmtLen, fromUnits, toUnits } from '../../model/factory'
 import { IconLink, IconUnlink, IconPause, IconPlay, IconRestart } from '../../ui/icons'
 import { NumField } from '../../editor/Panels'
+import { useScrubRestore } from '../../state/scrubRestore'
 import { GoalPicker, WizardSteps } from './SetupWizard'
 import { GOAL_LABEL, type CarveGoal } from './goal'
 import { fitOptions, orientationLabel, sameOrientation, type BlockOrientation } from './fitBlock'
@@ -97,6 +98,10 @@ export default function Carve3DDialog({ units, onClose, onImport }: Carve3DDialo
   const [fitPick, setFitPick] = useState<BlockOrientation | null>(null)
   /** 'size' goal: the model's quarter turn, kept when switching over from a turned block fit. */
   const [sizeTurn, setSizeTurn] = useState(false)
+  useScrubRestore(() => () => {
+    setSizeMm(sizeMm)
+    setBlock(block)
+  })
   /** Step 1 reopened ("Back" or "Change") with a model already loaded. */
   const [goalOpen, setGoalOpen] = useState(false)
 

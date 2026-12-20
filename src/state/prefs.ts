@@ -19,7 +19,7 @@ export interface Prefs {
   positionLabels: boolean
   originAnchor: boolean
   cutPathDisplay: boolean
-  /** Cut for new closed shapes. Open paths (pen, freehand) still start as On Line. */
+  /** Cut for new closed shapes. Open pen paths still start as On Line. */
   cutType: CutType
   /** Bit diameter in mm for new shapes. */
   bitDia: number

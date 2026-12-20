@@ -227,6 +227,12 @@ kbd {
 .canvas-action-menu {
   --ladder-out: translateX(-72px);
 }
+/* The Modifiers button stays put while the rest of the rail is away. */
+.canvas-action-menu.is-hidden > .rail-keep {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
 /* Divider takes part in the column's 25px gap rhythm (no negative margins). */
 .canvas-action-menu__divider {
   height: 1px;
@@ -534,6 +540,39 @@ kbd {
   height: 40px;
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Align: a 3x2 grid above its button. The bottom padding bridges the gap so hover isn't lost. */
+.align-menu__pop {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 8px;
+}
+.align-menu__grid {
+  display: grid;
+  grid-template-columns: repeat(3, 40px);
+  background: var(--gray-800);
+  border-radius: 20px;
+}
+.align-menu__grid .ui-round--dark {
+  background: transparent;
+}
+.align-menu__grid .ui-round--dark:hover {
+  background: var(--blue-050);
+}
+.align-menu__label {
+  margin-bottom: 8px;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.15px;
+  color: var(--gray-800);
+  pointer-events: none;
 }
 
 /* ---------- Right dock (parameter panels) ---------- */
@@ -847,6 +886,36 @@ kbd {
   width: 4px;
   height: 4px;
   background: var(--blue-050);
+}
+/* Edit Points: alignment and curve type, in the anchor button's style. */
+.point-grid {
+  display: grid;
+  grid-template-columns: repeat(3, var(--control-h));
+  justify-content: space-between;
+  row-gap: 6px;
+}
+.point-grid--types {
+  grid-template-columns: repeat(4, var(--control-h));
+}
+.point-btn {
+  width: var(--control-h);
+  height: var(--control-h);
+  border-radius: 6px;
+  border: 1px solid var(--gray-200);
+  background: var(--white);
+  color: var(--gray-700);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+}
+.point-btn.is-active {
+  border-color: var(--blue-050);
+  color: var(--blue-050);
+}
+.point-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 /* Portalled and positioned from its anchor (see Floating in Panels.tsx). */
 .anchor-pop {
@@ -1318,6 +1387,84 @@ kbd {
 }
 .shape-creator__label {
   text-transform: lowercase;
+}
+
+/* ---------- Modifiers popover (the Make Shape card) ---------- */
+.shape-creator__head {
+  height: var(--control-h);
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+}
+.modifier-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 8px 0 20px;
+}
+.modifier-grid .template-btn {
+  width: 100%;
+  height: auto;
+  min-height: 66px;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 2px;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+}
+.modifier-grid .template-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.modifier-card {
+  border: 1px solid var(--gray-200);
+  border-radius: 10px;
+  padding: 8px 10px 10px;
+  margin-top: 8px;
+}
+.modifier-card__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.modifier-card__head > span {
+  flex: 1;
+}
+.modifier-card__head .ss-btn-round {
+  width: 28px;
+  height: 28px;
+}
+.modifier-card__head .ss-btn-round:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.modifier-card.is-off .modifier-card__body {
+  opacity: 0.45;
+}
+.modifier-card__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.modifier-card__row > span:first-child {
+  width: 74px;
+  flex: none;
+  color: var(--gray-700);
+}
+.modifier-card__row > .ss-input,
+.modifier-card__row > .ss-seg {
+  flex: 1;
+  min-width: 0;
+}
+.modifier-card__row .ss-seg button {
+  flex: 1;
 }
 
 /* Full-screen modes (ShapeShifter, Offset) */

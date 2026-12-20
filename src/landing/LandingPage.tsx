@@ -20,7 +20,7 @@ const SHOWCASE = [
     title: 'See every cut before you make it',
     body: 'The studio follows the way you already think about a project, in three modes you switch between at any time.',
     points: [
-      'Design: draw with shapes, text and freehand paths, and line everything up to the millimetre.',
+      'Design: draw with shapes, text and pen paths, and line everything up to the millimetre.',
       'Plan: set how each path is cut (inside, outside, on the line or pocket) with its own depth and bit.',
       'Review: see the finished piece shaded by depth, so mistakes show up on screen, not in your wood.',
     ],

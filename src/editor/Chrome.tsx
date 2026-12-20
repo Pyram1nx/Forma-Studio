@@ -5,10 +5,12 @@ import * as Ic from '../ui/icons'
 import { HoverButton } from '../ui/HoverButton'
 import { LogoMenuButton } from '../ui/LogoMenuButton'
 import { MM_PER_IN, SNAP_KINDS, type DocSettings, type Mode, type SnapKind, type Units } from '../model/types'
-import { pickAndImport } from './fileImport'
 import { shapesBBox } from '../geometry/transform'
+import { alignSelection, alignUnits, type AlignTo } from './ops'
+import { alignPickedPoints, pickedPoints } from './canvas/usePen'
 import { gridSizeMm } from './grid'
 import { UpdateButton } from '../desktop/UpdatePrompt'
+import { ScrubAdorn, scrubStep } from '../ui/scrub'
 
 /** Unsaved work needs confirmation before it is replaced (New / Open / Recent / Import of a design file). */
 
@@ -19,8 +21,11 @@ const PX_PER_MM_AT_100 = 96 / 25.4
 export function TopLeft() {
   const name = useStore((s) => s.doc.name)
   const dirty = useStore((s) => s.dirty)
-  const canUndo = useStore((s) => s.past.length > 0)
-  const canRedo = useStore((s) => s.future.length > 0)
+  const canUndo = useStore((s) => s.past.length > 0 || !!(s.tool === 'pen' && s.draftHistory?.canUndo))
+  const canRedo = useStore((s) => {
+    const draft = s.tool === 'pen' ? s.draftHistory : null
+    return !!draft?.canRedo || (!draft?.canUndo && s.future.length > 0)
+  })
   const menuOpen = useStore((s) => s.menuOpen)
   const [editing, setEditing] = useState(false)
   const [val, setVal] = useState(name)
@@ -98,53 +103,55 @@ export function LeftRail() {
       setTimeout(() => document.getElementById('shape-search')?.focus(), 30)
     }
   }
-  const importFile = () => void pickAndImport()
+  const toggleImport = () => st().setPopover(popover === 'import' ? null : 'import')
+  const toggleModifiers = () => st().setPopover(popover === 'modifiers' ? null : 'modifiers')
   return (
     <>
     <MobileCreate
       items={[
         { label: 'Find Art', icon: <Ic.IconSearch />, onClick: () => toggleShapes('find') },
         { label: 'Pen', icon: <Ic.IconPen />, onClick: () => st().setTool('pen') },
-        { label: 'Draw', icon: <Ic.IconDraw />, onClick: () => st().setTool('draw') },
         { label: 'Make Shape', icon: <Ic.IconShapes />, onClick: () => toggleShapes('make') },
         { label: 'Add Text', icon: <Ic.IconText />, onClick: () => (st().setEditingText(null), st().openDialog('text')) },
-        { label: 'File Import', icon: <Ic.IconImportFile />, onClick: importFile },
+        { label: 'Modifiers', icon: <Ic.IconModifiers />, onClick: toggleModifiers },
+        { label: 'File Import', icon: <Ic.IconImportFile />, onClick: toggleImport },
         { label: 'Trace', icon: <Ic.IconTrace />, onClick: () => st().openDialog('trace') },
         { label: 'Joinery', icon: <Ic.IconDovetail />, onClick: () => openTool('joinery') },
         { label: 'Systainer Insert', icon: <Ic.IconSystainer />, onClick: () => openTool('systainer') },
       ]}
     />
     {/* While something is selected the rail ladders off to the left, one tool at a time (see .ladder). */}
-    <nav className={'canvas-action-menu ladder' + (hasSel ? ' is-hidden' : '')} aria-label="Tools" aria-hidden={hasSel} inert={hasSel}>
-      <HoverButton style={rung(0)} label="Find Art" className="rail-btn" active={shapesActive('find')} onClick={() => toggleShapes('find')}>
+    <nav className={'canvas-action-menu ladder' + (hasSel ? ' is-hidden' : '')} aria-label="Tools">
+      <HoverButton inert={hasSel} style={rung(0)} label="Find Art" className="rail-btn" active={shapesActive('find')} onClick={() => toggleShapes('find')}>
         <Ic.IconSearch />
       </HoverButton>
-      <HoverButton style={rung(1)} label="Pen" className="rail-btn" active={tool === 'pen'} pressed={tool === 'pen'} onClick={() => st().setTool(tool === 'pen' ? 'select' : 'pen')}>
+      <HoverButton inert={hasSel} style={rung(1)} label="Pen" className="rail-btn" active={tool === 'pen'} pressed={tool === 'pen'} onClick={() => st().setTool(tool === 'pen' ? 'select' : 'pen')}>
         <Ic.IconPen />
       </HoverButton>
-      <HoverButton style={rung(2)} label="Draw" className="rail-btn" active={tool === 'draw'} pressed={tool === 'draw'} onClick={() => st().setTool(tool === 'draw' ? 'select' : 'draw')}>
-        <Ic.IconDraw />
-      </HoverButton>
-      <HoverButton style={rung(3)} label="Make Shape" className="rail-btn" active={shapesActive('make')} onClick={() => toggleShapes('make')}>
+      <HoverButton inert={hasSel} style={rung(2)} label="Make Shape" className="rail-btn" active={shapesActive('make')} onClick={() => toggleShapes('make')}>
         <Ic.IconShapes />
       </HoverButton>
-      <HoverButton style={rung(4)} label="Add Text" className="rail-btn" onClick={() => (st().setEditingText(null), st().openDialog('text'))}>
+      <HoverButton inert={hasSel} style={rung(3)} label="Add Text" className="rail-btn" onClick={() => (st().setEditingText(null), st().openDialog('text'))}>
         <Ic.IconText />
       </HoverButton>
-      <HoverButton style={rung(5)} label="File Import" className="rail-btn" onClick={importFile}>
+      {/* Stays while something is selected: modifiers act on the selection. */}
+      <HoverButton wrapClass="rail-keep" style={rung(4)} label="Modifiers" className="rail-btn" active={popover === 'modifiers'} pressed={popover === 'modifiers'} onClick={toggleModifiers}>
+        <Ic.IconModifiers />
+      </HoverButton>
+      <HoverButton inert={hasSel} style={rung(5)} label="File Import" className="rail-btn" onClick={toggleImport}>
         <Ic.IconImportFile />
       </HoverButton>
-      <div className="canvas-action-menu__divider" style={rung(6)} role="separator" />
-      <HoverButton style={rung(7)} label="3D Carve" className="rail-btn rail-btn--new" onClick={() => openTool('carve3d')}>
+      <div className="canvas-action-menu__divider" style={rung(6)} role="separator" aria-hidden />
+      <HoverButton inert={hasSel} style={rung(7)} label="3D Carve" className="rail-btn rail-btn--new" onClick={() => openTool('carve3d')}>
         <Ic.IconCube />
       </HoverButton>
-      <HoverButton style={rung(8)} label="Trace" className="rail-btn rail-btn--new" onClick={() => st().openDialog('trace')}>
+      <HoverButton inert={hasSel} style={rung(8)} label="Trace" className="rail-btn rail-btn--new" onClick={() => st().openDialog('trace')}>
         <Ic.IconTrace />
       </HoverButton>
-      <HoverButton style={rung(9)} label="Joinery" className="rail-btn rail-btn--new" onClick={() => openTool('joinery')}>
+      <HoverButton inert={hasSel} style={rung(9)} label="Joinery" className="rail-btn rail-btn--new" onClick={() => openTool('joinery')}>
         <Ic.IconDovetail />
       </HoverButton>
-      <HoverButton style={rung(10)} label="Systainer Insert" className="rail-btn rail-btn--new" onClick={() => openTool('systainer')}>
+      <HoverButton inert={hasSel} style={rung(10)} label="Systainer Insert" className="rail-btn rail-btn--new" onClick={() => openTool('systainer')}>
         <Ic.IconSystainer />
       </HoverButton>
     </nav>
@@ -364,7 +371,14 @@ function GridSizeInput() {
           e.stopPropagation()
         }}
       />
-      <span>{units}</span>
+      <ScrubAdorn
+        value={units === 'in' ? size / MM_PER_IN : size}
+        step={scrubStep(units)}
+        // setGridSize adds no undo step and ignores zero or less.
+        onScrub={(v) => useStore.getState().setGridSize(units === 'in' ? v * MM_PER_IN : v)}
+      >
+        {units}
+      </ScrubAdorn>
     </div>
   )
 }
@@ -513,6 +527,9 @@ export function ActionBar() {
   // Studio hides the selection actions while a reference is selected.
   const hasRef = useStore((s) => selectionHasReference(s.doc, s.selection))
   const visible = mode === 'design' && selection.length > 0 && tool === 'select' && !anchorPicking && !hasRef
+  // Alignment needs two things to line up: points in Edit Points, otherwise objects (a lone group is one).
+  const canAlign = useStore((s) => (s.penEditId ? pickedPoints(s).length : alignUnits(s.doc.shapes.filter((x) => s.selection.includes(x.id))).length) >= 2)
+  const [alignSheet, setAlignSheet] = useState(false)
   const textShape = selection.length === 1 ? shapes.find((s) => s.id === selection[0]) : undefined
   // ShapeShifter applies to two or more shapes, or to a single result of an earlier merge (to re-edit it).
   // Locked text can't be re-typeset.
@@ -520,6 +537,7 @@ export function ActionBar() {
   const live = {
     onlyImages,
     groupAct,
+    canAlign,
     canShapeShift: (selection.length >= 2 || !!textShape?.meta?.shifterOf?.length) && !shapes.some((s) => s.kind === 'image' && selection.includes(s.id)),
     isText: textShape?.kind === 'text' && !textShape.locked,
   }
@@ -552,7 +570,9 @@ export function ActionBar() {
           ...(canShapeShift ? [{ label: 'ShapeShifter', icon: <Ic.IconShapeShifter />, onClick: () => st().enterShapeShifter() }] : []),
           ...(imagesOnly ? [] : [{ label: 'Offset', icon: <Ic.IconOffset />, onClick: () => st().openDialog('offset') }]),
           { label: 'Mirror', icon: <Ic.IconMirrorH />, onClick: () => st().mirrorSelected('h') },
+          ...(imagesOnly ? [] : [{ label: 'Modifiers', icon: <Ic.IconModifiers />, onClick: () => st().setPopover('modifiers') }]),
           ...(groupItem ? [groupItem] : []),
+          ...(canAlign ? [{ label: 'Align', icon: <Ic.IconAlignLeft />, onClick: () => setAlignSheet(true) }] : []),
         ]}
         extra={
           <>
@@ -568,6 +588,30 @@ export function ActionBar() {
       <button className="m-fab m-fab--blue m-fab--edit" aria-label="Edit properties" onClick={() => window.dispatchEvent(new CustomEvent('ss:open-props-sheet'))}>
         <Ic.IconPencil size={20} />
       </button>
+      {alignSheet && canAlign && (
+        <div className="m-scrim" onClick={() => setAlignSheet(false)}>
+          <div className="m-stack" onClick={(e) => e.stopPropagation()}>
+            {ALIGNMENTS.map(({ to, label, Icon }) => (
+              <button
+                key={to}
+                className="m-stack__item"
+                onClick={() => {
+                  setAlignSheet(false)
+                  align(to)
+                }}
+              >
+                <span className="m-stack__btn is-dark">
+                  <Icon />
+                </span>
+                <span className="m-stack__label">{label}</span>
+              </button>
+            ))}
+            <button className="m-fab m-fab--close" aria-label="Cancel" onClick={() => setAlignSheet(false)}>
+              <Ic.IconClose size={20} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
     )}
     {/* Tools fly up one at a time, left to right, when something is selected, and drop away the same way. */}
@@ -598,6 +642,7 @@ export function ActionBar() {
       <HoverButton style={next()} label={groupSlot.label} labelSide="top" className="ui-round ui-round--dark" collapsed={!groupItem} onClick={groupSlot.onClick}>
         {groupSlot.icon}
       </HoverButton>
+      <AlignMenu style={next()} collapsed={!frozen.current.canAlign} />
       {/* Each stacked pair is its own flush dark pill that grows as the second action flies up. */}
       <Stacked
         style={next()}
@@ -619,6 +664,87 @@ export function ActionBar() {
       </HoverButton>
     </div>
     </>
+  )
+}
+
+const ALIGNMENTS: { to: AlignTo; label: string; Icon: typeof Ic.IconAlignLeft }[] = [
+  { to: 'left', label: 'Align Left', Icon: Ic.IconAlignLeft },
+  { to: 'center', label: 'Align Center', Icon: Ic.IconAlignCenter },
+  { to: 'right', label: 'Align Right', Icon: Ic.IconAlignRight },
+  { to: 'top', label: 'Align Top', Icon: Ic.IconAlignTop },
+  { to: 'middle', label: 'Align Middle', Icon: Ic.IconAlignMiddle },
+  { to: 'bottom', label: 'Align Bottom', Icon: Ic.IconAlignBottom },
+]
+
+/** Align the picked points while Edit Points is open, otherwise the selected objects. */
+const align = (to: AlignTo) => (useStore.getState().penEditId ? alignPickedPoints(to) : alignSelection(to))
+
+/** Opens like the stacked buttons (hover, or a tap), with the six alignments in a grid above. */
+function AlignMenu({ collapsed, style }: { collapsed: boolean; style?: CSSProperties }) {
+  const [open, setOpen] = useState(false)
+  const [hot, setHot] = useState<string | null>(null)
+  const touch = useRef(false)
+  const t = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const root = useRef<HTMLDivElement>(null)
+  const shown = open && !collapsed
+  // A tap elsewhere closes it: touch has no pointer leaving.
+  useEffect(() => {
+    if (!shown) return
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', away, true)
+    return () => window.removeEventListener('pointerdown', away, true)
+  }, [shown])
+  return (
+    <div
+      ref={root}
+      className={'hover-btn align-menu' + (collapsed ? ' is-collapsed' : '')}
+      style={style}
+      inert={collapsed || undefined}
+      onPointerDown={(e) => {
+        touch.current = e.pointerType === 'touch'
+      }}
+      onMouseEnter={() => {
+        if (touch.current) return
+        clearTimeout(t.current)
+        setOpen(true)
+      }}
+      onMouseLeave={() => {
+        setHot(null)
+        if (touch.current) return
+        t.current = setTimeout(() => setOpen(false), 120)
+      }}
+    >
+      <button className="ui-round ui-round--dark" aria-label="Align" aria-expanded={shown} onClick={() => setOpen(true)}>
+        <Ic.IconAlignLeft />
+      </button>
+      {shown && (
+        <div className="align-menu__pop">
+          <span className="align-menu__label" aria-hidden="true">
+            {hot ?? 'Align'}
+          </span>
+          <div className="align-menu__grid" role="group" aria-label="Align">
+            {ALIGNMENTS.map(({ to, label, Icon }) => (
+              <button
+                key={to}
+                className="ui-round ui-round--dark"
+                aria-label={label}
+                onMouseEnter={() => setHot(label)}
+                onMouseLeave={() => setHot(null)}
+                onClick={() => {
+                  setOpen(false)
+                  setHot(null)
+                  align(to)
+                }}
+              >
+                <Icon />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 

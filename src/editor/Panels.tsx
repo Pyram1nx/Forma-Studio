@@ -5,7 +5,9 @@ import type { CutType, Shape, Units } from '../model/types'
 import { MM_PER_IN } from '../model/types'
 import { fmtNum } from '../model/factory'
 import * as Ic from '../ui/icons'
-import { worldD } from './geomCache'
+import { mirrorSlide, ScrubAdorn, scrubStep } from '../ui/scrub'
+import { world, worldD } from './geomCache'
+import { worldContours } from '../geometry/transform'
 import { anchorBBox, anchorPoint, ownAnchorPoint, parseLength, resizeSelection, rotateSelection, selectionBBox, type Anchor, type AnchorRef } from './ops'
 import { withParams } from './shapeFactory'
 import { isBoxJoint, updateBoxJoint } from './boxJointGuides'
@@ -15,7 +17,7 @@ import { BITS } from '../features/carve3d/bits'
 import { suggestBits, useBitLibrary } from '../features/bitlibrary/library'
 import FontSelect from './FontSelect'
 import { IconEditText } from './fontIcons'
-import { isPenShape, openPenEdit } from './canvas/usePen'
+import { alignPickedPoints, isPenShape, openPenEdit, pickedPoints, pickedType, setPickedPointType } from './canvas/usePen'
 import { openRefImage } from '../features/refimage/refImageJob'
 import { isMixed, presetLabel, radiusValues, RADIUS_PRESETS, VERTEX_KINDS } from './radius'
 
@@ -38,8 +40,11 @@ export interface NumFieldProps {
   placeholder?: string
   /** Accessible name, e.g. "Width". */
   label: string
-  /** coalesced = true for an arrow-key step that follows another step within 600 ms (no new undo entry). */
-  onCommit: (v: number, coalesced: boolean) => void
+  /** coalesced = true for an arrow-key step that follows another step within 600 ms, or a later step of one
+   * drag on the units (no new undo entry). */
+  onCommit: (v: number, coalesced: boolean, flip?: boolean) => void
+  /** A size: sliding past zero shows negative numbers and asks onCommit to flip, with v the size itself. */
+  mirrors?: boolean
   className?: string
   /** Step for arrow keys (defaults to the same step as the depth +/- buttons). */
   step?: number
@@ -49,7 +54,7 @@ export interface NumFieldProps {
   tag?: ReactNode
 }
 
-export function NumField({ adorn, suffix, value, kind = 'length', units, placeholder, label, onCommit, className, step, onFocus, onBlur, tag }: NumFieldProps) {
+export function NumField({ mirrors, adorn, suffix, value, kind = 'length', units, placeholder, label, onCommit, className, step, onFocus, onBlur, tag }: NumFieldProps) {
   const fmt = (v: number | null) => {
     if (v == null || !Number.isFinite(v)) return ''
     if (kind === 'length') return fmtLenValue(v, units)
@@ -61,8 +66,10 @@ export function NumField({ adorn, suffix, value, kind = 'length', units, placeho
   const cancel = useRef(false)
   const lastStep = useRef(0)
   const [commits, setCommits] = useState(0)
+  // Which side of zero a drag is on, for fields that mirror: the stored size itself is never negative.
+  const side = useRef<1 | -1>(1)
   useEffect(() => {
-    if (!edited.current) setText(fmt(value))
+    if (!edited.current) setText(fmt(value == null ? value : value * side.current))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, units, commits])
 
@@ -123,7 +130,26 @@ export function NumField({ adorn, suffix, value, kind = 'length', units, placeho
         }}
       />
       {tag}
-      <span className="ss-input__adorn">{suffix ?? (kind === 'length' ? units : kind === 'angle' ? 'º' : '')}</span>
+      <ScrubAdorn
+        value={value == null ? null : (kind === 'length' && units === 'in' ? value / MM_PER_IN : value) * side.current}
+        step={scrubStep(kind === 'length' ? units : kind)}
+        onScrub={(v, continued) => {
+          edited.current = false
+          const slid = mirrors ? mirrorSlide(v, side.current) : null
+          if (slid) side.current = slid.sign
+          const shown = slid ? slid.size : v
+          const next = kind === 'length' && units === 'in' ? shown * MM_PER_IN : shown
+          // Store changes that belong to the drag's first change add no undo step, whatever the field does with `continued`.
+          mut(continued, () => onCommit(next, continued, slid?.flip))
+          setCommits((n) => n + 1)
+        }}
+        onEnd={() => {
+          side.current = 1
+          setCommits((n) => n + 1)
+        }}
+      >
+        {suffix ?? (kind === 'length' ? units : kind === 'angle' ? 'º' : '')}
+      </ScrubAdorn>
     </div>
   )
 }
@@ -409,6 +435,58 @@ const CELL_NAME: Record<Anchor, string> = {
   br: 'bottom right',
 }
 
+const POINT_ALIGNS = [
+  { to: 'left', label: 'Align Left', Icon: Ic.IconAlignLeft },
+  { to: 'center', label: 'Align Center', Icon: Ic.IconAlignCenter },
+  { to: 'right', label: 'Align Right', Icon: Ic.IconAlignRight },
+  { to: 'top', label: 'Align Top', Icon: Ic.IconAlignTop },
+  { to: 'middle', label: 'Align Middle', Icon: Ic.IconAlignMiddle },
+  { to: 'bottom', label: 'Align Bottom', Icon: Ic.IconAlignBottom },
+] as const
+
+const POINT_TYPES = [
+  { type: 'corner', label: 'No curve (corner)', Icon: Ic.IconPointCorner },
+  { type: 'mirrored', label: 'Parallel arms, equal length', Icon: Ic.IconPointMirrored },
+  { type: 'aligned', label: 'Parallel arms, own lengths', Icon: Ic.IconPointAligned },
+  { type: 'free', label: 'Free arms', Icon: Ic.IconPointFree },
+] as const
+
+/** Edit Points: align the picked points, and choose the kind of curve through them. */
+function PointTools() {
+  const count = useStore((s) => pickedPoints(s).length)
+  const type = useStore((s) => pickedType(s))
+  return (
+    <>
+      <Field label="align points" tab="points">
+        <div className="point-grid" role="group" aria-label="Align points">
+          {POINT_ALIGNS.map(({ to, label, Icon }) => (
+            <button key={to} className="point-btn" aria-label={label} title={label} disabled={count < 2} onClick={() => alignPickedPoints(to)}>
+              <Icon size={18} />
+            </button>
+          ))}
+        </div>
+      </Field>
+      <Field label="point curve" tab="points">
+        <div className="point-grid point-grid--types" role="group" aria-label="Point curve">
+          {POINT_TYPES.map((t) => (
+            <button
+              key={t.type}
+              className={'point-btn' + (type === t.type ? ' is-active' : '')}
+              aria-pressed={type === t.type}
+              aria-label={t.label}
+              title={t.label}
+              disabled={!count}
+              onClick={() => setPickedPointType(t.type)}
+            >
+              <t.Icon size={18} />
+            </button>
+          ))}
+        </div>
+      </Field>
+    </>
+  )
+}
+
 /** Shows the current anchor; clicking it enters Shape Anchor mode so the point is picked on the canvas. */
 function AnchorButton({ value, inline }: { value: AnchorRef; inline?: boolean }) {
   const cells: Anchor[] = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br']
@@ -520,8 +598,15 @@ export function DesignPanel() {
   const countBadge = selUnits > 1 ? <span className="selection-count">{selUnits}</span> : null
   if (hasRef) return <div className="right-dock">{referenceBtn}</div>
 
-  const setW = (v: number, c: boolean) => mut(c, () => resizeSelection(ids, Math.max(v, 0.01), lock ? (h * v) / (w || 1) : null, anchor))
-  const setH = (v: number, c: boolean) => mut(c, () => resizeSelection(ids, lock ? (w * v) / (h || 1) : null, Math.max(v, 0.01), anchor))
+  // A size never reaches zero (a shape with no size cannot be brought back); `flip` mirrors that axis.
+  const setW = (v: number, c: boolean, flip?: boolean) => {
+    const to = Math.max(v, 0.01)
+    mut(c, () => resizeSelection(ids, flip ? -to : to, lock ? (h * to) / (w || 1) : null, anchor))
+  }
+  const setH = (v: number, c: boolean, flip?: boolean) => {
+    const to = Math.max(v, 0.01)
+    mut(c, () => resizeSelection(ids, lock ? (w * to) / (h || 1) : null, flip ? -to : to, anchor))
+  }
 
   const setParam = (key: string, v: number, c: boolean) => {
     if (!single || single.locked) return
@@ -573,6 +658,7 @@ export function DesignPanel() {
   const tabs: { id: string; label: string; icon: ReactNode }[] = []
   if (isText) tabs.push({ id: 'font', label: 'Font', icon: <IconEditText width={20} height={20} /> })
   if (!tpl) tabs.push({ id: 'size', label: 'Size', icon: <MIcoSize /> })
+  if (single && penEditId === single.id) tabs.push({ id: 'points', label: 'Points', icon: <Ic.IconPointAligned size={20} /> })
   if (single?.kind === 'polygon') tabs.push({ id: 'sides', label: 'Sides', icon: <MIcoHash /> })
   if (single?.kind === 'image') tabs.push({ id: 'image', label: 'Image', icon: <Ic.IconImportFile size={20} /> })
   if (single && VERTEX_KINDS.includes(single.kind)) tabs.push({ id: 'radius', label: 'Radius', icon: <MIcoCorner /> })
@@ -606,6 +692,7 @@ export function DesignPanel() {
             <span>Edit Points</span>
           </button>
         )}
+        {single && penEditId === single.id && <PointTools />}
         <div className="sheet-tabs" role="tablist" aria-label="Properties">
           {tabs.map((t) => (
             <button key={t.id} role="tab" aria-selected={t.id === activeTab} aria-label={t.label} className={'sheet-tabs__tab' + (t.id === activeTab ? ' is-active' : '')} onClick={() => setMtab(t.id)}>
@@ -624,8 +711,8 @@ export function DesignPanel() {
         <Field label="size" tab="size">
           <div className="size-fields">
             <div className="size-fields__inputs">
-              <NumField label="Width" adorn="W" value={w} units={units} onCommit={setW} />
-              <NumField label="Height" adorn="H" value={h} units={units} onCommit={setH} />
+              <NumField label="Width" adorn="W" value={w} units={units} onCommit={setW} mirrors />
+              <NumField label="Height" adorn="H" value={h} units={units} onCommit={setH} mirrors />
             </div>
             <button
               className={'lock-ratio' + (lock ? ' is-active' : '')}
@@ -985,7 +1072,7 @@ export function PlanPanel() {
   const depth = same('depth') as number | null
   const offset = same('offset') as number | null
   const bit = same('bitDia') as number | null
-  const allOpen = sel.every((s) => s.contours.every((c) => !c.closed))
+  const allOpen = sel.every((s) => world(s).every((c) => !c.closed))
   const types = allOpen ? CUT_TYPES.filter((t) => t.id === 'online' || t.id === 'guide') : CUT_TYPES
   const cur = CUT_TYPES.find((t) => t.id === type)
   const step = units === 'in' ? MM_PER_IN / 16 : 0.5
@@ -1001,7 +1088,7 @@ export function PlanPanel() {
   // Open paths cannot be inside/outside/pocket: those shapes fall back to on-line.
   const pickType = (t: CutType) => {
     st().updateShapes(ids, (s) => {
-      const isOpen = s.contours.every((c) => !c.closed)
+      const isOpen = worldContours(s).every((c) => !c.closed)
       const next = isOpen && t !== 'online' && t !== 'guide' ? 'online' : t
       return { ...s, cut: { ...s.cut, type: next } }
     })

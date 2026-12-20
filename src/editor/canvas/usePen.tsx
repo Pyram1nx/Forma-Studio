@@ -2,20 +2,22 @@
 //
 // Drawing: click places a corner, click-drag pulls out smooth Bézier handles (Alt breaks them,
 // Shift snaps angles to 45°). Clicking the first node closes the path; clicking the last node
-// drops its outgoing handle; a double click, Enter or Escape finishes an open path.
+// drops its outgoing handle; a double click, Enter or Escape finishes an open path. Undo takes back
+// the points one at a time; with none left, it undoes the design and puts the pen away.
 //
 // Editing (a just-finished path opens in it; later visits: double-click a pen path or Edit Points
 // in the panel): drag anchors and handles, click a segment to add a node, Alt-click or double-click
-// a node to toggle smooth / corner, Delete removes the selected node, arrows nudge it, Escape /
-// Enter or a click away leaves the editor.
+// a node to toggle smooth / corner, drag a box or Shift-click to select several, Delete removes the
+// selected nodes, arrows nudge them, Escape / Enter or a click away leaves the editor.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PenContour, PenNode, Pt, Shape } from '../../model/types'
 import { MM_PER_IN } from '../../model/types'
 import { useStore } from '../../state/store'
+import { alignOffsets, type AlignTo } from '../ops'
 import { newShapeCut } from '../../state/prefs'
 import { uid } from '../../model/ids'
 import { bake, recenter, toWorld as shapeToWorld } from '../../geometry/transform'
-import { deleteNode, flattenPen, mapPen, moveHandle, moveNode, nearestOnPen, penOf, penToD, splitSegment, toggleSmooth, withPen } from '../../geometry/pen'
+import { deleteNodes, flattenPen, mapPen, moveHandle, moveNode, nearestOnPen, nodesInBox, penOf, penToD, splitSegment, toggleSmooth, withPen, pointType, setPointType, stationaryPaths, type NodeRef, type PointType } from '../../geometry/pen'
 
 /** Screen px within which a click lands on a node or handle (mouse / touch). */
 const HIT_MOUSE = 8
@@ -82,11 +84,58 @@ export function openPenEdit(id: string) {
   st.setPenEdit(id)
 }
 
+/** The picked points of the path open in Edit Points (none when the editor is closed). */
+export function pickedPoints(st: { doc: { shapes: Shape[] }; penEditId: string | null; penPicked: NodeRef[] }): NodeRef[] {
+  const s = st.penEditId ? st.doc.shapes.find((x) => x.id === st.penEditId) : undefined
+  return isPenShape(s) ? alive(penOf(s)!, st.penPicked) : []
+}
+
+/** Line the picked points up with each other; their handles go with them. One undo step. */
+export function alignPickedPoints(to: AlignTo) {
+  const st = useStore.getState()
+  const refs = pickedPoints(st)
+  if (refs.length < 2) return
+  const s = st.doc.shapes.find((x) => x.id === st.penEditId)!
+  const pens = penOf(s)!
+  const at = refs.map((r) => shapeToWorld(s, pens[r.c].nodes[r.i]))
+  const moves = alignOffsets(at.map((p) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })), to)
+  if (moves.every((d) => Math.abs(d.x) < 1e-9 && Math.abs(d.y) < 1e-9)) return
+  const next = pens.map((pc) => ({ closed: pc.closed, nodes: pc.nodes.slice() }))
+  refs.forEach((r, k) => {
+    next[r.c].nodes[r.i] = moveNode(pens[r.c].nodes[r.i], toLocal(s, { x: at[k].x + moves[k].x, y: at[k].y + moves[k].y }))
+  })
+  st.checkpoint()
+  st.patchShapes([s.id], (x) => withPen(x, next))
+}
+
+/** The type every picked point has, or null when none is picked or they differ. */
+export function pickedType(st: Parameters<typeof pickedPoints>[0]): PointType | null {
+  const refs = pickedPoints(st)
+  if (!refs.length) return null
+  const pens = penOf(st.doc.shapes.find((x) => x.id === st.penEditId)!)!
+  const types = new Set(refs.map((r) => pointType(pens[r.c].nodes[r.i])))
+  return types.size === 1 ? [...types][0] : null
+}
+
+/** Give every picked point this kind of curve. One undo step; nothing to change adds none. */
+export function setPickedPointType(type: PointType) {
+  const st = useStore.getState()
+  const refs = pickedPoints(st)
+  if (!refs.length) return
+  const s = st.doc.shapes.find((x) => x.id === st.penEditId)!
+  const pens = penOf(s)!
+  const next = pens.slice()
+  for (const r of refs) next[r.c] = setPointType(next[r.c], r.i, type)
+  if (JSON.stringify(next) === JSON.stringify(pens)) return
+  st.checkpoint()
+  st.patchShapes([s.id], (x) => withPen(x, next))
+}
+
 interface Opts {
   /** Client -> world mm. */
   toWorld: (cx: number, cy: number) => Pt
-  /** Smart Alignment / grid snapping for an anchor (world mm); `exclude` is the shape being edited. */
-  snap: (p: Pt, e: PtrEvent, exclude?: string) => Pt
+  /** Smart Alignment / grid snapping for an anchor (world mm); `own` is the resting part of the pen path, `exclude` the shape being edited. */
+  snap: (p: Pt, e: PtrEvent, own: PenContour[], exclude?: string) => Pt
   /** Remove any snap guides. */
   clearGuides: () => void
 }
@@ -97,10 +146,13 @@ type DraftDrag =
   | { kind: 'lastOut'; start: Pt; moved: boolean }
 
 type EditDrag =
-  | { kind: 'node'; c: number; i: number; start: Pt; origin: Pt; moved: boolean }
+  /** `nodes` all move by the grabbed node's delta, from where they (`from`, local) started. */
+  | { kind: 'node'; c: number; i: number; nodes: NodeRef[]; from: PenNode[]; start: Pt; origin: Pt; moved: boolean }
   | { kind: 'handle'; c: number; i: number; side: 'in' | 'out'; moved: boolean }
 
-type NodeRef = { c: number; i: number }
+const sameNode = (a: NodeRef) => (b: NodeRef) => a.c === b.c && a.i === b.i
+/** The picked nodes that still exist (undo can take some away). */
+const alive = (pens: PenContour[], refs: NodeRef[]) => refs.filter((r) => pens[r.c]?.nodes[r.i])
 
 export function usePen({ toWorld, snap, clearGuides }: Opts) {
   const tool = useStore((s) => s.tool)
@@ -125,10 +177,40 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
   const draftDrag = useRef<DraftDrag | null>(null)
   const lastClick = useRef<{ t: number; x: number; y: number } | null>(null)
 
+  /** Earlier and undone states of the draft, published to the store so Undo reaches them first. */
+  const past = useRef<PenNode[][]>([])
+  const future = useRef<PenNode[][]>([])
+  const publish = () => {
+    const canUndo = past.current.length > 0
+    const canRedo = future.current.length > 0
+    useStore.setState({ draftHistory: canUndo || canRedo ? { canUndo, canRedo, undo: () => step(past, future), redo: () => step(future, past) } : null })
+  }
+  /** Call before changing the draft. */
+  const record = () => {
+    past.current.push(draftRef.current)
+    future.current = []
+    publish()
+  }
+  const step = (from: typeof past, to: typeof past) => {
+    const nodes = from.current.pop()
+    if (!nodes) return
+    to.current.push(draftRef.current)
+    setDraft(nodes)
+    draftDrag.current = null
+    lastClick.current = null
+    clearGuides()
+    publish()
+  }
+  const forget = () => {
+    past.current = []
+    future.current = []
+    publish()
+  }
+
   // ---------- editing ----------
-  const [picked, setPicked] = useState<NodeRef | null>(null)
-  const pickedRef = useRef<NodeRef | null>(null)
-  pickedRef.current = picked
+  // In the store so the bottom toolbar can act on them (Align).
+  const picked = useStore((s) => s.penPicked)
+  const setPicked = (refs: NodeRef[]) => useStore.setState({ penPicked: refs })
   const editDrag = useRef<EditDrag | null>(null)
   const [editHover, setEditHover] = useState<'node' | 'handle' | 'segment' | null>(null)
   const editShapeRef = useRef(editShape)
@@ -148,15 +230,18 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       setDraft([])
       setCursor(null)
       draftDrag.current = null
+      forget()
     }
   }, [tool])
+  // Leaving the canvas drops the draft, and its history with it.
+  useEffect(() => () => useStore.setState({ draftHistory: null }), [])
 
   // The editor closes itself once its shape is no longer the selected pen path.
   useEffect(() => {
     if (penEditId && !editShape) useStore.getState().setPenEdit(null)
   }, [penEditId, editShape, selection, tool, mode])
   useEffect(() => {
-    setPicked(null)
+    setPicked([])
     editDrag.current = null
   }, [penEditId])
 
@@ -166,6 +251,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     setCursor(null)
     draftDrag.current = null
     clearGuides()
+    forget()
     const s = penShapeFrom(nodes, close)
     const st = useStore.getState()
     if (s) {
@@ -177,6 +263,8 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       st.setTool('select')
     }
   }
+
+  const snapDraft = (p: Pt, e: PtrEvent) => snap(p, e, draftRef.current.length ? [{ nodes: draftRef.current, closed: false }] : [])
 
   const draftDown = (e: PtrEvent) => {
     const raw = toWorld(e.clientX, e.clientY)
@@ -201,7 +289,17 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       draftDrag.current = { kind: 'lastOut', start: { x: last.x, y: last.y }, moved: false }
       return
     }
-    const q = last && e.shiftKey ? snapAngle(last, raw) : snap(raw, e)
+    const q = last && e.shiftKey ? snapAngle(last, raw) : snapDraft(raw, e)
+    // Snapped onto an end of the path: the same as clicking it, never a second point on top.
+    if (nodes.length >= 2 && dist(nodes[0], q) < 1e-6) {
+      draftDrag.current = { kind: 'close', start: { x: nodes[0].x, y: nodes[0].y }, moved: false }
+      return
+    }
+    if (last && dist(last, q) < 1e-6) {
+      draftDrag.current = { kind: 'lastOut', start: { x: last.x, y: last.y }, moved: false }
+      return
+    }
+    record()
     setDraft([...nodes, { x: q.x, y: q.y }])
     draftDrag.current = { kind: 'place', start: q, moved: false }
   }
@@ -212,10 +310,12 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     const nodes = draftRef.current
     if (!d) {
       const last = nodes[nodes.length - 1]
-      setCursor(last && e.shiftKey ? snapAngle(last, raw) : snap(raw, e))
+      setCursor(last && e.shiftKey ? snapAngle(last, raw) : snapDraft(raw, e))
       return
     }
     if (!d.moved && dist(d.start, raw) * zoom() < DRAG_PX) return
+    // Placing a node already recorded its step; pulling a new handle from the last one is its own.
+    if (!d.moved && d.kind === 'lastOut') record()
     d.moved = true
     const h = e.shiftKey ? snapAngle(d.start, raw) : raw
     const next = nodes.slice()
@@ -244,6 +344,8 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       // A click on the last node turns it into a corner going forward.
       const next = draftRef.current.slice()
       const n = { ...next[next.length - 1] }
+      if (!n.out && !n.smooth) return
+      record()
       delete n.out
       n.smooth = false
       next[next.length - 1] = n
@@ -263,9 +365,11 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     st.patchShapes([s.id], (x) => withPen(x, pen))
   }
 
-  /** The handles the editor shows: the picked node's and the facing ones of its neighbours. */
-  const visibleHandles = (pens: PenContour[], pk: NodeRef | null): { c: number; i: number; side: 'in' | 'out' }[] => {
-    if (!pk || !pens[pk.c] || !pens[pk.c].nodes[pk.i]) return []
+  /** The handles the editor shows: a single picked node's and the facing ones of its neighbours. */
+  const visibleHandles = (pens: PenContour[], refs: NodeRef[]): { c: number; i: number; side: 'in' | 'out' }[] => {
+    const live = alive(pens, refs)
+    if (live.length !== 1) return []
+    const pk = live[0]
     const pc = pens[pk.c]
     const len = pc.nodes.length
     const out: { c: number; i: number; side: 'in' | 'out' }[] = [
@@ -285,7 +389,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     const z = zoom()
     const tol = hitPx(e) / z
     const pens = worldPen(s)
-    for (const h of visibleHandles(pens, pickedRef.current)) {
+    for (const h of visibleHandles(pens, useStore.getState().penPicked)) {
       if (dist(pens[h.c].nodes[h.i][h.side]!, p) <= tol) return { kind: 'handle' as const, ...h }
     }
     let bestNode: (NodeRef & { d: number }) | null = null
@@ -299,6 +403,21 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     const seg = nearestOnPen(pens, p)
     if (seg && seg.d <= tol) return { kind: 'segment' as const, ...seg }
     return null
+  }
+
+  const startNodeDrag = (s: Shape, grabbed: NodeRef, nodes: NodeRef[], e: PtrEvent, origin: Pt, moved: boolean) => {
+    const pens = penOf(s)!
+    editDrag.current = { kind: 'node', ...grabbed, nodes, from: nodes.map((r) => pens[r.c].nodes[r.i]), start: toWorld(e.clientX, e.clientY), origin, moved }
+  }
+
+  /** Box selection: pick the nodes inside the box (world mm); `additive` keeps those already picked. */
+  const selectBox = (a: Pt, b: Pt, additive: boolean) => {
+    const s = liveEdit()
+    if (!s) return
+    const pens = worldPen(s)
+    const inside = nodesInBox(pens, a, b)
+    const kept = additive ? alive(pens, useStore.getState().penPicked).filter((r) => !inside.some(sameNode(r))) : []
+    setPicked([...kept, ...inside])
   }
 
   /** Pointer down in the editor. False when it missed the path, so the caller treats it as a normal click. */
@@ -317,8 +436,20 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       return true
     }
     if (hit.kind === 'node') {
-      setPicked({ c: hit.c, i: hit.i })
+      const ref = { c: hit.c, i: hit.i }
+      const cur = alive(penOf(s)!, useStore.getState().penPicked)
+      const has = cur.some(sameNode(ref))
+      if (e.shiftKey && !e.altKey) {
+        // Shift-click adds the node to the selection, or takes it out.
+        lastClick.current = null
+        setPicked(has ? cur.filter((r) => !sameNode(ref)(r)) : [...cur, ref])
+        return true
+      }
+      // Grabbing one of several picked nodes drags them all.
+      const nodes = has ? cur : [ref]
+      setPicked(nodes)
       if (e.altKey || dbl) {
+        setPicked([ref])
         lastClick.current = null
         const pens = penOf(s)!.slice()
         pens[hit.c] = toggleSmooth(pens[hit.c], hit.i)
@@ -328,7 +459,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       }
       const n = penOf(s)![hit.c].nodes[hit.i]
       const w = shapeToWorld(s, n)
-      editDrag.current = { kind: 'node', c: hit.c, i: hit.i, start: toWorld(e.clientX, e.clientY), origin: w, moved: false }
+      startNodeDrag(s, ref, nodes, e, w, false)
       return true
     }
     // On a segment: a new node there, which can be dragged right away.
@@ -337,8 +468,9 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     st.checkpoint()
     commit(s, pens)
     const i = hit.seg + 1
-    setPicked({ c: hit.contour, i })
-    editDrag.current = { kind: 'node', c: hit.contour, i, start: toWorld(e.clientX, e.clientY), origin: hit.pt, moved: true }
+    const ref = { c: hit.contour, i }
+    setPicked([ref])
+    startNodeDrag(liveEdit()!, ref, [ref], e, hit.pt, true)
     return true
   }
 
@@ -363,9 +495,21 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       if (!d.moved) st.checkpoint()
       d.moved = true
       const target = { x: d.origin.x + raw.x - d.start.x, y: d.origin.y + raw.y - d.start.y }
-      const w = e.shiftKey ? snapAngle(d.origin, target) : snap(target, e, s.id)
-      nodes[d.i] = moveNode(nodes[d.i], toLocal(s, w))
-    } else {
+      const w = e.shiftKey ? snapAngle(d.origin, target) : snap(target, e, stationaryPaths(worldPen(s), d.nodes), s.id)
+      const to = toLocal(s, w)
+      const at = d.nodes.findIndex(sameNode(d))
+      const dx = to.x - d.from[at].x
+      const dy = to.y - d.from[at].y
+      d.nodes.forEach((r, k) => {
+        const n = d.from[k]
+        const next = pens[r.c].nodes.slice()
+        next[r.i] = moveNode(n, { x: n.x + dx, y: n.y + dy })
+        pens[r.c] = { closed: pens[r.c].closed, nodes: next }
+      })
+      commit(s, pens)
+      return true
+    }
+    {
       if (!d.moved) st.checkpoint()
       d.moved = true
       const anchor = shapeToWorld(s, nodes[d.i])
@@ -378,7 +522,10 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
   }
 
   const editUp = () => {
-    if (editDrag.current) clearGuides()
+    const d = editDrag.current
+    // A click (no drag) on one of several picked nodes leaves just that one picked.
+    if (d?.kind === 'node' && !d.moved && d.nodes.length > 1) setPicked([{ c: d.c, i: d.i }])
+    if (d) clearGuides()
     editDrag.current = null
   }
 
@@ -404,6 +551,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
         finish(false)
       } else if ((e.key === 'Backspace' || e.key === 'Delete') && nodes.length) {
         e.preventDefault()
+        record()
         setDraft(nodes.slice(0, -1))
       }
       return
@@ -415,29 +563,27 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       st.setPenEdit(null)
       return
     }
-    const pk = pickedRef.current
     const pens = penOf(s)!
-    if (!pk || !pens[pk.c]?.nodes[pk.i]) return
+    const refs = alive(pens, useStore.getState().penPicked)
+    if (!refs.length) return
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
-      const next = pens.slice()
-      const pc = deleteNode(next[pk.c], pk.i)
-      if (pc) next[pk.c] = pc
-      else next.splice(pk.c, 1)
       st.checkpoint()
-      commit(s, next)
-      setPicked(null)
+      commit(s, deleteNodes(pens, refs))
+      setPicked([])
     } else if (e.key.startsWith('Arrow')) {
       e.preventDefault()
       const step = (st.doc.units === 'in' ? MM_PER_IN / 16 : 1) * (e.shiftKey ? 10 : 1)
       const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
       const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-      const n = pens[pk.c].nodes[pk.i]
-      const w = shapeToWorld(s, n)
-      const next = pens.slice()
-      const nodes = next[pk.c].nodes.slice()
-      nodes[pk.i] = moveNode(n, toLocal(s, { x: w.x + dx, y: w.y + dy }))
-      next[pk.c] = { closed: next[pk.c].closed, nodes }
+      const next = pens.map((pc, c) => ({
+        closed: pc.closed,
+        nodes: pc.nodes.map((n, i) => {
+          if (!refs.some(sameNode({ c, i }))) return n
+          const w = shapeToWorld(s, n)
+          return moveNode(n, toLocal(s, { x: w.x + dx, y: w.y + dy }))
+        }),
+      }))
       st.checkpoint()
       commit(s, next)
     }
@@ -510,13 +656,12 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
 
     if (editShape) {
       const pens = worldPen(editShape)
-      const pk = picked && pens[picked.c]?.nodes[picked.i] ? picked : null
       return (
         <g className="cv-draft cv-pen cv-pen-edit">
-          {hint('Drag points and handles · click the path to add a point · ⌥ click a point for smooth / corner · Delete removes · Esc to finish')}
-          {visibleHandles(pens, pk).map((h) => handleEls(pens[h.c].nodes[h.i], `${h.c}-${h.i}`, [h.side]))}
+          {hint('Drag points and handles · drag a box or ⇧ click to select several · click the path to add · ⌥ click for smooth / corner · Esc to finish')}
+          {visibleHandles(pens, picked).map((h) => handleEls(pens[h.c].nodes[h.i], `${h.c}-${h.i}`, [h.side]))}
           {pens.map((pc, c) =>
-            pc.nodes.map((n, i) => square(n, `${c}-${i}`, pk && pk.c === c && pk.i === i ? 'is-picked' : n.in || n.out ? 'is-smooth' : '')),
+            pc.nodes.map((n, i) => square(n, `${c}-${i}`, picked.some(sameNode({ c, i })) ? 'is-picked' : n.in || n.out ? 'is-smooth' : '')),
           )}
         </g>
       )
@@ -533,6 +678,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     editDown,
     editMove,
     editUp,
+    selectBox,
     editing: !!editShape,
     clearCursor: () => setCursor(null),
     cursorStyle,

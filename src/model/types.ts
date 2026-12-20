@@ -22,6 +22,8 @@ export interface PenNode {
   in?: Pt
   out?: Pt
   smooth?: boolean
+  /** With `smooth`: the two handles also keep the same length. */
+  mirrored?: boolean
 }
 
 export interface PenContour {
@@ -94,6 +96,24 @@ export interface SvgSource {
   cutType: CutType
 }
 
+export type ModifierType = 'array' | 'radial' | 'mirror' | 'offset'
+
+/**
+ * One step of a shape's procedural stack (geometry/modifiers). Lengths are mm and angles degrees,
+ * in the shape's own frame before its rotation.
+ */
+export type Modifier = {
+  id: string
+  /** Switched off: kept in the stack but not applied. */
+  off?: boolean
+} & (
+  | { type: 'array'; count: number; dx: number; dy: number; merge: boolean }
+  | { type: 'radial'; count: number; radius: number; start: number; sweep: number; rotate: boolean; merge: boolean }
+  /** `angle` is the side the reflected copy goes to (0 = right, 90 = below). */
+  | { type: 'mirror'; angle: number; gap: number; merge: boolean }
+  | { type: 'offset'; distance: number; join: 'round' | 'miter' | 'square'; keep: boolean }
+)
+
 export interface Shape {
   id: string
   name: string
@@ -111,6 +131,8 @@ export interface Shape {
   params?: Record<string, number | string | boolean>
   /** Pen tool paths: the editable Bézier source of `contours` (one per contour, same local frame). */
   pen?: PenContour[]
+  /** Procedural modifiers, applied over the contours in order without changing them. */
+  modifiers?: Modifier[]
   cut: CutSettings
   hidden?: boolean
   locked?: boolean
@@ -210,7 +232,7 @@ export type ShapesImport = {
  * wrapping its own shapes (the dovetail dialog's two board layouts).
  */
 export type ImportPayload = ShapesImport | {
-  parts: ImportPart[]
+  parts: (ImportPart | ShapesImport)[]
   /** Non-fatal problems to show the user (unsupported content, skipped elements). */
   warnings?: string[]
 }

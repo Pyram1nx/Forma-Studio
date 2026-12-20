@@ -1,7 +1,8 @@
-import type { DocSettings, Pt, Shape, SnapKind } from '../model/types'
+import type { DocSettings, PenContour, Pt, Shape, SnapKind } from '../model/types'
 import { SNAP_KINDS } from '../model/types'
 import { wbbox, world } from './geomCache'
 import { snapToGridLines } from './grid'
+import { flattenPen } from '../geometry/pen'
 
 export interface SnapGuide {
   axis: 'x' | 'y'
@@ -97,6 +98,15 @@ export function alignLines(shapes: Shape[], on: Record<SnapKind, boolean>): { xs
   }
   if (on.origin) pt({ x: 0, y: 0 })
   return { xs, ys }
+}
+
+/**
+ * A pen path's own points and segments (world coordinates) as a snap target. Each anchor is added on its own too,
+ * because a smooth one is no sharp vertex of the flattened curve.
+ */
+export function penTarget(pens: PenContour[]): Shape {
+  const contours = pens.flatMap((pc) => [flattenPen(pc), ...pc.nodes.map((n) => ({ pts: [{ x: n.x, y: n.y }], closed: false }))])
+  return { id: 'pen-target', name: '', kind: 'path', contours, x: 0, y: 0, rotation: 0, sx: 1, sy: 1, cut: { type: 'online', depth: 0 } } as Shape
 }
 
 /** Alignment coordinates (world x / y) a moving or picked thing can line up with, per enabled target. */

@@ -12,6 +12,7 @@ import { offsetContours } from '../geometry/offset'
 import { bboxOfContours, bboxValid, emptyBBox, toWorld, worldContours } from '../geometry/transform'
 import { affineOf, composeAffine, mapPen, penOf, penToD } from '../geometry/pen'
 import { liveSource, sourceAttrs } from './svgSource'
+import { hasModifiers } from '../geometry/modifiers'
 import { penBounds } from '../geometry/curves'
 
 export const SHAPER_NS = 'http://www.shapertools.com/namespaces/shaper'
@@ -63,10 +64,12 @@ export function exportSVG(doc: StudioDoc, only?: Shape[], { includeReference = f
     // Open paths can only be cut on-line or used as guides.
     const type: CutType = allOpen && s.cut.type !== 'guide' ? 'online' : s.cut.type
     // An imported element that is still exactly itself goes back out as that same element, offset and all.
-    const src = liveSource(s)
+    // Modified shapes go out as the outlines the stack produces.
+    const modified = hasModifiers(s)
+    const src = modified ? null : liveSource(s)
     if (src) return { s, type, allOpen, cs: worldContours(s), pen: penOf(s), src }
     // With no offset to apply, curved shapes export their true curves (exact arcs for the Origin, not facets).
-    const pen = !s.cut.offset || type === 'guide' ? penOf(s) : null
+    const pen = !modified && (!s.cut.offset || type === 'guide') ? penOf(s) : null
     return { s, type, allOpen, cs: exportContours(s, type), pen, src: null }
   })
 

@@ -120,6 +120,18 @@ export const IconFlipOffset = F(<path fillRule="evenodd" clipRule="evenodd" d="M
 export const IconShapeShifter = F(<path fillRule="evenodd" clipRule="evenodd" d="M8.97492 15.9498C9.29714 15.9498 9.61426 15.928 9.92488 15.8857L11.685 22.4545L22.5 11.6395L15.893 9.8692C15.9305 9.5764 15.9498 9.27792 15.9498 8.97492C15.9498 5.12278 12.8271 2 8.97492 2C5.12278 2 2 5.12278 2 8.97492C2 12.8271 5.12278 15.9498 8.97492 15.9498ZM7.72671 7.68118L15.893 9.8692C15.4942 12.9875 13.0353 15.4617 9.92488 15.8857L7.72671 7.68118Z" />)
 export const IconMirrorV = F(<path d="M2 18L20 18L20 12L18 12L18 16L4 16L4 12L2 12L2 18ZM3.49691e-07 10L22 10L22 8L4.37114e-07 8L3.49691e-07 10ZM2 6L20 6L20 -8.74228e-08L2 -8.74228e-07L2 6Z" />, '0 0 22 18')
 export const IconMirrorH = F(<path d="M18 20V2H12V4H16V18H12V20H18ZM10 22V0H8V22H10ZM6 20V2H0V20H6Z" />, '0 0 18 22')
+// Align: a guide line with two bars set against (or centred on) it.
+export const IconAlignLeft = F(<path d="M3 2H5V22H3ZM7 6H21V10H7ZM7 14H15V18H7Z" />)
+export const IconAlignCenter = F(<path d="M11 2H13V6H19V10H13V14H17V18H13V22H11V18H7V14H11V10H5V6H11Z" />)
+export const IconAlignRight = F(<path d="M19 2H21V22H19ZM3 6H17V10H3ZM9 14H17V18H9Z" />)
+export const IconAlignTop = F(<path d="M2 3H22V5H2ZM6 7H10V21H6ZM14 7H18V15H14Z" />)
+export const IconAlignMiddle = F(<path d="M2 11H6V5H10V11H14V7H18V11H22V13H18V17H14V13H10V19H6V13H2Z" />)
+export const IconAlignBottom = F(<path d="M2 19H22V21H2ZM6 3H10V17H6ZM14 9H18V17H14Z" />)
+// Point types of the pen editor: a sharp corner, then an anchor with equal, unequal and independent arms.
+export const IconPointCorner = I(<><path d="M4 19 12 7l8 12" /><rect x="10" y="5" width="4" height="4" fill="currentColor" /></>)
+export const IconPointMirrored = I(<><path d="M3 8h18M4 19c2-7 5-10 8-10s6 3 8 10" /><rect x="10" y="6" width="4" height="4" fill="currentColor" /><circle cx="3.5" cy="8" r="1.5" /><circle cx="20.5" cy="8" r="1.5" /></>)
+export const IconPointAligned = I(<><path d="M3 8h13M4 19c0-7 2-11 5-11 5 0 9 4 11 11" /><rect x="7" y="6" width="4" height="4" fill="currentColor" /><circle cx="3.5" cy="8" r="1.5" /><circle cx="17" cy="8" r="1.5" /></>)
+export const IconPointFree = I(<><path d="M4 5l8 8 8-5M4 20c2-4 5-6 8-7 3 1 6 3 8 7" /><rect x="10" y="11" width="4" height="4" fill="currentColor" /><circle cx="4" cy="5" r="1.5" /><circle cx="20" cy="8" r="1.5" /></>)
 export const IconDuplicate = F(<><path d="M14 8V2H2V14H8V8H14Z" /><path fillRule="evenodd" clipRule="evenodd" d="M10 10H22V22H10V10ZM15 20V17H12V15H15V12H17V15H20V17H17V20H15Z" /></>)
 export const IconDuplicateInPlace = F(<><path d="M15 5V4H4V15H5V5H15Z" /><path fillRule="evenodd" clipRule="evenodd" d="M7 7H19V19H7V7ZM12 17V14H9V12H12V9H14V12H17V14H14V17H12Z" /></>)
 export const IconDelete = F(<path fillRule="evenodd" clipRule="evenodd" d="M15.5 4H19V6H5V4H8.5L9.5 3H14.5L15.5 4ZM18 21H6V7.5H18V21Z" />)
@@ -340,3 +352,7 @@ export const IconCutLines = I(
 )
 export const IconOffsetArrow = I(<><path d="M3 12h12M10.5 7.5 15 12l-4.5 4.5" /><path d="M20 5v14" /></>)
 export const IconDiameter = I(<><circle cx="12" cy="12" r="7.5" /><path d="M6 18 18 6" /></>)
+// A stack of adjustable steps.
+export const IconModifiers = I(<><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="15" cy="18" r="2" /></>)
+export const IconArray = I(<><rect x="3" y="9" width="5" height="6" rx="1" /><rect x="10" y="9" width="5" height="6" rx="1" strokeDasharray="2 2" /><rect x="17" y="9" width="4" height="6" rx="1" strokeDasharray="2 2" /></>)
+export const IconRadialArray = I(<><circle cx="12" cy="5" r="2.5" /><circle cx="18" cy="15.5" r="2.5" /><circle cx="6" cy="15.5" r="2.5" /><circle cx="12" cy="12" r="1" /></>)

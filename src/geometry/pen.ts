@@ -79,6 +79,7 @@ export function mapPen(pens: PenContour[], f: (p: Pt) => Pt): PenContour[] {
       if (n.in) q.in = f(n.in)
       if (n.out) q.out = f(n.out)
       if (n.smooth) q.smooth = true
+      if (n.mirrored) q.mirrored = true
       return q
     }),
   }))
@@ -179,6 +180,9 @@ export function splitSegment(pc: PenContour, i: number, t: number): PenContour {
     mid = { ...lerp(r0, r1, t), in: r0, out: r1, smooth: true }
     if (a.out) a.out = q0
     if (b.in) b.in = q2
+    // Their handles on this side just got shorter, so the two are no longer equal.
+    delete a.mirrored
+    delete b.mirrored
   }
   nodes.splice(i + 1, 0, mid)
   return { closed: pc.closed, nodes }
@@ -189,6 +193,25 @@ export function deleteNode(pc: PenContour, i: number): PenContour | null {
   const nodes = pc.nodes.filter((_, k) => k !== i)
   if (nodes.length < 2) return null
   return { closed: pc.closed && nodes.length >= 3, nodes }
+}
+
+/** One node of a pen path: contour and node index. */
+export type NodeRef = { c: number; i: number }
+
+/** The nodes whose anchors lie inside the box spanned by two points (either way round). */
+export function nodesInBox(pens: PenContour[], a: Pt, b: Pt): NodeRef[] {
+  const inside = (v: number, p: number, q: number) => v >= Math.min(p, q) && v <= Math.max(p, q)
+  return pens.flatMap((pc, c) => pc.nodes.flatMap((n, i) => (inside(n.x, a.x, b.x) && inside(n.y, a.y, b.y) ? [{ c, i }] : [])))
+}
+
+/** Remove several nodes at once; a contour left with fewer than two nodes goes. */
+export function deleteNodes(pens: PenContour[], refs: NodeRef[]): PenContour[] {
+  return pens.flatMap((pc, c) => {
+    const gone = new Set(refs.filter((r) => r.c === c).map((r) => r.i))
+    if (!gone.size) return [pc]
+    const nodes = pc.nodes.filter((_, i) => !gone.has(i))
+    return nodes.length < 2 ? [] : [{ closed: pc.closed && nodes.length >= 3, nodes }]
+  })
 }
 
 /**
@@ -202,6 +225,7 @@ export function toggleSmooth(pc: PenContour, i: number): PenContour {
     delete n.in
     delete n.out
     delete n.smooth
+    delete n.mirrored
     return { closed: pc.closed, nodes }
   }
   const len = nodes.length
@@ -236,15 +260,105 @@ export function moveHandle(n: PenNode, side: 'in' | 'out', p: Pt, breakIt: boole
   const other = side === 'in' ? 'out' : 'in'
   if (breakIt) {
     q.smooth = false
+    delete q.mirrored
     return q
   }
-  if (n.smooth && n[other]) {
+  if (n.smooth && n.mirrored && n[other]) q[other] = { x: 2 * n.x - p.x, y: 2 * n.y - p.y }
+  else if (n.smooth && n[other]) {
     const o = n[other]!
     const ol = Math.hypot(o.x - n.x, o.y - n.y)
     const dl = Math.hypot(p.x - n.x, p.y - n.y)
     if (dl > 1e-9) q[other] = { x: n.x - ((p.x - n.x) / dl) * ol, y: n.y - ((p.y - n.y) / dl) * ol }
   }
   return q
+}
+
+/** How a node's handles behave: none, collinear and equal, collinear, or independent. */
+export type PointType = 'corner' | 'mirrored' | 'aligned' | 'free'
+
+export function pointType(n: PenNode): PointType {
+  if (!n.in && !n.out) return 'corner'
+  if (!n.smooth) return 'free'
+  return n.mirrored ? 'mirrored' : 'aligned'
+}
+
+/**
+ * Give node i the handles of a point type. Handles it already has are kept as far as the type allows; missing ones
+ * are made along the line between its neighbours (an end of an open path has only the side with a segment).
+ */
+export function setPointType(pc: PenContour, i: number, type: PointType): PenContour {
+  const nodes = pc.nodes.map((n) => ({ ...n }))
+  let n = nodes[i]
+  delete n.smooth
+  delete n.mirrored
+  if (type === 'corner') {
+    delete n.in
+    delete n.out
+    return { closed: pc.closed, nodes }
+  }
+  const len = nodes.length
+  const prev = i > 0 ? nodes[i - 1] : pc.closed ? nodes[len - 1] : null
+  const next = i < len - 1 ? nodes[i + 1] : pc.closed ? nodes[0] : null
+  if (!n.in && !n.out) {
+    const made = toggleSmooth({ closed: pc.closed, nodes }, i).nodes[i]
+    n = nodes[i] = { ...made }
+    delete n.smooth
+  }
+  // One handle only, with a segment on the other side too: continue it through the node.
+  const other = (h: Pt, to: PenNode) => {
+    const hl = Math.hypot(h.x - n.x, h.y - n.y)
+    const l = Math.hypot(to.x - n.x, to.y - n.y) / 3
+    return hl < 1e-9 ? undefined : { x: n.x - ((h.x - n.x) / hl) * l, y: n.y - ((h.y - n.y) / hl) * l }
+  }
+  if (!n.in && n.out && prev) n.in = other(n.out, prev)
+  if (!n.out && n.in && next) n.out = other(n.in, next)
+  if (type === 'free' || (!n.in && !n.out)) return { closed: pc.closed, nodes }
+  n.smooth = true
+  if (type === 'mirrored') n.mirrored = true
+  if (n.in && n.out) {
+    const unit = (h: Pt) => {
+      const l = Math.hypot(h.x - n.x, h.y - n.y)
+      return { x: l ? (h.x - n.x) / l : 0, y: l ? (h.y - n.y) / l : 0, l }
+    }
+    const a = unit(n.in)
+    const b = unit(n.out)
+    // The tangent halfway between the two arms; arms folded onto each other keep the outgoing one.
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    const d = Math.hypot(dx, dy)
+    if (d < 1e-9) {
+      dx = b.x
+      dy = b.y
+    } else {
+      dx /= d
+      dy /= d
+    }
+    const la = type === 'mirrored' ? (a.l + b.l) / 2 : a.l
+    const lb = type === 'mirrored' ? la : b.l
+    n.in = { x: n.x - dx * la, y: n.y - dy * la }
+    n.out = { x: n.x + dx * lb, y: n.y + dy * lb }
+  }
+  return { closed: pc.closed, nodes }
+}
+
+/**
+ * The parts of the paths that stay put while the `moving` nodes are dragged: runs of the other nodes, with the
+ * segments between them. They are what a dragged point can snap to on its own path.
+ */
+export function stationaryPaths(pens: PenContour[], moving: NodeRef[]): PenContour[] {
+  return pens.flatMap((pc, c) => {
+    const gone = new Set(moving.filter((r) => r.c === c).map((r) => r.i))
+    if (!gone.size) return [pc]
+    // A closed path is read from just past a moving node, so a run over its start stays in one piece.
+    const from = pc.closed ? Math.min(...gone) + 1 : 0
+    const runs: PenNode[][] = [[]]
+    for (let k = 0; k < pc.nodes.length; k++) {
+      const i = (from + k) % pc.nodes.length
+      if (gone.has(i)) runs.push([])
+      else runs[runs.length - 1].push(pc.nodes[i])
+    }
+    return runs.filter((r) => r.length).map((nodes) => ({ nodes, closed: false }))
+  })
 }
 
 /** Move an anchor and carry its handles with it. */
@@ -271,6 +385,7 @@ export function parsePen(raw: unknown): PenContour[] | undefined {
       if (ok(n.in)) q.in = { x: n.in.x, y: n.in.y }
       if (ok(n.out)) q.out = { x: n.out.x, y: n.out.y }
       if (n.smooth === true) q.smooth = true
+      if (n.smooth === true && n.mirrored === true) q.mirrored = true
       nodes.push(q)
     }
     out.push({ nodes, closed: (c as PenContour).closed === true })

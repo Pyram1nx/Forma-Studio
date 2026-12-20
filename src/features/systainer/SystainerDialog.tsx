@@ -12,6 +12,8 @@ import { importSVGFile } from '../../io/svgImport'
 import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconGlide, IconImportFile, IconMouse, IconRedo, IconReviewMode, IconShapes, IconSpeed, IconSwapDir, IconTrace, IconTrackpad, IconUnits, IconUndo, IconZoomPointer } from '../../ui/icons'
 import { usePrefs, type SysNav } from '../../state/prefs'
 import { NumField } from '../../editor/Panels'
+import { inScrubContinuation } from '../../ui/scrub'
+import { useScrubRestore } from '../../state/scrubRestore'
 import { Field } from '../carve3d/fields'
 import { getItem, itemParams, type CategoryId, type ItemDef } from './catalog'
 import { defaultLayout, depthRange, fillThickness, insertCuts, liveCuts, liveOverride, SHAPER_FOAM, evaluate, insertShapes, placedDepth, posed, type CutOverride, type Fit, type Layout, type Placed, type PlacedEval } from './layout'
@@ -426,9 +428,21 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
     else if (readScoped(STORE_KEY) !== next) writeScoped(STORE_KEY, next)
   }, [layout])
 
+  useScrubRestore(() => {
+    const was = layoutRef.current
+    const undos = [...past.current]
+    const redos = [...future.current]
+    return () => {
+      past.current = [...undos]
+      future.current = [...redos]
+      put(was)
+      syncHist()
+    }
+  })
   /** Apply a change as one undo step. */
   const commit = useCallback((next: Layout) => {
-    past.current.push(layoutRef.current)
+    // Later changes of one drag on a field's units belong to the step its first change made.
+    if (!inScrubContinuation()) past.current.push(layoutRef.current)
     if (past.current.length > 200) past.current.shift()
     future.current = []
     put(next)

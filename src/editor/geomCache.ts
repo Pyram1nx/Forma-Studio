@@ -4,6 +4,7 @@ import type { Contour, Shape } from '../model/types'
 import { worldContours, bboxOfContours, toWorld, type BBox } from '../geometry/transform'
 import { contoursToD } from '../geometry/svgPath'
 import { penOf, penToD } from '../geometry/pen'
+import { hasModifiers } from '../geometry/modifiers'
 import { computeCutGeometry, type CutGeometry } from './canvas/canvasMath'
 
 const worldCache = new WeakMap<Shape, Contour[]>()
@@ -33,7 +34,7 @@ export function worldD(s: Shape): string {
   let d = dCache.get(s)
   if (d === undefined) {
     // Shapes with true curves draw them (an affine map keeps a Bézier exact), so they stay smooth at any zoom.
-    const pen = penOf(s)
+    const pen = hasModifiers(s) ? null : penOf(s)
     d = pen ? penToD(pen, (p) => toWorld(s, p)) : contoursToD(world(s))
     dCache.set(s, d)
   }
