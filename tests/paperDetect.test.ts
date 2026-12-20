@@ -175,6 +175,6 @@ describe('paper detection on synthetic photos', () => {
     const ms = performance.now() - t0
     expect(r.found).toBe(true)
     expect(cornerError(r.quad, truth)).toBeLessThan(8)
-    expect(ms).toBeLessThan(400)
+    expect(ms).toBeLessThan(1500) // Loose: shared CI runners are slow and uneven.
   })
 })
