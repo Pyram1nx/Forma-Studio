@@ -34,10 +34,12 @@ interface Pad {
 }
 
 /** A field the pad takes over: number entries only, never opted-out fields. */
-function isPadField(el: Element | null): el is HTMLInputElement {
+export function isPadField(el: Element | null): el is HTMLInputElement {
   if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return false
   if (el.dataset.pad === 'off') return false
-  return el.inputMode === 'decimal' || el.inputMode === 'numeric' || el.type === 'number'
+  // A tamed field reads `none`; `data-pad-mode` keeps what it asked for.
+  const mode = el.inputMode === 'none' ? el.dataset.padMode : el.inputMode
+  return mode === 'decimal' || mode === 'numeric' || el.type === 'number'
 }
 
 /** Evaluate a typed entry: numbers with + - * / at their usual precedence, unary minus allowed. Null when incomplete or invalid. */
@@ -402,7 +404,10 @@ export function installNumpad() {
 
   const touch = () => window.matchMedia?.('(pointer: coarse)').matches ?? false
   const tame = (el: Element) => {
-    if (touch() && isPadField(el) && el.inputMode !== 'none') el.inputMode = 'none'
+    if (touch() && isPadField(el) && el.inputMode !== 'none') {
+      el.dataset.padMode = el.inputMode
+      el.inputMode = 'none'
+    }
   }
   const tameTree = (root: Element) => {
     if (root instanceof HTMLInputElement) tame(root)

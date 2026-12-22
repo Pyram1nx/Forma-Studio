@@ -49,7 +49,8 @@ export function convertCaliper(reading: string, docUnits: Units): { text: string
 function isTarget(el: Element | null): el is HTMLInputElement {
   if (!(el instanceof HTMLInputElement) || el.readOnly || el.disabled) return false
   if (!['text', 'number', 'search', ''].includes(el.type)) return false
-  if (el.inputMode === 'numeric' || el.closest('[data-caliper="off"]')) return false
+  // The touch number pad sets `none` and keeps the field's own mode in `data-pad-mode`.
+  if ((el.dataset.padMode ?? el.inputMode) === 'numeric' || el.closest('[data-caliper="off"]')) return false
   return true
 }
 

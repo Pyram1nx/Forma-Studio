@@ -1388,6 +1388,25 @@ kbd {
 .shape-creator__label {
   text-transform: lowercase;
 }
+/* "shapes" heading cross-fades into the name of the hovered shape. */
+.shape-creator__label--swap {
+  display: grid;
+  align-items: center;
+}
+.shape-creator__label--swap > span {
+  grid-area: 1 / 1;
+  transition: opacity 0.15s ease;
+}
+.shape-creator__swap-b {
+  opacity: 0;
+  text-transform: none;
+}
+.shape-creator__swap-b[data-on] {
+  opacity: 1;
+}
+.shape-creator__swap-a[data-off] {
+  opacity: 0;
+}
 
 /* ---------- Modifiers popover (the Make Shape card) ---------- */
 .shape-creator__head {

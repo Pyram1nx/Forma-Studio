@@ -1,7 +1,7 @@
-// Build public/models/systainer/sys-tloc.bin from the Festool T-Loc reference STLs
+// Build public/models/systainer/ from the Festool T-Loc reference STLs
 // (printables.com/model/237425, CC BY-NC-SA 4.0; see public/models/systainer/LICENSE.md).
 //
-//   node scripts/build-systainer-model.mjs <stl-dir> <out.bin>
+//   node scripts/build-systainer-model.mjs <stl-dir> <output-directory>
 //
 // <stl-dir> holds the printables download, extracted: "SYSn t-loc - SysN_Base-1.STL" for each
 // size plus the shared "SYS t-loc - Top-1/Latch-1/Latch_Cover-1/Handle-1/Hinge-Pin.STL".
@@ -18,8 +18,7 @@
 // height), so every part is placed with the SYS1 base's bounds and the taller bases with their
 // own.
 //
-// File: "SYSM" u32 partCount, then per part: u8 nameLen, name (ascii), u32 vertexCount,
-// u32 indexCount, f32 scale, int16[3 * vertexCount] (value * scale = mm), u32[indexCount].
+import { writeModels } from './pack-systainer.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import * as THREE from 'three'
@@ -27,7 +26,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 const [dir, outPath] = process.argv.slice(2)
 if (!outPath) {
-  console.error('usage: node scripts/build-systainer-model.mjs <stl-dir> <out.bin>')
+  console.error('usage: node scripts/build-systainer-model.mjs <stl-dir> <output-directory>')
   process.exit(1)
 }
 
@@ -147,22 +146,4 @@ const parts = Object.entries(FILES).map(([name]) => {
   return part(name, raw[name], o.zc, o.y0)
 })
 
-const chunks = [Buffer.from('SYSM'), u32(parts.length)]
-function u32(v) {
-  const b = Buffer.alloc(4)
-  b.writeUInt32LE(v)
-  return b
-}
-for (const p of parts) {
-  const f = Buffer.alloc(4)
-  f.writeFloatLE(p.scale)
-  chunks.push(Buffer.from([p.name.length]), Buffer.from(p.name, 'ascii'), u32(p.q.length / 3), u32(p.idx.length), f)
-  chunks.push(Buffer.from(p.q.buffer, p.q.byteOffset, p.q.byteLength))
-  // Keep the index block 4-byte aligned for the browser's typed-array view.
-  const used = chunks.reduce((s, c) => s + c.length, 0)
-  if (used % 4) chunks.push(Buffer.alloc(4 - (used % 4)))
-  chunks.push(Buffer.from(p.idx.buffer, p.idx.byteOffset, p.idx.byteLength))
-}
-fs.mkdirSync(path.dirname(outPath), { recursive: true })
-fs.writeFileSync(outPath, Buffer.concat(chunks))
-console.log(`wrote ${outPath} (${(fs.statSync(outPath).size / 1024 / 1024).toFixed(1)} MB)`)
+await writeModels(parts, outPath)

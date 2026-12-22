@@ -6,7 +6,7 @@
     <!-- H -->
     <path transform="translate(112 0)" d="M0 6V94M70 6V94M0 50H70"/>
     <!-- A (triangle, outline only) -->
-    <path transform="translate(234 0)" d="M0 94L49 6L98 94Z"/>
+    <path transform="translate(234 0)" d="M0 94L49 6L98 94"/>
     <!-- P -->
     <path transform="translate(384 0)" d="M0 94V6H32C50 6 62 16 62 30C62 44 50 52 32 52H0"/>
     <!-- E -->
@@ -22,6 +22,6 @@
     <!-- M -->
     <path transform="translate(1112 0)" d="M0 94V6L40 58L80 6V94"/>
     <!-- A (triangle, outline only) -->
-    <path transform="translate(1244 0)" d="M0 94L49 6L98 94Z"/>
+    <path transform="translate(1244 0)" d="M0 94L49 6L98 94"/>
   </g>
 </svg>

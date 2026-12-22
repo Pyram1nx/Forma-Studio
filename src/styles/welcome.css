@@ -1,6 +1,6 @@
 /* The welcome tour (editor/WelcomeTour): four slides over the studio on its first visit. Text on the
    left, artwork on the right; the "bleed" slide's art runs off the card's bottom and right edges
-   behind the text. The GIFs are drawn on white, so they multiply into the card in the light
+   behind the text. The SVGs are black line art with white fills, so they multiply into the card in the light
    appearance and are inverted (hue kept) and screened onto it in the dark one. */
 .modal-backdrop.welcome {
   z-index: 125;
@@ -155,32 +155,76 @@
   outline-offset: 2px;
 }
 
-/* Phones: one column, the art above the text. */
+/* Phones: one column that always fits the screen, nothing scrolls. Title and a small text at the top,
+   the art comes next, centred in the space left above the buttons. */
 @media (max-width: 700px) {
+  .modal-backdrop.welcome {
+    align-items: center;
+    padding: 12px;
+    box-sizing: border-box;
+  }
   .welcome__card,
   .welcome__card--bleed {
-    height: min(720px, 92vh);
+    width: 100%;
+    height: min(720px, calc(100dvh - 24px));
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
-    padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
+    column-gap: 0;
+    padding: 20px 18px calc(16px + env(safe-area-inset-bottom));
+  }
+  .welcome__text {
+    grid-row: 1;
+    overflow: visible;
+  }
+  .welcome__title {
+    font-size: 19px;
+  }
+  .welcome__subtitle {
+    margin-top: 4px;
+    font-size: 12.5px;
+  }
+  .welcome__body {
+    flex: none;
+    justify-content: flex-start;
+    padding: 10px 0 0;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .welcome__body p {
+    margin-bottom: 8px;
+  }
+  .welcome__links {
+    margin-top: 4px;
+    gap: 6px;
+  }
+  .welcome__links .welcome__btn {
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12px;
   }
   .welcome__art,
   .welcome__card--bleed .welcome__art {
     position: static;
     grid-column: 1;
-    grid-row: 1;
-    width: 100%;
-    height: auto;
-    max-height: 22vh;
-    object-fit: contain;
-    margin-bottom: 16px;
-  }
-  .welcome__text {
     grid-row: 2;
+    align-self: stretch;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: contain;
+    object-position: center;
+    margin-top: 12px;
+  }
+  /* The bleed art leaves its left side empty for the desktop text; on phones shift it back to centre. */
+  .welcome__card--bleed .welcome__art {
+    transform: translateX(-14%);
   }
   .welcome__nav {
     grid-row: 3;
-    margin-top: 16px;
+    margin-top: 12px;
+  }
+  .welcome__btn {
+    height: 36px;
   }
 }
 

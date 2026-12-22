@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BITS } from '../src/features/carve3d/bits'
+import { BITS, radiusAtHeight, reachDepth } from '../src/features/carve3d/bits'
 import {
   allBits,
   createBitLibrary,
@@ -41,6 +41,19 @@ describe('custom bits', () => {
     expect(ball.tipRadius).toBeCloseTo(3)
   })
 
+  it('joins a small spherical tip to the taper and respects a specified tip radius', () => {
+    const input = { name: 'Taper', type: 'taperedball' as const, diameter: 6.35, fluteLength: 25.4 }
+    const bit = customBitFromInput(input, 'custom-taper')
+    expect(bit).toMatchObject({ tipRadius: 0.79375, angle: 11 })
+    expect(radiusAtHeight(bit, 0)).toBeCloseTo(0)
+    expect(radiusAtHeight(bit, 1)).toBeLessThan(1)
+    expect(radiusAtHeight(bit, 10)).toBeGreaterThan(radiusAtHeight(bit, 1))
+    expect(radiusAtHeight(bit, 20)).toBeLessThan(bit.diameter / 2)
+    const fine = customBitFromInput({ ...input, tipRadius: 0.25, angle: 6 }, 'custom-fine')
+    expect(radiusAtHeight(fine, 0.1)).toBeCloseTo(0.2)
+    expect(fine.angle).toBe(6)
+  })
+
   it('keep the given id even when finish() would slug it differently', () => {
     const b = customBitFromInput({ name: 'Odd / Name!!', type: 'vbit', diameter: 6, fluteLength: 5, angle: 30 }, 'custom-fixed')
     expect(b.id).toBe('custom-fixed')
@@ -49,6 +62,48 @@ describe('custom bits', () => {
 })
 
 describe('the library store', () => {
+  it('round-trips an engraver with a sharp or flat tip, a neck and an independent depth limit', () => {
+    const storage = fakeStorage()
+    const { addCustomBit, updateCustomBit } = createBitLibrary(storage).getState()
+    const input = { name: 'Engraver', type: 'vbit' as const, subtype: 'engraving', diameter: 6, fluteLength: 6 }
+    const sharp = addCustomBit(input)
+    expect(sharp).toMatchObject({ angle: 60, group: 'engraving', tipDiameter: 0, usableLength: null })
+    expect(reachDepth(sharp)).toBe(6)
+    updateCustomBit(sharp.id, { ...input, angle: 90, tipDiameter: 0.2, usableLength: 12, overallLength: 60, maxDepth: 3 })
+    const [bit] = createBitLibrary(storage).getState().custom
+    expect(bit).toMatchObject({ subtype: 'engraving', angle: 90, tipDiameter: 0.2, usableLength: 12, fluteLength: 6 })
+    expect(radiusAtHeight(bit, 1)).toBeCloseTo(1.1)
+    expect(reachDepth(bit)).toBe(3)
+    expect(reachDepth({ ...bit, maxDepth: null })).toBe(12)
+  })
+
+  it('preserves specialty dimensions and the selected shoulder through edits and reloads', () => {
+    const storage = fakeStorage()
+    const { addCustomBit, updateCustomBit } = createBitLibrary(storage).getState()
+    const slot = { name: 'Slot', type: 'undercut' as const, subtype: 't-slot', diameter: 12, fluteLength: 15, shankDiameter: 8 }
+    const bit = addCustomBit(slot)
+    expect(bit.flutes).toBe(1)
+    updateCustomBit(bit.id, { ...slot, neckDiameter: 6, headLength: 4, flutes: 2 })
+    addCustomBit({ ...slot, name: 'Dove', subtype: 'dovetail', angle: 12 })
+    addCustomBit({ ...slot, name: 'Clear', type: 'flat', subtype: 'clearing', look: { shoulder: 'straight', helixAngle: 24 } })
+    const [a, b, c] = createBitLibrary(storage).getState().custom
+    expect(a).toMatchObject({ subtype: 't-slot', neckDiameter: 6, headLength: 4, flutes: 2, carvable: false })
+    expect(b).toMatchObject({ subtype: 'dovetail', angle: 12, carvable: false })
+    expect(c).toMatchObject({ look: { shoulder: 'straight', helixAngle: 24 }, carvable: true })
+  })
+
+  it('keeps the coving subtype, curved profile and two inserts across edits', () => {
+    const storage = fakeStorage()
+    const { addCustomBit, updateCustomBit } = createBitLibrary(storage).getState()
+    const input = { name: 'Cove', type: 'ball' as const, subtype: 'coving', diameter: 19.4, fluteLength: 11, shankDiameter: 8 }
+    const coving = addCustomBit(input)
+    expect(coving).toMatchObject({ group: 'specialty', flutes: 2, spiral: false, tipRadius: 9.7 })
+    updateCustomBit(coving.id, { ...input, diameter: 16 })
+    const [saved] = createBitLibrary(storage).getState().custom
+    expect(saved).toMatchObject({ subtype: 'coving', flutes: 2, tipRadius: 8 })
+    expect(radiusAtHeight(saved, 8)).toBeCloseTo(8)
+  })
+
   it('ownership round-trips through storage', () => {
     const storage = fakeStorage()
     const a = createBitLibrary(storage)

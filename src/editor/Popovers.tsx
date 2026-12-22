@@ -36,6 +36,8 @@ export function ShapesPopover() {
   const popover = useStore((s) => s.popover)
   const mode = useStore((s) => s.mode)
   const [query, setQuery] = useState('')
+  // Name of the shape under the pointer/focus; the "shapes" heading fades into it.
+  const [hoverShape, setHoverShape] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   // Results are tagged with the query they answer, so a slow reply never shows under a newer query.
   const [iconRes, setIconRes] = useState<{ q: string; hits: IconHit[]; total: number; error: boolean; loadingMore?: boolean } | null>(null)
@@ -105,6 +107,12 @@ export function ShapesPopover() {
   // The search filters basic shapes (by label) and templates (by name).
   const q = query.trim().toLowerCase()
   const basics = q ? BASIC_SHAPES.filter((b) => b.label.toLowerCase().includes(q)) : BASIC_SHAPES
+  const scribble = !q || 'scribble'.includes(q) || 'freehand draw'.includes(q)
+  // Scribble opens its pad, as Add Text opens Edit Text.
+  const openScribble = () => {
+    dismissPopover()
+    st().openDialog('scribble')
+  }
   const templates = q ? TEMPLATES.filter((t) => t.name.toLowerCase().includes(q)) : TEMPLATES
   return (
     <div className="shape-creator" role="dialog" aria-label="Make shape">
@@ -118,15 +126,23 @@ export function ShapesPopover() {
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
-      {basics.length > 0 && (
+      {(basics.length > 0 || scribble) && (
         <>
-          <div className="shape-creator__label">shapes</div>
-          <div className="shape-creator__basic">
+          <div className="shape-creator__label shape-creator__label--swap" aria-hidden="true">
+            <span className="shape-creator__swap-a" data-off={hoverShape ? '' : undefined}>shapes</span>
+            <span className="shape-creator__swap-b" data-on={hoverShape ? '' : undefined}>{hoverShape}</span>
+          </div>
+          <div className="shape-creator__basic" onMouseLeave={() => setHoverShape(null)} onBlur={() => setHoverShape(null)}>
             {basics.map((b) => (
-              <button key={b.id} className="basic-shape-btn" title={b.label} aria-label={b.label} onClick={() => place(createBasic(b.id, viewCentre().x, viewCentre().y))}>
+              <button key={b.id} className="basic-shape-btn" title={b.label} aria-label={b.label} onMouseEnter={() => setHoverShape(b.label)} onFocus={() => setHoverShape(b.label)} onClick={() => place(createBasic(b.id, viewCentre().x, viewCentre().y))}>
                 <TemplateIcon id={b.id} size={24} />
               </button>
             ))}
+            {scribble && (
+              <button className="basic-shape-btn" title="Scribble" aria-label="Scribble" onMouseEnter={() => setHoverShape('Scribble')} onFocus={() => setHoverShape('Scribble')} onClick={openScribble}>
+                <Ic.IconScribble size={24} />
+              </button>
+            )}
           </div>
         </>
       )}
@@ -167,7 +183,7 @@ export function ShapesPopover() {
           )}
         </>
       )}
-      {!basics.length && !templates.length && !icons.length && <div className="ss-muted shape-creator__none">No shapes or templates match “{trimmed}”.</div>}
+      {!basics.length && !scribble && !templates.length && !icons.length && <div className="ss-muted shape-creator__none">No shapes or templates match “{trimmed}”.</div>}
       <button className="shape-creator__close ss-btn-round" onClick={dismissPopover} aria-label="Close make shape">
         <Ic.IconClose />
       </button>
@@ -208,7 +224,7 @@ export function ShortcutsDialog() {
     ['Space + drag', mouseNav === 'pan' ? 'Pan (also right drag)' : 'Pan (also middle or right drag)'],
     ['Scroll', mouseNav === 'pan' ? 'Pan (middle drag zooms)' : 'Zoom'],
     ['Pinch / ⌘ scroll', 'Zoom'],
-    ['P', 'Pen tool (drag for curves, ⌥ breaks handles)'],
+    ['P', 'Pen tool (drag for curves, ⌥ breaks handles); switch it to Pencil for freehand strokes'],
     ['Enter / Backspace / Esc', 'Finish / remove last point / cancel while drawing'],
     ['Double-click a pen path', 'Edit its points (click a segment to add one, ⌥ click to toggle smooth)'],
     ['1 / 2 / 3', 'Design / Plan / Review'],

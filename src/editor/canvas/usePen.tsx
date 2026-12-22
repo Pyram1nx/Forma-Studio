@@ -5,6 +5,11 @@
 // drops its outgoing handle; a double click, Enter or Escape finishes an open path. Undo takes back
 // the points one at a time; with none left, it undoes the design and puts the pen away.
 //
+// Pencil (the pen's other mode, switched in the bar under the canvas): press and drag draws one
+// continuous stroke; on release it is smoothed into a few Bézier nodes by the Smoothness setting.
+// A stroke that ends on its start closes. The pencil stays out for the next stroke, and moving the
+// Smoothness slider re-smooths the stroke just drawn until it is moved or edited.
+//
 // Editing (a just-finished path opens in it; later visits: double-click a pen path or Edit Points
 // in the panel): drag anchors and handles, click a segment to add a node, Alt-click or double-click
 // a node to toggle smooth / corner, drag a box or Shift-click to select several, Delete removes the
@@ -14,7 +19,8 @@ import type { PenContour, PenNode, Pt, Shape } from '../../model/types'
 import { MM_PER_IN } from '../../model/types'
 import { useStore } from '../../state/store'
 import { alignOffsets, type AlignTo } from '../ops'
-import { newShapeCut } from '../../state/prefs'
+import { getPrefs, newShapeCut, usePrefs } from '../../state/prefs'
+import { endsAtStart, smoothStroke } from '../../geometry/freehand'
 import { uid } from '../../model/ids'
 import { bake, recenter, toWorld as shapeToWorld } from '../../geometry/transform'
 import { deleteNodes, flattenPen, mapPen, moveHandle, moveNode, nearestOnPen, nodesInBox, penOf, penToD, splitSegment, toggleSmooth, withPen, pointType, setPointType, stationaryPaths, type NodeRef, type PointType } from '../../geometry/pen'
@@ -68,6 +74,41 @@ export function penShapeFrom(nodes: PenNode[], close: boolean): Shape | null {
     sy: 1,
     cut: pc.closed ? newShapeCut() : newShapeCut('online'),
   })
+}
+
+/** The last pencil stroke: its samples (world mm) and the geometry it was given, so Smoothness can redo it. */
+let lastStroke: { id: string; samples: Pt[]; closed: boolean; placed: Pick<Shape, 'pen' | 'x' | 'y' | 'rotation' | 'sx' | 'sy'> } | null = null
+let lastResmooth = 0
+
+/** A pencil shape from freehand samples (world mm), smoothed; null when the stroke is too small. */
+export function pencilShapeFrom(samples: Pt[], smoothness: number, closed: boolean): Shape | null {
+  const c = smoothStroke(samples, smoothness, closed)
+  const s = c && penShapeFrom(c.nodes, c.closed)
+  if (!s) return null
+  return { ...s, name: s.pen![0].closed ? 'Closed Pencil Path' : 'Pencil Path' }
+}
+
+/** Whether the last pencil stroke is still in the design, untouched since it was drawn (or re-smoothed). */
+export function canResmooth(): boolean {
+  if (!lastStroke) return false
+  const s = useStore.getState().doc.shapes.find((x) => x.id === lastStroke!.id)
+  const p = lastStroke.placed
+  return !!s && s.pen === p.pen && s.x === p.x && s.y === p.y && s.rotation === p.rotation && s.sx === p.sx && s.sy === p.sy
+}
+
+/** Redo the last pencil stroke at a new smoothness. A run of quick changes (a slider drag) is one undo step. */
+export function resmoothLastStroke(smoothness: number) {
+  if (!canResmooth()) return
+  const ls = lastStroke!
+  const next = pencilShapeFrom(ls.samples, smoothness, ls.closed)
+  if (!next) return
+  const st = useStore.getState()
+  const now = performance.now()
+  if (now - lastResmooth > 700) st.checkpoint()
+  lastResmooth = now
+  const geom = { pen: next.pen, contours: next.contours, x: next.x, y: next.y, rotation: 0, sx: 1, sy: 1 }
+  st.patchShapes([ls.id], (x) => ({ ...x, ...geom, name: next.name }))
+  ls.placed = { pen: geom.pen, x: geom.x, y: geom.y, rotation: 0, sx: 1, sy: 1 }
 }
 
 /** Kinds that keep their curves but are not edited node by node: parametric shapes, text, and imported SVG (kept as in its file). */
@@ -175,6 +216,14 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
   }
   const [cursor, setCursor] = useState<Pt | null>(null)
   const draftDrag = useRef<DraftDrag | null>(null)
+  const penMode = usePrefs((s) => s.penMode)
+  /** The pencil stroke being drawn (world mm), or null between strokes. */
+  const [stroke, setStrokeState] = useState<Pt[] | null>(null)
+  const strokeRef = useRef<Pt[] | null>(null)
+  const setStroke = (p: Pt[] | null) => {
+    strokeRef.current = p
+    setStrokeState(p)
+  }
   const lastClick = useRef<{ t: number; x: number; y: number } | null>(null)
 
   /** Earlier and undone states of the draft, published to the store so Undo reaches them first. */
@@ -229,10 +278,21 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     if (tool !== 'pen') {
       setDraft([])
       setCursor(null)
+      setStroke(null)
       draftDrag.current = null
       forget()
     }
   }, [tool])
+  // Switching between Pen and Pencil drops whatever was half drawn.
+  useEffect(() => {
+    setDraft([])
+    setStroke(null)
+    draftDrag.current = null
+    lastClick.current = null
+    forget()
+    clearGuides()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [penMode])
   // Leaving the canvas drops the draft, and its history with it.
   useEffect(() => () => useStore.setState({ draftHistory: null }), [])
 
@@ -266,8 +326,31 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
 
   const snapDraft = (p: Pt, e: PtrEvent) => snap(p, e, draftRef.current.length ? [{ nodes: draftRef.current, closed: false }] : [])
 
+  const pencil = () => getPrefs().penMode === 'pencil'
+
+  /** Release of a pencil stroke: smooth it into a shape and keep the pencil out for the next one. */
+  const finishStroke = () => {
+    const samples = strokeRef.current
+    setStroke(null)
+    if (!samples || samples.length < 2) return
+    const z = zoom()
+    // Too short to be meant as a line (a click or a tremble).
+    if (Math.hypot(samples[samples.length - 1].x - samples[0].x, samples[samples.length - 1].y - samples[0].y) * z < 3 && samples.length < 4) return
+    const closed = endsAtStart(samples, HIT_MOUSE * 1.5 / z)
+    const s = pencilShapeFrom(samples, getPrefs().smoothness, closed)
+    if (!s) return
+    useStore.getState().addShapes([s], false)
+    lastStroke = { id: s.id, samples, closed, placed: { pen: s.pen, x: s.x, y: s.y, rotation: s.rotation, sx: s.sx, sy: s.sy } }
+    lastResmooth = 0
+  }
+
   const draftDown = (e: PtrEvent) => {
     const raw = toWorld(e.clientX, e.clientY)
+    if (pencil()) {
+      setCursor(null)
+      setStroke([raw])
+      return
+    }
     const nodes = draftRef.current
     const z = zoom()
     const tol = hitPx(e)
@@ -306,6 +389,17 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
 
   const draftMove = (e: PtrEvent) => {
     const raw = toWorld(e.clientX, e.clientY)
+    if (pencil()) {
+      const cur = strokeRef.current
+      if (!cur) {
+        setCursor(raw)
+        return
+      }
+      const last = cur[cur.length - 1]
+      // Samples at least a screen pixel apart; the smoothing thins them out afterwards.
+      if (dist(last, raw) * zoom() >= 1) setStroke([...cur, raw])
+      return
+    }
     const d = draftDrag.current
     const nodes = draftRef.current
     if (!d) {
@@ -336,6 +430,10 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
   }
 
   const draftUp = () => {
+    if (strokeRef.current) {
+      finishStroke()
+      return
+    }
     const d = draftDrag.current
     draftDrag.current = null
     if (!d) return
@@ -618,10 +716,24 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
 
     const vp = useStore.getState().viewport
     const hint = (text: string) => (
-      <text className="cv-pen-hint" x={vp.w / 2} y={vp.h - 62}>
+      <text className="cv-pen-hint" x={vp.w / 2} y={vp.h - (tool === 'pen' ? 80 : 62)}>
         {text}
       </text>
     )
+
+    if (tool === 'pen' && mode === 'design' && penMode === 'pencil') {
+      const z = zoom()
+      const pts = stroke ?? []
+      const nearStart = pts.length > 3 && endsAtStart(pts, (HIT_MOUSE * 1.5) / z)
+      return (
+        <g className="cv-draft cv-pen cv-pencil">
+          {!stroke && hint('Press and drag to draw · release to smooth it · end on the start to close · Esc to finish')}
+          {pts.length > 1 && <polyline points={pts.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ')} className="cv-pencil-stroke" />}
+          {pts.length > 3 && <circle cx={sx(pts[0].x)} cy={sy(pts[0].y)} r={5} className={'cv-pencil-start' + (nearStart ? ' is-close' : '')} />}
+          {cursor && !stroke && <circle cx={sx(cursor.x)} cy={sy(cursor.y)} r={3} className="cv-pencil-cursor" />}
+        </g>
+      )
+    }
 
     if (tool === 'pen' && mode === 'design' && (draft.length || cursor)) {
       const last = draft[draft.length - 1]

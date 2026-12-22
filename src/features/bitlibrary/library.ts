@@ -7,6 +7,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import { useStore } from 'zustand'
 import { BITS, finish, reachDepth, type Bit, type BitType } from '../carve3d/bits'
+import type { BitLook } from './renderBit'
 import { onRemoteSetting, readScoped, SYNCED_SETTINGS, writeScoped } from '../../storage/space'
 
 /** One owned bit: how many the user has, and their own note ("dull", "in the shop"...). */
@@ -40,19 +41,25 @@ export interface CustomBitInput {
   diameter: number
   /** Defaults to the cutting diameter. */
   shankDiameter?: number
-  /** Usable flute length from the tip, mm. */
+  /** Cutting edge length from the tip, mm. */
   fluteLength: number
+  /** Tip to shoulder, including any unfluted neck, mm. */
+  usableLength?: number | null
   overallLength?: number | null
   /** Stated maximum depth, mm; null (the default) lets the flute length be the limit. */
   maxDepth?: number | null
-  /** Included angle, degrees (V-bits, tapered ball). */
+  /** Included angle, or side angle for a dovetail, in degrees. */
   angle?: number | null
+  neckDiameter?: number
+  headLength?: number
   flutes?: number | null
   /** V-bit flat tip diameter, mm; 0 = sharp. */
   tipDiameter?: number | null
-  /** Tip radius, mm (ball nose, tapered ball); defaults to diameter / 2 for those types. */
+  /** Tip radius, mm. Defaults to D/2 for ball noses and D/8 for tapered ball noses. */
   tipRadius?: number | null
   imageUrl?: string | null
+  /** Finish and flute direction for the rendered picture. */
+  look?: BitLook
   notes?: string
 }
 
@@ -64,27 +71,42 @@ const DEFAULT_SUBTYPE: Record<BitType, string> = {
   undercut: 'custom undercut',
 }
 
+/** Match the proportions of the 11° catalogue bit. A full hemisphere erases the taper. */
+export const defaultTaperRadius = (diameter: number) => diameter / 8
+
 /** A well-formed Bit from form input: derived fields filled, nothing left for callers to guess. */
 export function customBitFromInput(input: CustomBitInput, id: string): Bit {
-  const ballLike = input.type === 'ball' || input.type === 'taperedball'
+  const tapered = input.type === 'taperedball'
+  const subtype = input.subtype?.trim() || DEFAULT_SUBTYPE[input.type]
+  const slot = input.type === 'undercut' && subtype === 't-slot'
+  const coving = input.type === 'ball' && subtype === 'coving'
   return {
     ...finish({
       name: input.name.trim() || 'Untitled bit',
       sku: null,
       type: input.type,
-      subtype: input.subtype?.trim() || DEFAULT_SUBTYPE[input.type],
+      subtype,
       diameter: input.diameter,
       shankDiameter: input.shankDiameter ?? input.diameter,
       fluteLength: input.fluteLength,
+      usableLength: input.usableLength ?? null,
       overallLength: input.overallLength ?? null,
       maxDepth: input.maxDepth ?? null,
-      angle: input.angle ?? null,
-      flutes: input.flutes ?? null,
+      angle: input.angle ?? (tapered ? 11 : input.type === 'vbit' && subtype === 'engraving' ? 60
+        : input.type === 'undercut' && subtype === 'dovetail' ? 15 : null),
+      ...(slot && {
+        neckDiameter: input.neckDiameter ?? input.diameter * (5 / 10.5),
+        headLength: input.headLength ?? input.fluteLength * (5 / 13),
+      }),
+      // Keep using the saved cutting-edge count for both flutes and T-slot blades.
+      flutes: coving ? 2 : input.flutes ?? (slot ? 1 : null),
       tipDiameter: input.type === 'vbit' ? (input.tipDiameter ?? 0) : null,
-      tipRadius: ballLike ? (input.tipRadius ?? input.diameter / 2) : null,
+      tipRadius: tapered ? input.tipRadius ?? defaultTaperRadius(input.diameter)
+        : input.type === 'ball' ? (coving ? input.diameter / 2 : input.tipRadius ?? input.diameter / 2) : null,
       inBox: false,
       productUrl: null,
       imageUrl: input.imageUrl?.trim() || null,
+      look: input.look,
       // An empty map: the user states everything, so nothing is marked "inferred" (≈) in the UI.
       stated: {},
       notes: input.notes?.trim() ?? '',
@@ -208,6 +230,12 @@ export function bitById(state: Pick<BitLibraryState, 'custom'>, id: string): Bit
 /** The bits the user owns (catalogue entries and custom bits), catalogue order. */
 export function ownedBits(state: Pick<BitLibraryState, 'custom' | 'owned'>): Bit[] {
   return allBits(state).filter((b) => state.owned[b.id])
+}
+
+/** Body colours used on the user's saved bits, newest first, without repeats. */
+export function myColors(custom: Bit[]): string[] {
+  const used = custom.map((b) => b.look?.body?.color.toLowerCase()).filter((c): c is string => !!c)
+  return [...new Set(used.reverse())]
 }
 
 // ---- suggestions ---------------------------------------------------------

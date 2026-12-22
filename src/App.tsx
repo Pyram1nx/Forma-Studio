@@ -11,6 +11,8 @@ import OffsetMode from './editor/OffsetMode'
 import RadiusMode from './editor/RadiusMode'
 import ShapeShifter from './editor/ShapeShifter'
 import TextDialog from './editor/TextDialog'
+import ScribbleDialog from './editor/ScribbleDialog'
+import PenOptions from './editor/PenOptions'
 import AppMenu from './editor/AppMenu'
 import AccountDialog from './account/AccountDialog'
 import { UnsavedWarning } from './editor/UnsavedWarning'
@@ -36,6 +38,7 @@ import './styles/mobile-sheet.css'
 import './styles/mobile-dialogs.css'
 import './styles/desktop.css'
 import './styles/text-tool.css'
+import './styles/freehand.css'
 import './styles/no-select.css'
 
 // Heavy feature dialogs are code-split so the core editor stays light.
@@ -308,6 +311,7 @@ export default function App() {
         <DesignPanel />
         <PlanPanel />
         <ActionBar />
+        <PenOptions />
       <ZoomControls />
         <ShapesPopover />
         <ModifiersPopover />
@@ -318,6 +322,7 @@ export default function App() {
         <HelpButton />
         <AppMenu />
         <TextDialog />
+        <ScribbleDialog />
         <ShortcutsDialog />
         <ReferenceDialog />
         <AccountDialog />

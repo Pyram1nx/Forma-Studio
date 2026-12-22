@@ -6,6 +6,7 @@ import type { Units } from '../../model/types'
 import { BITS, radiusAtHeight, type Bit, type BitField, type BitGroup } from './bits'
 import { reachRadius } from './carvePlan'
 import { useBitLibrary } from '../bitlibrary/library'
+import { drawnLength, profilePath } from '../bitlibrary/bitProfile'
 
 const GROUPS: { id: BitGroup; title: string }[] = [
   { id: 'origin', title: 'Ships with Origin' },
@@ -15,33 +16,8 @@ const GROUPS: { id: BitGroup; title: string }[] = [
   { id: 'specialty', title: 'Specialty' },
 ]
 
-/** Overall length used for drawing: the stated value, or a guess when Shaper does not state one. */
-const drawnLength = (bit: Bit) => bit.overallLength ?? bit.fluteLength + 20
-
 /** Half width of the widest part (cutter or shank), mm. */
 const halfWidth = (bit: Bit) => Math.max(bit.diameter / 2, (bit.shankDiameter ?? bit.diameter) / 2)
-
-/**
- * Closed side profile in mm, SVG coordinates (x right, y down, tip at y = 0). The right side
- * follows radiusAtHeight to the flute end, then the shank to the overall length; the left side
- * mirrors it.
- */
-function profilePath(bit: Bit): string {
-  const L = bit.fluteLength
-  const O = drawnLength(bit)
-  const shankR = (bit.shankDiameter ?? bit.diameter) / 2
-  const N = 48
-  const right: [number, number][] = []
-  for (let i = 0; i <= N; i++) {
-    const h = (L * i) / N
-    right.push([radiusAtHeight(bit, h), -h])
-  }
-  right.push([shankR, -L], [shankR, -O])
-  const left = right.slice().reverse().map(([x, y]) => [-x, y] as [number, number])
-  // The mirrored side runs from the shank top back down to the tip.
-  const pts = [...right, ...left]
-  return 'M ' + pts.map(([x, y]) => `${x.toFixed(3)} ${y.toFixed(3)}`).join(' L ') + ' Z'
-}
 
 /** Helix strokes suggesting the flutes of a spiral bit (none for straight-flute or non-spiral bits). */
 function helixStrokes(bit: Bit): string[] {
@@ -136,10 +112,12 @@ export default function BitGallery({ selectedId, onSelect, stepDown, units }: Bi
   const specs: [string, string][] = []
   specs.push(['Ø', value(bit, 'diameter', L(bit.diameter))])
   specs.push(['shank', value(bit, 'shankDiameter', L(bit.shankDiameter))])
-  specs.push(['flute length', value(bit, 'fluteLength', L(bit.fluteLength))])
+  specs.push([bit.subtype === 't-slot' || bit.subtype === 'coving' ? 'blade length' : 'flute length', value(bit, 'fluteLength', L(bit.fluteLength))])
+  if (bit.usableLength != null) specs.push(['usable length', L(bit.usableLength)])
   specs.push(['overall length', bit.overallLength === null ? 'not stated by Shaper' : value(bit, 'overallLength', L(bit.overallLength))])
   if (bit.angle !== null) specs.push(['angle', value(bit, 'angle', `${bit.angle}° included`)])
-  if (bit.flutes !== null) specs.push(['flutes', value(bit, 'flutes', String(bit.flutes))])
+  if (bit.subtype === 't-slot' || bit.subtype === 'coving') specs.push(['blades', String(bit.flutes ?? 1)])
+  else if (bit.flutes !== null) specs.push(['flutes', value(bit, 'flutes', String(bit.flutes))])
   if (bit.type === 'vbit') specs.push(['tip Ø', value(bit, 'tipDiameter', L(bit.tipDiameter ?? 0))])
   if (bit.type === 'ball' || bit.type === 'taperedball') specs.push(['tip R', value(bit, 'tipRadius', L(bit.tipRadius ?? bit.diameter / 2))])
   specs.push(['SKU', bit.sku ?? 'none (in Origin box)'])

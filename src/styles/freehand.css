@@ -1,0 +1,182 @@
+/* Freehand drawing: the pen tool's Pen / Pencil bar with its Smoothness slider, the pencil's
+   stroke on the canvas, and the Scribble pad. */
+
+/* ---------- Pen options bar (under the canvas while the pen tool is out) ---------- */
+.pen-options {
+  /* Centred with left/right 0 so the bar can use the full width before it wraps. */
+  position: absolute;
+  bottom: 15px;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100% - 30px);
+  box-sizing: border-box;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 5px;
+  border-radius: 13px;
+  background: var(--white);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  color: var(--gray-900);
+  white-space: nowrap;
+}
+.pen-options__modes {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--gray-100);
+}
+.pen-options__mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gray-700);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pen-options__mode:hover {
+  color: var(--blue-050);
+}
+.pen-options__mode.is-on {
+  background: var(--blue-050);
+  color: var(--on-accent);
+}
+.pen-options__modes {
+  flex: none;
+}
+/* When the bar wraps, the slider takes a row of its own and the two buttons stay together. */
+.pen-options .smoothness {
+  flex: 1 1 260px;
+  padding: 0 10px;
+}
+
+/* ---------- Smoothness slider (shared): the Trace slider with Trace's label and value ---------- */
+.smoothness {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.smoothness__label {
+  font: 600 13px/1 var(--font-ui);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gray-700);
+}
+.smoothness .trace-slider {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 120px;
+  max-width: 320px;
+}
+.smoothness__value {
+  min-width: 3ch;
+  text-align: right;
+  font: 600 14px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--blue-060);
+}
+
+/* ---------- Pencil on the canvas ---------- */
+.cv-pencil-stroke {
+  fill: none;
+  stroke: var(--blue-050);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cv-pencil-start {
+  fill: var(--white);
+  stroke: var(--blue-050);
+  stroke-width: 1.5px;
+}
+.cv-pencil-start.is-close {
+  fill: var(--blue-050);
+}
+.cv-pencil-cursor {
+  fill: var(--blue-050);
+  stroke: none;
+}
+
+/* ---------- Scribble pad ---------- */
+.scribble-dialog__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 20px 24px;
+}
+.scribble-pad {
+  width: min(960px, 100%);
+  height: min(560px, 100%);
+  flex: 1 1 auto;
+  max-height: 560px;
+  border-radius: 16px;
+  background: var(--gray-100);
+  border: 1.5px dashed var(--gray-200);
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.scribble-pad__stroke {
+  fill: none;
+  stroke: var(--blue-050);
+  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.scribble-pad__live {
+  fill: none;
+  stroke: var(--blue-050);
+  stroke-width: 3px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.55;
+}
+.scribble-pad__hint {
+  fill: var(--gray-400);
+  font-size: 22px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  pointer-events: none;
+}
+.scribble-dialog__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 20px;
+}
+.scribble-dialog .text-tool-dialog--actions {
+  padding-bottom: 24px;
+}
+
+@media (max-width: 700px) {
+  .pen-options {
+    bottom: 90px;
+  }
+  /* The pen's one-line hint is wider than a phone and would sit under the bar. */
+  .cv-pen .cv-pen-hint {
+    display: none;
+  }
+}
+.scribble-dialog__tools .smoothness {
+  width: min(100%, 440px);
+}

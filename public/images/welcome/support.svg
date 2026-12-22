@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 640" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Open source, built together: a commit graph where an issue becomes a branch, a change and a merge,
+       with different people's avatars along the way. -->
+  <style>
+    .ink { stroke: #111; stroke-width: 3; }
+    .thin { stroke: #111; stroke-width: 2; }
+    .blue { stroke: #3b6cf6; }
+    .card { fill: #fff; stroke: #111; stroke-width: 3; }
+    .pop { transform-box: fill-box; transform-origin: center; animation: pop 4s ease-in-out infinite; }
+    @keyframes pop { 0%, 70% { transform: scale(1) } 78% { transform: scale(1.25) } 86%, 100% { transform: scale(1) } }
+  </style>
+
+  <!-- Main line -->
+  <path d="M120 40 V600" class="ink"/>
+  <!-- The contribution's branch, in blue -->
+  <path id="branch" d="M120 150 C120 200 240 190 240 250 V400 C240 460 120 450 120 510" stroke="#3b6cf6" stroke-width="4"/>
+
+  <!-- A token travelling the branch: one change on its way in -->
+  <circle r="7" fill="#3b6cf6">
+    <animateMotion dur="4s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.7;1" calcMode="linear">
+      <mpath href="#branch"/>
+    </animateMotion>
+  </circle>
+
+  <!-- Commits on main, each with its author -->
+  <g>
+    <circle cx="120" cy="70" r="11" fill="#fff" class="ink"/>
+    <circle cx="120" cy="150" r="11" fill="#fff" class="ink"/>
+    <circle cx="120" cy="580" r="11" fill="#fff" class="ink"/>
+    <circle cx="120" cy="510" r="14" fill="#3b6cf6" stroke="#111" stroke-width="3" class="pop"/>
+  </g>
+  <g>
+    <circle cx="60" cy="70" r="20" fill="#fff" class="thin"/><circle cx="60" cy="64" r="7" class="thin"/><path d="M47 84 a13 10 0 0 1 26 0" class="thin"/>
+    <circle cx="60" cy="580" r="20" fill="#fff" class="thin"/><circle cx="60" cy="574" r="7" class="thin"/><path d="M47 594 a13 10 0 0 1 26 0" class="thin"/>
+  </g>
+
+  <!-- Issue card: a bug report starts it off -->
+  <g>
+    <rect x="300" y="58" width="250" height="124" rx="12" fill="#e4e4e4" transform="translate(6 6)"/>
+    <rect x="300" y="58" width="250" height="124" rx="12" class="card"/>
+    <circle cx="330" cy="88" r="10" class="thin blue" stroke-width="2.5"/>
+    <circle cx="330" cy="88" r="3" fill="#3b6cf6"/>
+    <path d="M352 88 H470" class="ink"/>
+    <path d="M320 120 H520 M320 140 H500 M320 160 H440" class="thin" stroke="#9a9a9a"/>
+    <!-- Bug -->
+    <g transform="translate(508 140)">
+      <ellipse cx="0" cy="4" rx="11" ry="14" fill="#fff" class="thin"/>
+      <circle cx="0" cy="-12" r="6" fill="#fff" class="thin"/>
+      <path d="M0 -6 V18 M-11 0 h-8 M11 0 h8 M-10 10 l-7 6 M10 10 l7 6 M-9 -6 l-7 -5 M9 -6 l7 -5" class="thin"/>
+    </g>
+  </g>
+  <path d="M300 120 C230 120 170 150 132 150" class="thin" stroke-dasharray="2 8"/>
+
+  <!-- Change card on the branch: the code -->
+  <g>
+    <rect x="290" y="268" width="250" height="132" rx="12" fill="#e4e4e4" transform="translate(6 6)"/>
+    <rect x="290" y="268" width="250" height="132" rx="12" class="card"/>
+    <path d="M290 300 H540" class="thin"/>
+    <path d="M312 284 l-8 0 M326 284 h70" class="thin"/>
+    <path d="M314 324 l-12 10 l12 10 M346 324 l12 10 l-12 10 M336 318 l-12 32" class="ink blue"/>
+    <path d="M378 324 H510" class="thin" stroke="#9a9a9a"/>
+    <path d="M378 344 H486" class="thin" stroke="#3b6cf6"/>
+    <path d="M310 372 H460" class="thin" stroke="#9a9a9a"/>
+    <path d="M498 372 h20" class="thin"/>
+  </g>
+  <circle cx="240" cy="290" r="10" fill="#fff" stroke="#3b6cf6" stroke-width="3"/>
+  <circle cx="240" cy="370" r="10" fill="#fff" stroke="#3b6cf6" stroke-width="3"/>
+  <!-- The contributor -->
+  <g transform="translate(200 210)">
+    <circle cx="0" cy="0" r="20" fill="#fff" stroke="#3b6cf6" stroke-width="2.5"/>
+    <circle cx="0" cy="-6" r="7" stroke="#3b6cf6" stroke-width="2"/>
+    <path d="M-13 14 a13 10 0 0 1 26 0" stroke="#3b6cf6" stroke-width="2"/>
+  </g>
+
+  <!-- Merged card -->
+  <g>
+    <rect x="300" y="468" width="230" height="84" rx="12" fill="#e4e4e4" transform="translate(6 6)"/>
+    <rect x="300" y="468" width="230" height="84" rx="12" class="card"/>
+    <circle cx="340" cy="510" r="18" fill="#dbe5ff" stroke="#3b6cf6" stroke-width="3"/>
+    <path d="M331 511 l7 7 l12 -14" stroke="#3b6cf6" stroke-width="3"/>
+    <path d="M374 500 H500" class="ink"/>
+    <path d="M374 522 H460" class="thin" stroke="#9a9a9a"/>
+  </g>
+  <path d="M300 510 H140" class="thin" stroke-dasharray="2 8"/>
+</svg>

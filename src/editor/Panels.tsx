@@ -43,6 +43,8 @@ export interface NumFieldProps {
   /** coalesced = true for an arrow-key step that follows another step within 600 ms, or a later step of one
    * drag on the units (no new undo entry). */
   onCommit: (v: number, coalesced: boolean, flip?: boolean) => void
+  /** Optional fields can return to their automatic value by deleting the text. */
+  onClear?: () => void
   /** A size: sliding past zero shows negative numbers and asks onCommit to flip, with v the size itself. */
   mirrors?: boolean
   className?: string
@@ -54,7 +56,7 @@ export interface NumFieldProps {
   tag?: ReactNode
 }
 
-export function NumField({ mirrors, adorn, suffix, value, kind = 'length', units, placeholder, label, onCommit, className, step, onFocus, onBlur, tag }: NumFieldProps) {
+export function NumField({ mirrors, adorn, suffix, value, kind = 'length', units, placeholder, label, onCommit, onClear, className, step, onFocus, onBlur, tag }: NumFieldProps) {
   const fmt = (v: number | null) => {
     if (v == null || !Number.isFinite(v)) return ''
     if (kind === 'length') return fmtLenValue(v, units)
@@ -79,6 +81,11 @@ export function NumField({ mirrors, adorn, suffix, value, kind = 'length', units
     cancel.current = false
     if (!commitIt) return setText(fmt(value))
     if (text.trim() === fmt(value)) return // unchanged text: never commit (avoids rounding drift and empty undo steps)
+    if (onClear && !text.trim()) {
+      onClear()
+      setCommits((n) => n + 1)
+      return
+    }
     const t = text.replace(/(\d),(\d)/g, '$1.$2') // accept comma decimals
     const v = kind === 'length' ? parseLength(t, units) : parseFloat(t)
     if (v != null && Number.isFinite(v) && (value == null || Math.abs(v - value) > 1e-9)) {
@@ -1231,7 +1238,7 @@ export function PlanPanel() {
                   <NumField label="Bit diameter" adorn="D" value={bit} units={units} onCommit={(v, c) => v > 0 && mut(c, () => st().setCut(ids, { bitDia: v }))} />
                 </Field>
                 <div className="bit-presets">
-                  <button className={'bit-presets__lib' + (bitsOpen ? ' is-active' : '')} aria-label="Bit library" aria-expanded={bitsOpen} title="Bit library" onClick={() => setBitsOpen(!bitsOpen)}>
+                  <button className={'bit-presets__lib' + (bitsOpen ? ' is-active' : '')} aria-label="Bit gallery" aria-expanded={bitsOpen} title="Bit gallery" onClick={() => setBitsOpen(!bitsOpen)}>
                     <Ic.IconBitLibrary size={20} />
                   </button>
                   {BIT_PRESETS[units].map((p) => (

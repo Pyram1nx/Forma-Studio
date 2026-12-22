@@ -1422,7 +1422,7 @@ export default function SystainerViewer({ layout, ev, selected, view, lidOpen, x
   const size: SysSize = layout.size
   useEffect(() => {
     let cancelled = false
-    loadSystainerParts()
+    loadSystainerParts(size)
       .then((parts) => {
         const v = s3.current
         if (cancelled || !v) return

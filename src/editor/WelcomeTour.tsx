@@ -1,6 +1,6 @@
 // The welcome tour: four slides shown over the studio the first time it opens on a device.
 // Closing it (Get started, or Escape) records that it was seen, so it never shows again.
-// The artwork is in public/images/welcome; the GIFs loop, so a slide can show them mid-loop.
+// The artwork is in public/images/welcome: animated SVGs that loop, so a slide can show them mid-loop.
 import { useEffect, useState, type ReactNode } from 'react'
 import { REPO_URL } from '../ui/repo'
 import '../styles/welcome.css'
@@ -39,7 +39,7 @@ const SLIDES: Slide[] = [
   {
     title: 'Welcome to Forma Studio',
     subtitle: 'a straightforward design tool for people who make things',
-    art: ART + 'welcome.gif',
+    art: ART + 'welcome.svg',
     layout: 'side',
     body: (
       <>
@@ -57,7 +57,7 @@ const SLIDES: Slide[] = [
   },
   {
     title: 'Made for making',
-    art: ART + 'fabrication.gif',
+    art: ART + 'fabrication.svg',
     layout: 'side',
     body: (
       <p>
@@ -68,7 +68,7 @@ const SLIDES: Slide[] = [
   },
   {
     title: 'Always getting better',
-    art: ART + 'improving.gif',
+    art: ART + 'improving.svg',
     layout: 'bleed',
     body: (
       <>
@@ -82,7 +82,7 @@ const SLIDES: Slide[] = [
   },
   {
     title: 'Open source, built together',
-    art: ART + 'support.gif',
+    art: ART + 'support.svg',
     layout: 'side',
     body: (
       <>

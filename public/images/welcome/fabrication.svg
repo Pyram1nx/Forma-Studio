@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 620" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Made for making: one design on a laptop travels out to a laser cutter, a vinyl cutter and a handheld router. -->
+  <style>
+    .ink { stroke: #111; stroke-width: 3; }
+    .thin { stroke: #111; stroke-width: 2; }
+    .blue { stroke: #3b6cf6; }
+    .wire { stroke: #3b6cf6; stroke-width: 2.5; stroke-dasharray: 2 10; animation: flow 1.2s linear infinite; }
+    @keyframes flow { to { stroke-dashoffset: -24 } }
+    .beam { animation: beam 0.9s ease-in-out infinite alternate; }
+    @keyframes beam { from { opacity: 0.25 } to { opacity: 1 } }
+    .knife { animation: knife 2.4s ease-in-out infinite alternate; }
+    @keyframes knife { from { transform: translateX(0) } to { transform: translateX(120px) } }
+    .spin { transform-box: fill-box; transform-origin: center; animation: spin 0.5s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg) } }
+  </style>
+
+  <!-- Wires from the laptop out to each machine -->
+  <path d="M220 414 C150 400 140 320 150 236" class="wire"/>
+  <path d="M380 414 C450 400 460 320 450 236" class="wire"/>
+  <path d="M300 414 V398" class="wire"/>
+
+  <!-- Laser cutter (top left) -->
+  <g>
+    <ellipse cx="150" cy="224" rx="100" ry="10" fill="#e4e4e4"/>
+    <rect x="60" y="120" width="180" height="100" rx="10" fill="#fff" class="ink"/>
+    <path d="M60 150 H240" class="ink"/>
+    <path d="M66 120 L84 70 H216 L234 120" fill="#fff" class="ink"/>
+    <path d="M96 80 H204 L216 112 H84 Z" fill="#f1f1f1" class="thin"/>
+    <rect x="196" y="164" width="30" height="40" rx="5" class="thin"/>
+    <circle cx="211" cy="176" r="4" fill="#3b6cf6" stroke="none"/>
+    <path d="M203 192 h16" class="thin"/>
+    <rect x="76" y="164" width="106" height="40" rx="3" fill="#f6f6f6" class="thin"/>
+    <path d="M100 196 l14 -22 l14 22 z" class="thin blue"/>
+    <circle cx="152" cy="184" r="10" class="thin blue"/>
+    <g class="beam"><path d="M128 100 V174" stroke="#3b6cf6" stroke-width="2"/><circle cx="128" cy="174" r="3.5" fill="#3b6cf6"/></g>
+  </g>
+
+  <!-- Vinyl cutter (top right) -->
+  <g>
+    <ellipse cx="450" cy="224" rx="110" ry="10" fill="#e4e4e4"/>
+    <path d="M360 216 L372 170 M540 216 L528 170" class="ink"/>
+    <rect x="350" y="120" width="200" height="54" rx="14" fill="#fff" class="ink"/>
+    <path d="M362 150 H538" class="thin"/>
+    <rect x="512" y="130" width="24" height="12" rx="3" class="thin"/>
+    <path d="M370 174 L360 214 H540 L530 174" fill="#f6f6f6" class="thin"/>
+    <path d="M388 190 c10 -14 26 -14 36 0 s26 14 36 0 s26 -14 36 0" class="thin blue"/>
+    <g class="knife">
+      <rect x="370" y="138" width="20" height="26" rx="4" fill="#fff" class="thin"/>
+      <path d="M380 164 v8" stroke="#3b6cf6" stroke-width="3"/>
+    </g>
+  </g>
+
+  <!-- Handheld router (middle), cutting a slot into a board -->
+  <g transform="translate(300 300)">
+    <ellipse cx="0" cy="88" rx="120" ry="9" fill="#e4e4e4"/>
+    <rect x="-110" y="58" width="220" height="24" rx="3" fill="#f6f6f6" class="thin"/>
+    <path d="M-100 58 H-6" stroke="#3b6cf6" stroke-width="4"/>
+    <rect x="-70" y="42" width="140" height="16" rx="4" fill="#fff" class="ink"/>
+    <path d="M-70 26 H-34 M34 26 H70" class="ink"/>
+    <path d="M-60 26 V42 M60 26 V42" class="thin"/>
+    <circle cx="-82" cy="26" r="13" fill="#fff" class="ink"/>
+    <circle cx="82" cy="26" r="13" fill="#fff" class="ink"/>
+    <rect x="-34" y="-54" width="68" height="96" rx="10" fill="#fff" class="ink"/>
+    <path d="M-34 -32 H34" class="ink"/>
+    <path d="M-18 -16 V10 M-6 -16 V10 M6 -16 V10 M18 -16 V10" class="thin"/>
+    <circle cx="0" cy="-43" r="4.5" fill="#3b6cf6" stroke="none"/>
+    <g class="beam"><path d="M-12 66 a12 4 0 0 0 24 0" stroke="#3b6cf6" stroke-width="2"/></g>
+    <rect x="-3" y="56" width="6" height="12" rx="1.5" fill="#111"/>
+  </g>
+
+  <!-- Bench and laptop (bottom) -->
+  <path d="M40 560 H560" class="ink"/>
+  <ellipse cx="300" cy="556" rx="170" ry="10" fill="#e4e4e4"/>
+  <!-- Laptop screen -->
+  <path d="M200 528 L186 420 H414 L400 528 Z" fill="#fff" class="ink"/>
+  <path d="M200 436 H400" class="thin"/>
+  <circle cx="210" cy="428" r="3" fill="#111"/>
+  <path d="M262 510 V456 H338 V488 C310 488 290 480 290 456" fill="#dbe5ff" class="ink blue"/>
+  <!-- Laptop base -->
+  <path d="M150 528 H450 L462 548 H138 Z" fill="#fff" class="ink"/>
+  <path d="M270 538 H330" class="thin"/>
+</svg>

@@ -70,6 +70,8 @@ const CATALOG: FontDef[] = [
   font(DEFAULT_FONT, [SS, HW, FO], [reg('IBM Plex Sans', 'IBMPlexSans-Regular.ttf')]),
   // v1 is the original release; the current file redraws glyphs to match the real Shaper font.
   font('Forma Studio', [FO], [{ ...reg('Forma Studio', 'FormaStudio-Regular.ttf'), legacyFiles: ['FormaStudio-Regular.v1.ttf'] }]),
+  // Backup of the Forma Studio font as it was before the "A" lost its crossbar.
+  font('Shaper_Font', [FO], [reg('Shaper_Font', 'ShaperFont-Regular.ttf')]),
   font('IBM Plex Sans Condensed', [FO, SS], [reg('IBM Plex Sans Condensed', 'IBMPlexSansCondensed-Regular.woff'), sty('Medium', 'IBM Plex Sans Condensed Medium', 'IBMPlexSansCondensed-Medium.woff')]),
   font('Amatic SC', [HW, NL], [reg('Amatic SC', 'AmaticSC-Regular.ttf'), sty('Bold', 'Amatic SC Bold', 'AmaticSCBold-Regular.ttf')]),
   font('Architects Daughter', [HW], [reg('Architects Daughter', 'ArchitectsDaughter-Regular.ttf')], 12),

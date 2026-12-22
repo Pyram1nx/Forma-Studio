@@ -2,7 +2,7 @@
 // (the recessed field across the top and the panel left of the T-Loc on the front). Kept on the
 // layout (Layout.look), so each design remembers its own, and undo covers it.
 //
-// The fields are measured on the shipped lid mesh (public/models/systainer/sys-tloc.bin):
+// The fields are measured on the shipped lid mesh (public/models/systainer/assembly.bin):
 //  - top: the recess floor at z = 110 (the rest of the lid top is at 112), x ±117.5, from the
 //    straight front edge at y = −114 back to a shallow arc (R ≈ 855) that peaks at y = 8 on the
 //    centreline, every corner filleted r 6;

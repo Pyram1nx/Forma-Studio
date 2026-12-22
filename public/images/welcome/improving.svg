@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Always getting better: columns of blocks rise to the right while a crane lowers the next (blue) block.
+       The top left stays empty: this slide's art runs behind the text there. -->
+  <style>
+    .ink { stroke: #111; stroke-width: 3; }
+    .thin { stroke: #111; stroke-width: 2; }
+    .b { fill: #fff; stroke: #111; stroke-width: 3; }
+    .lower { animation: lower 4s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+    @keyframes lower { 0% { transform: translateY(-70px) } 55%, 85% { transform: translateY(0) } 100% { transform: translateY(-70px) } }
+    .cable { transform-box: fill-box; transform-origin: top; animation: cable 4s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+    @keyframes cable { 0% { transform: scaleY(0.36) } 55%, 85% { transform: scaleY(1) } 100% { transform: scaleY(0.36) } }
+    .spark { transform-box: fill-box; transform-origin: center; animation: spark 4s ease-out infinite; }
+    @keyframes spark { 0%, 52% { opacity: 0; transform: scale(0.4) } 62% { opacity: 1; transform: scale(1) } 80%, 100% { opacity: 0; transform: scale(1.2) } }
+  </style>
+
+  <!-- Ground -->
+  <path d="M220 470 H800" class="ink"/>
+  <path d="M300 482 H800" stroke="#e4e4e4" stroke-width="10"/>
+
+  <!-- Columns: each one a release, taller than the last -->
+  <g>
+    <rect x="320" y="420" width="60" height="50" rx="4" class="b"/>
+
+    <rect x="400" y="420" width="60" height="50" rx="4" class="b"/>
+    <rect x="400" y="370" width="60" height="50" rx="4" class="b"/>
+
+    <rect x="480" y="420" width="60" height="50" rx="4" class="b"/>
+    <rect x="480" y="370" width="60" height="50" rx="4" class="b"/>
+    <rect x="480" y="320" width="60" height="50" rx="4" class="b"/>
+
+    <rect x="560" y="420" width="60" height="50" rx="4" class="b"/>
+    <rect x="560" y="370" width="60" height="50" rx="4" class="b"/>
+    <rect x="560" y="320" width="60" height="50" rx="4" class="b"/>
+    <rect x="560" y="270" width="60" height="50" rx="4" class="b"/>
+
+    <rect x="640" y="420" width="60" height="50" rx="4" class="b"/>
+    <rect x="640" y="370" width="60" height="50" rx="4" class="b"/>
+    <rect x="640" y="320" width="60" height="50" rx="4" class="b"/>
+    <rect x="640" y="270" width="60" height="50" rx="4" class="b"/>
+    <rect x="640" y="220" width="60" height="50" rx="4" class="b"/>
+  </g>
+
+  <!-- Little tool marks on some blocks -->
+  <g class="thin">
+    <path d="M338 456 l12 -22 l12 22 z"/>
+    <circle cx="430" cy="395" r="9"/>
+    <path d="M498 345 h24 M510 333 v24"/>
+    <path d="M578 290 l12 12 l14 -18"/>
+    <path d="M658 296 l10 -12 l10 12 l10 -12 l10 12"/>
+    <circle cx="670" cy="245" r="9"/><path d="M670 236 v-4 M670 254 v4 M661 245 h-4 M679 245 h4"/>
+    <rect x="574" y="384" width="32" height="22" rx="3"/>
+    <path d="M656 441 h28 M656 449 h20"/>
+  </g>
+
+  <!-- Crane: mast on the right, jib over the next column -->
+  <path d="M770 470 V60" class="ink"/>
+  <path d="M790 470 V60" class="ink"/>
+  <path d="M770 110 L790 140 L770 170 L790 200 L770 230 L790 260 L770 290 L790 320 L770 350 L790 380 L770 410 L790 440 L770 470" class="thin"/>
+  <path d="M610 60 H800" class="ink"/>
+  <path d="M610 76 H790" class="thin"/>
+  <path d="M610 60 L630 76 L650 60 L670 76 L690 60 L690 76 M670 60 L690 76 L710 60 L730 76 L750 60 L770 76" class="thin"/>
+  <rect x="659" y="78" width="22" height="12" rx="3" fill="#fff" class="thin"/>
+
+  <!-- Cable and the new block -->
+  <path d="M670 90 V154" class="thin cable"/>
+  <g class="lower">
+    <path d="M670 154 l-12 14 M670 154 l12 14" class="thin"/>
+    <rect x="640" y="168" width="60" height="50" rx="4" fill="#dbe5ff" stroke="#3b6cf6" stroke-width="3"/>
+    <path d="M658 194 l8 8 l16 -18" stroke="#3b6cf6" stroke-width="3"/>
+  </g>
+  <g class="spark" stroke="#3b6cf6" stroke-width="2.5">
+    <path d="M630 208 l-14 -6 M630 196 l-16 -16 M712 208 l14 -6 M712 196 l16 -16"/>
+  </g>
+</svg>

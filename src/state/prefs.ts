@@ -4,6 +4,7 @@
 // space, and synced to the account when signed in (src/storage/).
 import { create } from 'zustand'
 import { onRemoteSetting, readScoped, scopedKey, SYNCED_SETTINGS, writeScoped } from '../storage/space'
+import { DEFAULT_SMOOTHNESS } from '../geometry/freehand'
 import { DEFAULT_CUT, SNAP_KINDS, type CutSettings, type CutType, type DocSettings, type SnapKind, type Units } from '../model/types'
 
 export interface Prefs {
@@ -32,6 +33,10 @@ export interface Prefs {
   mouseNav: 'zoom' | 'pan'
   /** How the Systainer tool's 3D view navigates (its Design settings' Navigation section). */
   sysNav: SysNav
+  /** The pen tool's mode: 'pen' places Bézier nodes, 'pencil' draws one continuous freehand stroke. */
+  penMode: 'pen' | 'pencil'
+  /** How much a freehand stroke (Pencil, Scribble) is smoothed when it is released, 0–100. */
+  smoothness: number
 }
 
 /** The Systainer viewer's navigation settings. */
@@ -85,6 +90,8 @@ export const DEFAULT_PREFS: Prefs = {
   depth: DEFAULT_CUT.depth,
   mouseNav: 'zoom',
   sysNav: DEFAULT_SYS_NAV,
+  penMode: 'pen',
+  smoothness: DEFAULT_SMOOTHNESS,
 }
 
 const KEY = SYNCED_SETTINGS.prefs
@@ -116,6 +123,8 @@ export function parsePrefs(raw: string | null): Prefs {
       depth: positive(p.depth) ?? null,
       mouseNav: p.mouseNav === 'pan' ? 'pan' : 'zoom',
       sysNav: parseSysNav(p.sysNav),
+      penMode: p.penMode === 'pencil' ? 'pencil' : 'pen',
+      smoothness: typeof p.smoothness === 'number' && Number.isFinite(p.smoothness) ? Math.min(100, Math.max(0, p.smoothness)) : d.smoothness,
     }
   } catch {
     return DEFAULT_PREFS

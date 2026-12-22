@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { openTool } from './fileActions'
 import { groupAction, selectionHasReference, useStore } from '../state/store'
 import * as Ic from '../ui/icons'
 import { HoverButton } from '../ui/HoverButton'
@@ -88,71 +87,45 @@ export function LeftRail() {
   const tool = useStore((s) => s.tool)
   const popover = useStore((s) => s.popover)
   const hasSel = useStore((s) => s.selection.length > 0)
-  // Find Art and Make Shape open the same popover; the origin decides which button is active.
-  const [shapesOrigin, setShapesOrigin] = useState<'find' | 'make' | null>(null)
   if (mode !== 'design') return null
   const st = useStore.getState
-  const shapesActive = (origin: 'find' | 'make') => popover === 'shapes' && shapesOrigin === origin
-  // A second click on the button that opened the popover closes it.
-  const toggleShapes = (origin: 'find' | 'make') => {
-    if (shapesActive(origin)) return st().setPopover(null)
-    setShapesOrigin(origin)
-    st().setPopover('shapes')
-    if (origin === 'find') {
-      // The Make Shape popover mounts on this render; focus its search box after it does.
-      setTimeout(() => document.getElementById('shape-search')?.focus(), 30)
-    }
-  }
+  const shapesOpen = popover === 'shapes'
+  // Make Shape's popover holds the art search too; a second click closes it.
+  const toggleShapes = () => st().setPopover(shapesOpen ? null : 'shapes')
   const toggleImport = () => st().setPopover(popover === 'import' ? null : 'import')
   const toggleModifiers = () => st().setPopover(popover === 'modifiers' ? null : 'modifiers')
   return (
     <>
     <MobileCreate
       items={[
-        { label: 'Find Art', icon: <Ic.IconSearch />, onClick: () => toggleShapes('find') },
         { label: 'Pen', icon: <Ic.IconPen />, onClick: () => st().setTool('pen') },
-        { label: 'Make Shape', icon: <Ic.IconShapes />, onClick: () => toggleShapes('make') },
+        { label: 'Make Shape', icon: <Ic.IconShapes />, onClick: toggleShapes },
         { label: 'Add Text', icon: <Ic.IconText />, onClick: () => (st().setEditingText(null), st().openDialog('text')) },
         { label: 'Modifiers', icon: <Ic.IconModifiers />, onClick: toggleModifiers },
         { label: 'File Import', icon: <Ic.IconImportFile />, onClick: toggleImport },
         { label: 'Trace', icon: <Ic.IconTrace />, onClick: () => st().openDialog('trace') },
-        { label: 'Joinery', icon: <Ic.IconDovetail />, onClick: () => openTool('joinery') },
-        { label: 'Systainer Insert', icon: <Ic.IconSystainer />, onClick: () => openTool('systainer') },
       ]}
     />
     {/* While something is selected the rail ladders off to the left, one tool at a time (see .ladder). */}
     <nav className={'canvas-action-menu ladder' + (hasSel ? ' is-hidden' : '')} aria-label="Tools">
-      <HoverButton inert={hasSel} style={rung(0)} label="Find Art" className="rail-btn" active={shapesActive('find')} onClick={() => toggleShapes('find')}>
-        <Ic.IconSearch />
-      </HoverButton>
-      <HoverButton inert={hasSel} style={rung(1)} label="Pen" className="rail-btn" active={tool === 'pen'} pressed={tool === 'pen'} onClick={() => st().setTool(tool === 'pen' ? 'select' : 'pen')}>
+      <HoverButton inert={hasSel} style={rung(0)} label="Pen" className="rail-btn" active={tool === 'pen'} pressed={tool === 'pen'} onClick={() => st().setTool(tool === 'pen' ? 'select' : 'pen')}>
         <Ic.IconPen />
       </HoverButton>
-      <HoverButton inert={hasSel} style={rung(2)} label="Make Shape" className="rail-btn" active={shapesActive('make')} onClick={() => toggleShapes('make')}>
+      <HoverButton inert={hasSel} style={rung(1)} label="Make Shape" className="rail-btn" active={shapesOpen} onClick={toggleShapes}>
         <Ic.IconShapes />
       </HoverButton>
-      <HoverButton inert={hasSel} style={rung(3)} label="Add Text" className="rail-btn" onClick={() => (st().setEditingText(null), st().openDialog('text'))}>
+      <HoverButton inert={hasSel} style={rung(2)} label="Add Text" className="rail-btn" onClick={() => (st().setEditingText(null), st().openDialog('text'))}>
         <Ic.IconText />
       </HoverButton>
       {/* Stays while something is selected: modifiers act on the selection. */}
-      <HoverButton wrapClass="rail-keep" style={rung(4)} label="Modifiers" className="rail-btn" active={popover === 'modifiers'} pressed={popover === 'modifiers'} onClick={toggleModifiers}>
+      <HoverButton wrapClass="rail-keep" style={rung(3)} label="Modifiers" className="rail-btn" active={popover === 'modifiers'} pressed={popover === 'modifiers'} onClick={toggleModifiers}>
         <Ic.IconModifiers />
       </HoverButton>
-      <HoverButton inert={hasSel} style={rung(5)} label="File Import" className="rail-btn" onClick={toggleImport}>
+      <HoverButton inert={hasSel} style={rung(4)} label="File Import" className="rail-btn" onClick={toggleImport}>
         <Ic.IconImportFile />
       </HoverButton>
-      <div className="canvas-action-menu__divider" style={rung(6)} role="separator" aria-hidden />
-      <HoverButton inert={hasSel} style={rung(7)} label="3D Carve" className="rail-btn rail-btn--new" onClick={() => openTool('carve3d')}>
-        <Ic.IconCube />
-      </HoverButton>
-      <HoverButton inert={hasSel} style={rung(8)} label="Trace" className="rail-btn rail-btn--new" onClick={() => st().openDialog('trace')}>
+      <HoverButton inert={hasSel} style={rung(5)} label="Trace" className="rail-btn" onClick={() => st().openDialog('trace')}>
         <Ic.IconTrace />
-      </HoverButton>
-      <HoverButton inert={hasSel} style={rung(9)} label="Joinery" className="rail-btn rail-btn--new" onClick={() => openTool('joinery')}>
-        <Ic.IconDovetail />
-      </HoverButton>
-      <HoverButton inert={hasSel} style={rung(10)} label="Systainer Insert" className="rail-btn rail-btn--new" onClick={() => openTool('systainer')}>
-        <Ic.IconSystainer />
       </HoverButton>
     </nav>
     </>
@@ -820,8 +793,6 @@ export function HelpButton() {
   return (
     <button className="help-launcher" onClick={() => useStore.getState().openDialog('shortcuts')} aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
       <Ic.IconHelp size={22} />
-      <span className="help-launcher__q">?</span>
-      <span className="help-launcher__badge">1</span>
     </button>
   )
 }

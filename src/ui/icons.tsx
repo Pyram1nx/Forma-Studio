@@ -48,19 +48,14 @@ const F = (children: ReactNode, vb = '0 0 24 24') =>
 
 export const IconLogo = F(<><path d="M23.4761 21.9086L12.4704 21.8963L17.9959 12.2771L23.4761 21.9086Z" /><path fillRule="evenodd" clipRule="evenodd" d="M17.9959 0L33.5839 9V27L17.9959 36L2.4079 27V9L17.9959 0ZM10.9605 23.7189H25.0149C25.7513 23.7189 26.2944 22.9618 25.7554 22.0238L18.971 10.2075C18.432 9.26537 17.5598 9.26537 17.0249 10.2075L10.2363 22.0238C9.70561 22.9577 10.261 23.7189 10.9605 23.7189Z" /></>, '0 0 36 36')
 
-// Full-colour Forma Studio logo (hexagon + white triangle outline); standalone copy in brand/forma-logo.svg.
+// Full-colour Forma Studio logo (hexagon + white open "A" chevron with round ends); standalone copy in brand/forma-logo.svg.
 // Colours come from --logo-disc / --logo-mark so themes can invert it.
-const LOGO_HOLE = 'M10.9605 23.7189H25.0149C25.7513 23.7189 26.2944 22.9618 25.7554 22.0238L18.971 10.2075C18.432 9.26537 17.5598 9.26537 17.0249 10.2075L10.2363 22.0238C9.70561 22.9577 10.261 23.7189 10.9605 23.7189Z'
+const LOGO_A = 'M10.86 22.81L18 10.39L25.14 22.81'
 export function FormaLogo({ size = 40, ...rest }: P) {
   return (
     <svg className="forma-logo" width={size} height={size} viewBox="0 0 36 36" aria-hidden="true" focusable="false" {...rest}>
-      <path d={LOGO_HOLE} fill="var(--logo-mark, #fdfdfe)" />
-      <path
-        fill="var(--logo-disc, #0a0a0b)"
-        fillRule="evenodd"
-        d={'M17.9959 0L33.5839 9V27L17.9959 36L2.4079 27V9L17.9959 0Z' + LOGO_HOLE}
-      />
-      <path fill="var(--logo-disc, #0a0a0b)" d="M23.4761 21.9086L12.4704 21.8963L17.9959 12.2771L23.4761 21.9086Z" />
+      <path fill="var(--logo-disc, #0a0a0b)" d="M17.9959 0L33.5839 9V27L17.9959 36L2.4079 27V9L17.9959 0Z" />
+      <path d={LOGO_A} fill="none" stroke="var(--logo-mark, #fdfdfe)" strokeWidth="1.82" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -79,6 +74,8 @@ export const IconMouse = I(
 )
 export const IconPen = I(<><path d="M12 3.5 7.5 11l1.75 6.5h5.5L16.5 11Z" /><path d="M12 3.5v6.25" /><circle cx="12" cy="11.25" r="1.5" /><path d="M8.5 20.5h7" /></>)
 export const IconDraw = F(<path fillRule="evenodd" clipRule="evenodd" d="M3.91602 4.38927C3.91602 5.20287 4.37908 5.90831 5.05603 6.25643L3.90746 16.785C3.00654 17.0207 2.3418 17.8402 2.3418 18.815C2.3418 19.9739 3.28122 20.9133 4.44005 20.9133C5.45164 20.9133 6.29603 20.1974 6.49428 19.2447L16.5623 17.6266C17.0568 18.7904 18.2105 19.6064 19.5547 19.6064C21.3496 19.6064 22.8047 18.1514 22.8047 16.3564C22.8047 14.5615 21.3496 13.1064 19.5547 13.1064C17.8299 13.1064 16.4189 14.45 16.3113 16.1477L6.25629 17.7637C6.05483 17.4164 5.75663 17.1322 5.39857 16.948L6.54716 6.41925C6.9918 6.30285 7.37888 6.04423 7.6569 5.69493L14.9318 7.99226C14.931 8.01513 14.9307 8.03809 14.9307 8.06114C14.9307 9.21997 15.8701 10.1594 17.0289 10.1594C18.1877 10.1594 19.1272 9.21997 19.1272 8.06114C19.1272 6.90231 18.1877 5.96289 17.0289 5.96289C16.4358 5.96289 15.9002 6.20895 15.5186 6.60456L8.10888 4.26465C8.0444 3.16383 7.13126 2.29102 6.01427 2.29102C4.85543 2.29102 3.91602 3.23043 3.91602 4.38927ZM19.5547 14.6064C18.5882 14.6064 17.8047 15.3899 17.8047 16.3564C17.8047 17.3229 18.5882 18.1064 19.5547 18.1064C20.5212 18.1064 21.3047 17.3229 21.3047 16.3564C21.3047 15.3899 20.5212 14.6064 19.5547 14.6064Z" />)
+// A scribble: one smooth zigzag stroke.
+export const IconScribble = I(<path d="M3.5 16.5C5 11 7 6 8.5 7s-1.5 9 .5 10 4.5-11 6.5-10-1.5 9.5.5 10S19.5 12 20.5 9" />)
 export const IconCurve = I(<><path d="M3.5 17C6 7.5 18 7.5 20.5 17" /><path d="M6.5 6.5 8 9.5M12 4.5V8M17.5 6.5 16 9.5" /></>)
 export const IconShapes = F(<path fillRule="evenodd" clipRule="evenodd" d="M13 17.5C13 19.9853 15.0147 22 17.5 22C19.9853 22 22 19.9853 22 17.5C22 15.0147 19.9853 13 17.5 13C15.0147 13 13 15.0147 13 17.5ZM17.5 11L12 2L6.5 11H17.5ZM10.0661 9H13.9339L12 5.83546L10.0661 9ZM11 13.5H3V21.5H11V13.5ZM9 19.5V15.5H5V19.5H9ZM17.5 20C18.8807 20 20 18.8807 20 17.5C20 16.1193 18.8807 15 17.5 15C16.1193 15 15 16.1193 15 17.5C15 18.8807 16.1193 20 17.5 20Z" />)
 export const IconText = F(<><path fillRule="evenodd" clipRule="evenodd" d="M5.5 17L10.5956 3H13.38L18.4756 17H16.3472L15.2516 13.9899V14H8.72027L7.62836 17H5.5ZM11.9878 5.02256L14.5274 12H9.44821L11.9878 5.02256Z" /><path d="M4.5 21H19.5V19H4.5V21Z" /></>)

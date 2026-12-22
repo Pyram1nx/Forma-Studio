@@ -55,17 +55,23 @@ export function lidFoamGeometry(w: number, d: number, opts: LidFoamOptions = {})
   /** Quad a-b-c-d, counter-clockwise seen from the side it faces. */
   const quad = (a: number, b: number, c: number, e: number) => idx.push(a, b, c, a, c, e)
 
-  // Egg-crate face (normal −z) and flat back (+z): the same grid, opposite winding.
-  for (const face of [-1, 1]) {
-    const o = pos.length / 3
-    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) vert(X(i), Y(j), face < 0 ? -depth(i, j) : 0, X(i), Y(j))
-    const at = (i: number, j: number) => o + j * (nx + 1) + i
-    for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        if (face > 0) quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1))
-        else quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j))
-      }
-  }
+  // The exposed face keeps the full sampling grid.
+  for (let j = 0; j <= ny; j++)
+    for (let i = 0; i <= nx; i++) vert(X(i), Y(j), -depth(i, j), X(i), Y(j))
+  const at = (i: number, j: number) => j * (nx + 1) + i
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j))
+
+  // The back is planar with linear UVs. Keep every side boundary vertex for
+  // a watertight seam, but replace the interior grid with a single fan.
+  const centre = vert(0, 0, 0, 0, 0)
+  const rim = (x: number, y: number) => vert(x, y, 0, x, y)
+  for (let i = 0; i < nx; i++) rim(X(i), Y(0))
+  for (let j = 0; j < ny; j++) rim(X(nx), Y(j))
+  for (let i = nx; i > 0; i--) rim(X(i), Y(ny))
+  for (let j = ny; j > 0; j--) rim(X(0), Y(j))
+  const count = 2 * (nx + ny)
+  for (let i = 0; i < count; i++) idx.push(centre, centre + 1 + i, centre + 1 + ((i + 1) % count))
 
   // Cut sides: a strip from the back edge down to the wavy edge. `pt(s)` walks the edge so that,
   // seen from outside, s runs left to right.
@@ -137,10 +143,10 @@ const LID_CEILING = 88.7
 export const LID_FOAM = { w: 354, d: 220, cy: 0, gap: 0.2 }
 
 /** The pad as a mesh in the lid's frame, its back on the lid's ceiling, given the lid geometry. */
-export function lidFoamMesh(lidGeometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+export function lidFoamMesh(lidGeometry: THREE.BufferGeometry, material: THREE.Material, options?: LidFoamOptions): THREE.Mesh {
   if (!lidGeometry.boundingBox) lidGeometry.computeBoundingBox()
   const lift = lidGeometry.boundingBox!.max.z - LID_TOP
-  const m = new THREE.Mesh(lidFoamGeometry(LID_FOAM.w, LID_FOAM.d), material)
+  const m = new THREE.Mesh(lidFoamGeometry(LID_FOAM.w, LID_FOAM.d, options), material)
   m.position.set(0, LID_FOAM.cy, LID_CEILING - LID_FOAM.gap + lift)
   m.castShadow = true
   m.receiveShadow = true

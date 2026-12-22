@@ -19,7 +19,7 @@ export interface DraftHistory {
   undo: () => void
   redo: () => void
 }
-export type Dialog = null | 'text' | 'trace' | 'offset' | 'radius' | 'shortcuts' | 'account' | 'reference' | 'bits' | 'refimage'
+export type Dialog = null | 'text' | 'trace' | 'offset' | 'radius' | 'shortcuts' | 'account' | 'reference' | 'bits' | 'refimage' | 'scribble'
 export type Popover = null | 'shapes' | 'modifiers' | 'settings' | 'import'
 /**
  * What is about to replace a design that has unsaved changes, as the warning asks it

@@ -2,6 +2,8 @@
 // plus the profile maths used for top-down carving. All lengths in mm.
 // Anything Shaper does not state is listed in `inferred` and shown with "≈" in the UI.
 
+import type { BitLook } from '../bitlibrary/renderBit'
+
 export type BitType = 'flat' | 'ball' | 'taperedball' | 'vbit' | 'undercut'
 export type BitGroup = 'origin' | 'flat' | 'ball' | 'engraving' | 'specialty'
 export type BitField = 'diameter' | 'shankDiameter' | 'fluteLength' | 'overallLength' | 'angle' | 'flutes' | 'tipDiameter' | 'tipRadius'
@@ -18,8 +20,10 @@ export interface Bit {
   /** Cutting diameter, mm. */
   diameter: number
   shankDiameter: number
-  /** Usable flute length measured from the tip, mm. */
+  /** Cutting edges measured from the tip, mm. */
   fluteLength: number
+  /** Tip to shoulder, including any unfluted neck. Omitted on older saved bits. */
+  usableLength?: number | null
   /** Overall length, mm. null when Shaper does not state it. */
   overallLength: number | null
   /**
@@ -28,8 +32,11 @@ export interface Bit {
    * deeper than the cutting flute length", Shaper's stock-bit guide). See reachDepth.
    */
   maxDepth: number | null
-  /** Included angle, degrees (V-bits, tapered ball). */
+  /** Included angle (V-bits, tapered ball) or side angle (dovetail), degrees. */
   angle: number | null
+  /** T-slot throat diameter and axial height of the wider head, mm. */
+  neckDiameter?: number
+  headLength?: number
   flutes: number | null
   /** V-bit flat tip diameter, mm. 0 = sharp point. */
   tipDiameter: number | null
@@ -44,6 +51,8 @@ export interface Bit {
    * public/bit-images/ by scripts/fetch-bit-images.mjs for offline use) rather than committed.
    */
   imageUrl?: string | null
+  /** How the bit is rendered when there is no photo (custom bits): finish and flute direction. */
+  look?: BitLook
   notes: string
   /** true = Shaper states the value, false = derived by us, absent = not applicable. */
   stated: Partial<Record<BitField, boolean>>
@@ -67,7 +76,7 @@ export function finish(r: Raw): Bit {
   const inferred = (Object.keys(r.stated) as BitField[]).filter((k) => r.stated[k] === false && r[k] !== null && r[k] !== undefined)
   let group: BitGroup
   if (r.inBox) group = 'origin'
-  else if (r.type === 'undercut' || /roughing|clearing/.test(r.subtype)) group = 'specialty'
+  else if (r.type === 'undercut' || /roughing|clearing|coving/.test(r.subtype)) group = 'specialty'
   else if (r.type === 'flat') group = 'flat'
   else if (r.type === 'ball' || r.type === 'taperedball') group = 'ball'
   else group = 'engraving'
@@ -85,7 +94,7 @@ export function finish(r: Raw): Bit {
 
 const SHAPER = 'https://www.shapertools.com/en-us/store/product/'
 
-/** The catalogue, in the order of docs/research/shaper-bits.json. */
+/** The original catalogue in docs/research/shaper-bits.json order, followed by new profiles. */
 export const BITS: Bit[] = [
   finish({
     name: '1/4" X 1" Up-Spiral Flat Router Bit', sku: 'SE1-2500-1000C', type: 'flat', subtype: 'upcut spiral',
@@ -110,6 +119,7 @@ export const BITS: Bit[] = [
   }),
   finish({
     name: '5mm T-Slot Router Bit', sku: 'SF1-8-TSC', type: 'undercut', subtype: 't-slot',
+    neckDiameter: 5, headLength: 5,
     diameter: 10.5, shankDiameter: 8, fluteLength: 13, overallLength: 50, maxDepth: null, angle: null, flutes: null, tipDiameter: null, tipRadius: null,
     inBox: false, productUrl: 'https://www.shapertools.com/en-de/store/product/5-mm-t-slot-router-bit',
     notes: 'Neck diameter 5 mm, second flute length 5 mm. Fits the 8 mm collet kit.',
@@ -166,14 +176,14 @@ export const BITS: Bit[] = [
   }),
   finish({
     name: '6mm X 30mm Up-Spiral Flat Router Bit', sku: 'SF1-8-6F3', type: 'flat', subtype: 'upcut spiral',
-    diameter: 6, shankDiameter: 8, fluteLength: 30, overallLength: 80, maxDepth: 45, angle: null, flutes: 3, tipDiameter: null, tipRadius: null,
+    diameter: 6, shankDiameter: 8, fluteLength: 30, usableLength: 45, overallLength: 80, maxDepth: 45, angle: null, flutes: 3, tipDiameter: null, tipRadius: null,
     inBox: false, productUrl: SHAPER + '6-mm-x-30-mm-up-spiral-flat-router-bit',
     notes: 'Usable length 45 mm. Fits the 8 mm collet.',
     stated: { diameter: true, shankDiameter: true, fluteLength: true, overallLength: true, flutes: true },
   }),
   finish({
     name: '5mm X 20mm Up-Spiral O-flute Router Bit', sku: 'SF1-8-5D', type: 'flat', subtype: 'O-flute upcut spiral',
-    diameter: 5, shankDiameter: 8, fluteLength: 20, overallLength: 78, maxDepth: 30, angle: null, flutes: null, tipDiameter: null, tipRadius: null,
+    diameter: 5, shankDiameter: 8, fluteLength: 20, usableLength: 30, overallLength: 78, maxDepth: 30, angle: null, flutes: null, tipDiameter: null, tipRadius: null,
     inBox: false, productUrl: SHAPER + '5-mm-x-20-mm-up-spiral-o-flute-router-bit',
     notes: 'Usable length 30 mm. Flute count not stated.',
     stated: { diameter: true, shankDiameter: true, fluteLength: true, overallLength: true },
@@ -226,6 +236,14 @@ export const BITS: Bit[] = [
     inBox: true, productUrl: 'https://support.shapertools.com/hc/en-us/articles/115002985634-guide-to-stock-bits',
     notes: 'Included with Origin (UC . 1/8 . 1/2). Stock-bit guide: the flute length limits the total cut depth to 1/2 in. The 1/4 in shank is inferred. The 1/8 in collet is sold separately.',
     stated: { diameter: true, shankDiameter: false, fluteLength: true },
+  }),
+  finish({
+    name: '19.4mm X 11mm Coving Router Bit', sku: 'SF1-8-REC', type: 'ball', subtype: 'coving',
+    diameter: 19.4, shankDiameter: 8, fluteLength: 11, overallLength: 41, maxDepth: null,
+    angle: null, flutes: 2, tipDiameter: null, tipRadius: 9.7,
+    inBox: false, productUrl: 'https://www.shapertools.com/en-se/store/product/19-4-mm-x-11-mm-coving-router-bit',
+    notes: 'Two brazed carbide cutting edges. The semicircular profile assumes a radius of half the cutter diameter.',
+    stated: { diameter: true, shankDiameter: true, fluteLength: true, overallLength: true, flutes: true, tipRadius: false },
   }),
 ]
 
@@ -284,7 +302,8 @@ export const HOLDER_ALLOWANCE = 35
  */
 export function reachDepth(bit: Bit, holder = HOLDER_ALLOWANCE): number {
   const stickOut = bit.overallLength != null ? bit.overallLength - holder : 0
-  return Math.min(ORIGIN_MAX_DEPTH, bit.maxDepth ?? Math.max(bit.fluteLength, stickOut))
+  // A measured neck can constrain reach. It never overrides a shallower cutting limit.
+  return Math.min(ORIGIN_MAX_DEPTH, bit.usableLength ?? Infinity, bit.maxDepth ?? Math.max(bit.fluteLength, stickOut))
 }
 
 /** The in-box 1/4" upcut is the default selection (fallback: SE1-2500-1000C). */
@@ -311,7 +330,7 @@ export const taperHalfAngle = (bit: Bit) => rad((bit.angle ?? 11) / 2)
  *  - tapered ball: sphere of tip radius rt, then a cone of half-angle a tangent to it.
  *    The tangent point is at height rt(1 − sin a) with radius rt·cos a.
  *  - V-bit / engraver: cone from the tip flat, radius grows by tan(θ/2) per mm.
- *  - undercut (T-slot, dovetail): drawn and treated as a flat cylinder, never carved.
+ *  - undercut (T-slot, dovetail): conservative envelope, never carved. The gallery draws the actual recess.
  *
  * Sanity values:
  *  - 1/4" ball (R 3.175) at h 0.5 -> sqrt(R² − (R−0.5)²) ≈ 1.2

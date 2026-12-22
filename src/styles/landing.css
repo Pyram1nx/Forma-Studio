@@ -33,67 +33,169 @@
 .landing-nav .ss-btn { color: var(--white); }
 .landing-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 16px; }
 
-/* Hero follows Shaper Studio's hero rules: a fixed height per breakpoint, the photo covering it,
-   and the content set left-aligned near the bottom on desktop and tablet, or top-left on mobile.
-   Side padding matches the page gutter used by the nav and sections. */
+/* Hero: the headline on the left and every feature floating beside it as a 3D model (FeatureHero,
+   HeroScene). The canvas fills the hero behind the text; each model's label is a link the scene
+   moves along with it. Below 900px wide, or on tall screens, the models float under the text. */
 .landing-hero {
   position: relative;
   isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
+  overflow: hidden;
   box-sizing: border-box;
-  /* Never shorter than 529px, and grows with the viewport width on wide screens. */
-  height: max(529px, 45vw);
-  gap: 20px;
+  height: max(600px, min(48vw, calc(100vh - 60px)));
   padding: 0 var(--landing-gutter);
-  text-align: left;
+  /* Read by HeroScene: models beside the text (wide) or under it (stacked). */
+  --hero-layout: wide;
   color: #fdfdfe;
-  /* Cover fills the full width and height at the smallest scale that works, so wide screens are not zoomed in. Anchored at 85%, so the photo sits well to the left. */
-  background: #0a0a0b url('/images/hero.png') 85% center / cover no-repeat;
+  background:
+    radial-gradient(60% 70% at 72% 45%, rgba(44, 101, 255, 0.28), rgba(44, 101, 255, 0) 70%),
+    radial-gradient(40% 50% at 10% 100%, rgba(44, 101, 255, 0.14), rgba(44, 101, 255, 0) 70%),
+    linear-gradient(180deg, #08090c 0%, #0d1018 100%);
 }
-/* Top-to-bottom black fade for text clarity, stacked over the left-to-right shade. */
+/* A faint workshop grid, fading out towards the edges. */
 .landing-hero::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -1;
-  background:
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0) 100%),
-    linear-gradient(to right, rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.1) 60%);
+  background-image:
+    linear-gradient(rgba(157, 184, 255, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(157, 184, 255, 0.07) 1px, transparent 1px);
+  background-size: 48px 48px;
+  background-position: center center;
+  mask-image: radial-gradient(70% 70% at 60% 50%, #000 30%, transparent 100%);
+}
+.landing-hero-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  touch-action: pan-y;
+  outline: none;
+}
+.landing-hero-canvas.is-pointing { cursor: grab; }
+.landing-hero-canvas.is-grabbing { cursor: grabbing; }
+.landing-hero-text {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: var(--landing-gutter);
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  max-width: min(460px, 38vw);
+  pointer-events: none;
+}
+.landing-hero-text > * { pointer-events: auto; }
+.landing-hero-eyebrow {
+  font-size: 13px !important;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #9db8ff !important;
 }
 /* The hero title is the all-caps brand wordmark, set in the Forma Studio face. */
 .landing-hero h1 {
   margin: 0;
   font-family: 'Forma Studio', var(--font-ui);
   font-weight: 400;
-  font-size: 56px;
+  font-size: clamp(44px, 4.6vw, 64px);
   line-height: 1;
   letter-spacing: 0.01em;
   color: #fdfdfe;
+  text-shadow: 0 2px 30px rgba(44, 101, 255, 0.35);
 }
 .landing-hero p { margin: 0; max-width: 360px; font-size: 18px; line-height: 1.5; color: #fdfdfe; }
 .landing-hero .landing-cta { justify-content: flex-start; }
 .landing-hero .ss-btn:not(.ss-btn--primary) { color: #0a0a0b; }
-@media (max-width: 999px) {
-  .landing-hero { height: 500px; justify-content: flex-end; padding: 0 var(--landing-gutter) 165px; background-position: 85% center; background-size: cover; }
-  .landing-hero h1 { font-size: 44px; }
+
+/* Labels. Live, the scene places each one under its model; before that (or without WebGL) they
+   wrap as a row of pills under the text. */
+.landing-hero-features { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.landing-hero-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 12px 7px;
+  border-radius: 12px;
+  white-space: nowrap;
+  pointer-events: auto;
+  opacity: 0;
+  will-change: transform;
+  transition: background-color 0.2s, box-shadow 0.2s;
+}
+.landing-hero-chip-num { font-size: 10px; font-weight: 600; letter-spacing: 0.12em; color: #7f9cf0; }
+.landing-hero-chip-name { font-size: 14px; font-weight: 600; color: #fdfdfe; letter-spacing: 0.01em; }
+.landing-hero-chip-tag {
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  font-size: 12px;
+  color: #c9d6ff;
+  transition: max-height 0.25s, opacity 0.25s;
+}
+.landing-hero-chip[data-hover],
+.landing-hero-chip:focus-visible {
+  z-index: 1;
+  background: rgba(13, 18, 32, 0.72);
+  box-shadow: 0 0 0 1px rgba(107, 147, 255, 0.55), 0 8px 30px rgba(44, 101, 255, 0.35);
+  backdrop-filter: blur(6px);
+  outline: none;
+}
+.landing-hero-chip[data-hover] .landing-hero-chip-tag,
+.landing-hero-chip:focus-visible .landing-hero-chip-tag { max-height: 20px; opacity: 1; }
+.landing-hero-chip[data-side='narrow'] .landing-hero-chip-num { display: none; }
+.landing-hero-chip[data-side='narrow'] .landing-hero-chip-name { font-size: 12px; }
+.landing-hero-chip[data-side='narrow'] .landing-hero-chip-tag { display: none; }
+.landing-hero[data-mode='static'] .landing-hero-features {
+  inset: auto var(--landing-gutter) 32px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.landing-hero[data-mode='static'] .landing-hero-chip {
+  position: static;
+  opacity: 1;
+  flex-direction: row;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 1px rgba(157, 184, 255, 0.25);
+}
+.landing-hero[data-mode='static'] .landing-hero-chip-tag { display: none; }
+.landing-hero-hint {
+  position: absolute;
+  z-index: 1;
+  right: var(--landing-gutter);
+  bottom: 18px;
+  margin: 0 !important;
+  font-size: 12px !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(201, 214, 255, 0.55) !important;
+  pointer-events: none;
+}
+@media (max-width: 899px) {
+  .landing-hero { height: 860px; --hero-layout: stacked; }
+  .landing-hero-text { top: 56px; transform: none; max-width: none; right: var(--landing-gutter); }
+  .landing-hero::before { mask-image: radial-gradient(90% 60% at 50% 65%, #000 30%, transparent 100%); }
+  .landing-hero-hint { right: 0; left: 0; text-align: center; }
 }
 @media (max-width: 599px) {
-  .landing-hero {
-    height: 563px;
-    align-items: flex-start;
-    justify-content: flex-start;
-    padding: 60px var(--landing-gutter) 0;
-    text-align: left;
-    /* Taller than the hero, anchored to the right and pushed down, so the photo sits further left and lower. */
-    background-position: 75% 48px;
-    background-size: auto 125%;
-  }
-  .landing-hero h1 { font-size: 32px; }
-  .landing-hero .landing-cta { justify-content: flex-start; }
-  .landing-hero::before { background: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0) 100%); }
+  .landing-hero { height: 1080px; }
+  .landing-hero-text { top: 40px; gap: 16px; }
+  .landing-hero h1 { font-size: 36px; }
+  .landing-hero p { font-size: 16px; }
+}
+@media (min-width: 900px) and (max-aspect-ratio: 5/4) {
+  /* Tall desktop windows use the stacked layout too. */
+  .landing-hero { height: 900px; --hero-layout: stacked; }
+  .landing-hero-text { top: 64px; transform: none; max-width: 560px; }
 }
 .landing-icon-row { display: flex; gap: 10px; margin-bottom: 12px; }
 .landing-cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
@@ -179,6 +281,17 @@
 .landing-showcase-row:nth-child(even) .landing-showcase-media { order: 2; }
 .landing-showcase-media { display: flex; aspect-ratio: 4 / 3; border-radius: 24px; overflow: hidden; background: #fbfcfe; }
 .landing-showcase-media img { flex: 1 1 0; min-width: 0; width: 100%; height: 100%; pointer-events: none; user-select: none; }
+/* A feature drawn from its hero model: the hero's dark, blue-lit backdrop behind a transparent render. */
+.landing-showcase-media--model {
+  background:
+    radial-gradient(70% 70% at 55% 45%, rgba(44, 101, 255, 0.32), rgba(44, 101, 255, 0) 70%),
+    linear-gradient(180deg, #0b0d13 0%, #121726 100%);
+  box-shadow: inset 0 0 0 1px rgba(157, 184, 255, 0.12);
+}
+.landing-showcase-still { flex: 1 1 0; min-width: 0; display: flex; }
+.landing-showcase-still img { object-fit: contain; opacity: 0; transform: scale(0.96); transition: opacity 0.6s, transform 0.6s; }
+.landing-showcase-still[data-ready] img { opacity: 1; transform: none; }
+.landing-eyebrow-num { margin-right: 10px; padding-right: 10px; border-right: 1px solid currentColor; opacity: 0.7; }
 .landing-showcase-text { display: flex; flex-direction: column; gap: 12px; }
 .landing-showcase-text h3 { margin: 0; font-size: clamp(22px, 2.6vw, 28px); line-height: 1.2; }
 .landing-showcase-text p:not(.landing-eyebrow) { margin: 0; font-size: 16px; line-height: 1.5; color: var(--gray-300); }

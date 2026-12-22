@@ -53,6 +53,7 @@ import { mergeLayered, type VectorMode, type VectorResult } from './trace'
 import { describeKinds, simplifyGroups, type FitKind, type SimplifyOptions } from './shapeFit'
 import TraceIntro from './TraceIntro'
 import './trace.css'
+import { TraceSlider } from '../../ui/TraceSlider'
 
 /** What Confirm hands to the host: the traced vectors the user kept, smoothing applied. */
 export interface TraceResult {
@@ -567,19 +568,6 @@ function smoothGroups(groups: Contour[][], level: number): Contour[][] {
       }
       return { ...c, pts: a }
     }),
-  )
-}
-
-function TraceSlider({ value, min, max, onChange, label, dots }: { value: number; min: number; max: number; onChange: (v: number) => void; label: string; dots?: boolean }) {
-  const frac = (value - min) / (max - min)
-  return (
-    <label className="trace-slider" style={{ ['--p' as string]: `${frac * 100}%` }}>
-      <input type="range" min={min} max={max} step={1} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} />
-      {dots &&
-        Array.from({ length: max - min + 1 }, (_, i) =>
-          i + min === value ? null : <i key={i} className="trace-slider__dot" style={{ left: `calc(11px + (100% - 22px) * ${i / (max - min)})` }} />,
-        )}
-    </label>
   )
 }
 
