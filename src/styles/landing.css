@@ -215,48 +215,6 @@
 
 .landing-plans { display: grid; gap: 20px; width: min(1040px, 100%); margin-top: 24px; text-align: left; }
 
-/* Features grid matches Shaper Studio's: three columns on desktop (one tall card, one wide card),
-   a single column of 4:5 cards below 1000px. Corners are 24px. */
-.landing-feature-grid { display: grid; grid-template-columns: 1.26fr 1fr 1.26fr; grid-template-rows: 242px auto; gap: 16px; width: min(880px, 100%); margin-top: 24px; }
-.landing-feature { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 32px; border-radius: 24px; overflow: hidden; background: #2b2c2f; color: #fdfdfe; }
-.landing-feature:nth-child(1) { grid-column: 1; grid-row: 1; }
-.landing-feature:nth-child(2) { grid-column: 2; grid-row: 1 / span 2; }
-.landing-feature:nth-child(3) { grid-column: 1; grid-row: 2; aspect-ratio: 1; }
-.landing-feature:nth-child(4) { grid-column: 3; grid-row: 1 / span 2; }
-.landing-feature h3 { margin: 0; font-family: var(--font-ui); font-size: 18px; font-weight: 600; line-height: 22.5px; color: inherit; }
-.landing-feature p { margin: 0; font-size: 15px; line-height: 22.5px; color: rgba(253, 253, 254, 0.85); }
-/* Placeholder backgrounds until the images are added. */
-.landing-feature--dark { background: #2b2c2f; }
-.landing-feature--blue { background: #2156e3; }
-.landing-feature--graphite { justify-content: flex-start; align-items: flex-start; text-align: left; }
-.landing-feature--graphite { background: linear-gradient(180deg, rgba(20, 21, 24, 0.85) 0%, rgba(20, 21, 24, 0.6) 40%, rgba(20, 21, 24, 0.05) 100%), url('/images/origin-ready.jpg') 60% 50% / cover no-repeat, #3d3e42; }
-.landing-feature-media { position: absolute; bottom: -110px; left: 50%; width: 84%; transform: translateX(-50%); pointer-events: none; user-select: none; }
-.landing-feature--blue { justify-content: flex-end; align-items: flex-start; text-align: left; }
-.landing-feature-caliper { position: absolute; top: -70px; left: -34%; width: 150%; max-width: none; transform: rotate(180deg); pointer-events: none; user-select: none; }
-/* Outline OS icons stay in flow so the auto margins centre them above the text. */
-.landing-feature-os { align-self: stretch; margin: auto 0; display: flex; justify-content: space-around; align-items: center; color: #fdfdfe; }
-.landing-feature--dark:has(.landing-feature-os) { padding-top: 12px; }
-.landing-feature h3, .landing-feature p { position: relative; }
-.landing-feature--light { justify-content: flex-start; align-items: flex-start; text-align: left; background: #eaf0ff; color: var(--gray-900); }
-.landing-feature--light p { color: var(--gray-600); }
-/* Tablet: two columns, four equal tiles; the tall phone/caliper art just crops into the shorter tile. */
-@media (max-width: 999px) {
-  .landing-feature-grid { grid-template-columns: repeat(2, 1fr); grid-template-rows: none; grid-auto-rows: 420px; width: min(720px, 100%); }
-  .landing-feature { grid-column: auto !important; grid-row: auto !important; aspect-ratio: auto !important; }
-  .landing-feature-caliper { left: -22%; width: 130%; top: -175px; }
-  .landing-feature-media { width: 94%; top: 140px; bottom: auto; }
-}
-/* Phone: one column; tiles size to their art, text stays pinned where it sits on desktop. */
-@media (max-width: 599px) {
-  .landing-feature-grid { grid-template-columns: 1fr; grid-auto-rows: auto; gap: 12px; }
-  .landing-feature { padding: 24px; min-height: 280px; border-radius: 20px; }
-  .landing-feature--dark:has(.landing-feature-os) { padding-top: 12px; }
-  .landing-feature--blue { min-height: 420px; }
-  .landing-feature--graphite { min-height: 320px; }
-  .landing-feature--light { min-height: 460px; }
-  .landing-feature-caliper { left: -22%; width: 130%; top: -168px; }
-  .landing-feature-media { width: 94%; top: 130px; bottom: auto; }
-}
 .landing-plans { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); max-width: 720px; }
 /* Plan cards match Shaper Studio's license cards: white, 24px corners, uppercase title over a rule, centred body, 80px footer bar. */
 .landing-plan { display: flex; flex-direction: column; background: #f6f7f9; border-radius: 24px; color: #56575d; text-align: center; box-shadow: 0 3px 3px -2px rgba(0, 0, 0, 0.2), 0 3px 4px 0 rgba(0, 0, 0, 0.14), 0 1px 8px 0 rgba(0, 0, 0, 0.12); overflow: hidden; }
@@ -273,37 +231,6 @@
 .landing .landing-plan-bar--white { background: #f6f7f9; color: #0a0a0b; border-top: 1px solid #c4c7cf; }
 .landing-price { font-size: 32px; font-weight: 600; color: var(--gray-900) !important; }
 
-
-/* Feature rows under the steps: image and text side by side, swapping sides every row. Every image
-   frame is the same 4:3 tile; photos fill it, white-backed art sits on a matching light tile. */
-.landing-showcase { display: flex; flex-direction: column; gap: clamp(48px, 7vw, 88px); width: min(1040px, 100%); margin: clamp(32px, 6vw, 72px) 0 24px; text-align: left; }
-.landing-showcase-row { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: clamp(32px, 5vw, 64px); }
-.landing-showcase-row:nth-child(even) .landing-showcase-media { order: 2; }
-.landing-showcase-media { display: flex; aspect-ratio: 4 / 3; border-radius: 24px; overflow: hidden; background: #fbfcfe; }
-.landing-showcase-media img { flex: 1 1 0; min-width: 0; width: 100%; height: 100%; pointer-events: none; user-select: none; }
-/* A feature drawn from its hero model: the hero's dark, blue-lit backdrop behind a transparent render. */
-.landing-showcase-media--model {
-  background:
-    radial-gradient(70% 70% at 55% 45%, rgba(44, 101, 255, 0.32), rgba(44, 101, 255, 0) 70%),
-    linear-gradient(180deg, #0b0d13 0%, #121726 100%);
-  box-shadow: inset 0 0 0 1px rgba(157, 184, 255, 0.12);
-}
-.landing-showcase-still { flex: 1 1 0; min-width: 0; display: flex; }
-.landing-showcase-still img { object-fit: contain; opacity: 0; transform: scale(0.96); transition: opacity 0.6s, transform 0.6s; }
-.landing-showcase-still[data-ready] img { opacity: 1; transform: none; }
-.landing-eyebrow-num { margin-right: 10px; padding-right: 10px; border-right: 1px solid currentColor; opacity: 0.7; }
-.landing-showcase-text { display: flex; flex-direction: column; gap: 12px; }
-.landing-showcase-text h3 { margin: 0; font-size: clamp(22px, 2.6vw, 28px); line-height: 1.2; }
-.landing-showcase-text p:not(.landing-eyebrow) { margin: 0; font-size: 16px; line-height: 1.5; color: var(--gray-300); }
-.landing-showcase-text ul { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 0; padding: 0; list-style: none; }
-.landing-showcase-text li { position: relative; padding-left: 20px; font-size: 15px; line-height: 22.5px; color: var(--gray-300); }
-.landing-showcase-text li::before { content: ''; position: absolute; left: 0; top: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--blue-soft); }
-/* Stacked on narrow screens: image on top in every row. */
-@media (max-width: 799px) {
-  .landing-showcase-row { grid-template-columns: 1fr; gap: 24px; }
-  .landing-showcase-row:nth-child(even) .landing-showcase-media { order: 0; }
-  .landing-showcase-media { border-radius: 20px; }
-}
 
 /* FAQ matches Shaper Studio's FAQ: light grey band, uppercase Dosis heading, ruled rows with a plus icon. */
 .landing-section--faq { background: #edeef2; color: rgba(0, 0, 0, 0.87); }

@@ -72,7 +72,7 @@ function woodTexture(light: string, dark: string, seed: number): THREE.CanvasTex
 
 let maple: THREE.MeshStandardMaterial | null = null
 let walnut: THREE.MeshStandardMaterial | null = null
-function mapleMat() {
+export function mapleMat() {
   maple ??= new THREE.MeshStandardMaterial({ map: woodTexture('#e7c48c', '#b07c3c', 11), roughness: 0.62, metalness: 0 })
   return maple
 }
@@ -88,7 +88,7 @@ function grainUV(g: THREE.BufferGeometry, size: number): THREE.BufferGeometry {
   return g
 }
 
-function roundRect(w: number, h: number, r: number, cx = 0, cy = 0): THREE.Shape {
+export function roundRect(w: number, h: number, r: number, cx = 0, cy = 0): THREE.Shape {
   const s = new THREE.Shape()
   const x = cx - w / 2
   const y = cy - h / 2
@@ -111,14 +111,14 @@ function roundRectPath(w: number, h: number, r: number, cx = 0, cy = 0): THREE.P
 }
 
 /** Extruded upward: the shape in x/z (shape y → -z), from y = 0 to y = depth. */
-function slab(shape: THREE.Shape, depth: number, bevel = 0.02): THREE.ExtrudeGeometry {
+export function slab(shape: THREE.Shape, depth: number, bevel = 0.02): THREE.ExtrudeGeometry {
   const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: bevel > 0, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 2, curveSegments: 18 })
   g.rotateX(-Math.PI / 2)
   return g
 }
 
 /** A catalogue item (mm, z up) turned y-up. */
-function catalogueItem(id: string): THREE.Object3D {
+export function catalogueItem(id: string): THREE.Object3D {
   const def = getItem(id)
   return def ? yUp(def.build({})) : new THREE.Group()
 }
@@ -410,7 +410,7 @@ function carve(): HeroModel {
 
 // ---------- Systainer insert: an open case, its two-layer foam cut round the tools ----------
 
-function systainer(): HeroModel {
+export function systainer(unpack = false): HeroModel {
   const g = new THREE.Group()
   const { body, hinge } = systainerCase()
   g.add(body)
@@ -450,12 +450,14 @@ function systainer(): HeroModel {
   const mm = 0.84 / 79
   tape.scale.setScalar(mm)
   tape.position.set(-0.9, 0.84, 0.35)
+  const tools = [tape]
   insert.add(tape)
   for (const [i, id] of ['bit-SE1-2500-1000C', 'bit-SE1-2500-V90E', 'bit-SE1-2500-BNUS'].entries()) {
     const bit = catalogueItem(id)
     bit.scale.setScalar(mm * 1.1)
     bit.rotation.x = Math.PI / 2
     bit.position.set(0.25 + i * 0.4, 0.92, 0.35)
+    tools.push(bit)
     insert.add(bit)
   }
   const cal = catalogueItem('connected-caliper')
@@ -463,11 +465,18 @@ function systainer(): HeroModel {
   cal.rotation.set(0, 0, 0)
   cal.position.set(-0.28, 0.86, -0.72)
   insert.add(cal)
+  tools.push(cal)
+  const seated = tools.map(tool => tool.position.y)
 
   return {
     object: g,
     pose: { x: 0.62, y: -0.45 },
     animate: (t) => {
+      // Stagger the tools as they lift clear of the foam and settle back in.
+      if (unpack) tools.forEach((tool, i) => {
+        const lift = THREE.MathUtils.smoothstep(Math.sin(t * 1.35 - i * 0.38), -0.5, 0.85)
+        tool.position.y = seated[i] + lift * 0.85
+      })
       hinge.rotation.x = -(Math.PI / 2 + Math.sin(t * 0.7) * 0.085)
     },
   }
@@ -538,12 +547,11 @@ function caliper(): HeroModel {
 
 // ---------- Tape generator: a roll, and a printed strip of dominoes peeling off it ----------
 
-const TAPE_W = 19.05
-const TAPE_R = 39.3
-const STRIP_GAP = 4
+export const TAPE_W = 19.05
+export const TAPE_R = 39.3
 
 /** `n` printed dominoes spread evenly along `len` mm of tape (19 mm wide), as a texture. */
-function dominoTexture(n: number, len: number, first = 0): THREE.CanvasTexture {
+export function dominoTexture(n: number, len: number, first = 0): THREE.CanvasTexture {
   const pxmm = 12
   const pitch = len / n
   const w = Math.round(len * pxmm)
@@ -582,7 +590,7 @@ let rollMats: { rim: THREE.MeshStandardMaterial; paper: THREE.MeshStandardMateri
  * light: the catalogue bends every printed domino onto the rim as finely cut geometry (some 84k
  * triangles); here the dominoes are a texture on the rim, which reads the same at hero size.
  */
-function tapeRoll(): THREE.Group {
+export function tapeRoll(): THREE.Group {
   const rimR = TAPE_R + 0.12
   rollMats ??= {
     rim: new THREE.MeshStandardMaterial({ map: dominoTexture(5, 2 * Math.PI * rimR, 3), roughness: 0.5 }),
@@ -590,6 +598,10 @@ function tapeRoll(): THREE.Group {
     core: new THREE.MeshStandardMaterial({ color: 0xe3e2dc, roughness: 0.6, side: THREE.DoubleSide }),
   }
   const { rim, paper, core } = rollMats
+  // The loose end (`tape`) carries this same print on round the wrap. The shift puts the gaps
+  // between dominoes where it leaves the roll and where it is cut off.
+  rim.map!.wrapS = THREE.RepeatWrapping
+  rim.map!.offset.x = 0.1
   const tube = (r: number, seg: number) => {
     const g = new THREE.CylinderGeometry(r, r, TAPE_W, seg, 1, true)
     g.rotateX(Math.PI / 2)
@@ -616,21 +628,33 @@ function tape(): HeroModel {
   const roll = tapeRoll()
   // Axis along z, centred across the width.
   roll.position.z = -TAPE_W / 2
-  const R = TAPE_R
-  const n = 3
-  const len = n * (DOMINO_W + STRIP_GAP)
-  const geo = new THREE.PlaneGeometry(len, TAPE_W, 60, 1)
+  // Three of the rim's five dominoes' worth of tape, peeling off the top of the roll.
+  const rimR = TAPE_R + 0.12
+  const round = 2 * Math.PI * rimR
+  const len = 0.6 * round
+  const seg = 96
+  // The side profile, walked at even steps so the print isn't stretched: it leaves along the
+  // tangent, dips well down, then curls back up at the end. `a` is the slope angle (radians).
+  const path = [new THREE.Vector2(0, rimR + 0.15)]
+  for (let i = 0; i < seg; i++) {
+    const u = (i + 0.5) / seg
+    const a = -2.6 * u + 0.8 * u * u + 2.55 * u * u * u
+    path.push(path[i].clone().add(new THREE.Vector2(Math.cos(a), Math.sin(a)).multiplyScalar(len / seg)))
+  }
+  const geo = new THREE.PlaneGeometry(len, TAPE_W, seg, 1)
   const p = geo.getAttribute('position')
+  const uv = geo.getAttribute('uv')
   for (let i = 0; i < p.count; i++) {
-    const s = p.getX(i) + len / 2
-    // Peels off the top of the roll tangentially, printed face up, then droops gently away.
-    p.setXYZ(i, s, R + 0.4 - (s * s) / 700, -p.getY(i))
+    const col = i % (seg + 1)
+    p.setXYZ(i, path[col].x, path[col].y, -p.getY(i))
+    // The rim's texture coordinates, continued: the top of the roll is at u = 0.5.
+    uv.setXY(i, 0.5 - (col / seg) * (len / round), 1 - uv.getY(i))
   }
   geo.computeVertexNormals()
   // The plane's front faces up: the dominoes go there; the underside is plain tape backing.
   const strip = new THREE.Group()
   strip.add(
-    new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: dominoTexture(n, len), roughness: 0.55, side: THREE.FrontSide })),
+    new THREE.Mesh(geo, rollMats!.rim),
     new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xe9e8e2, roughness: 0.7, side: THREE.BackSide })),
   )
   const g = new THREE.Group()
@@ -638,9 +662,6 @@ function tape(): HeroModel {
   return {
     object: g,
     pose: { x: 0.5, y: -0.75 },
-    animate: (t) => {
-      roll.rotation.z = Math.sin(t * 0.8) * 0.12
-    },
   }
 }
 

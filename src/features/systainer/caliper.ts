@@ -74,7 +74,7 @@ function decode(): Decoded {
 }
 
 /** The triangles of one part class (optionally filtered), with creased normals. */
-function partGeometry(cls: number, keep?: (n: THREE.Vector3) => boolean): THREE.BufferGeometry {
+function partGeometry(cls: number, keep?: (n: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => boolean): THREE.BufferGeometry {
   const { pos, idx, cls: tc } = decode()
   const out: number[] = []
   const a = new THREE.Vector3()
@@ -89,7 +89,7 @@ function partGeometry(cls: number, keep?: (n: THREE.Vector3) => boolean): THREE.
     a.set(pos[i0], pos[i0 + 1], pos[i0 + 2])
     b.set(pos[i1], pos[i1 + 1], pos[i1 + 2])
     c.set(pos[i2], pos[i2 + 1], pos[i2 + 2])
-    if (keep && !keep(n.subVectors(c, b).cross(a.clone().sub(b)).normalize())) continue
+    if (keep && !keep(n.subVectors(c, b).cross(a.clone().sub(b)).normalize(), a, b, c)) continue
     out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
   }
   const g = new THREE.BufferGeometry()
@@ -409,6 +409,16 @@ function rollerFillet(R = 3): THREE.Mesh {
 
 /** The Connected Caliper, lying display up, jaws closed. */
 export function connectedCaliper(): THREE.Object3D {
+  return buildCaliper(false).object
+}
+
+/** The closed export shares steel and print materials across both jaws.
+ * Split only the animated version, leaving the foam pocket mesh intact. */
+export function articulatedCaliper() {
+  return buildCaliper(true)
+}
+
+function buildCaliper(moving: boolean) {
   const m = materials()
   const P = CALIPER_PART
   const mesh = (g: THREE.BufferGeometry, mt: THREE.Material) => new THREE.Mesh(g, mt)
@@ -424,9 +434,23 @@ export function connectedCaliper(): THREE.Object3D {
     o.position.set(31, y, EDGE_Z)
   }
 
-  return G(
-    mesh(boxUV(partGeometry(P.steel), 60), m.steel),
-    mesh(planarUV(partGeometry(P.scale), beam), m.scale),
+  // In the Blender export the outside jaws meet at x=0, and the inside
+  // jaws meet at x=-9 on the opposite side of the beam. The contact faces
+  // overlap when closed, so their normals identify which jaw owns them.
+  function onSlider(n: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) {
+    const x = (a.x + b.x + c.x) / 3
+    const y = (a.y + b.y + c.y) / 3
+    if (y < -8) return x > 0 || (x === 0 && n.x < 0)
+    if (y > 8) return x >= -9 && a.z + b.z + c.z >= 0
+    // The thin steel backing of the housing sits directly against the rail.
+    return x > -0.4 && x < 64 && Math.min(a.x, b.x, c.x) >= -0.4 && Math.max(a.x, b.x, c.x) < 64
+  }
+  const fixed: typeof onSlider = (...args) => !onSlider(...args)
+  const object = G(
+    mesh(boxUV(partGeometry(P.steel, moving ? fixed : undefined), 60), m.steel),
+    mesh(planarUV(partGeometry(P.scale, moving ? fixed : undefined), beam), m.scale),
+  )
+  const slider = G(
     mesh(partGeometry(P.housing), m.housing),
     mesh(planarUV(partGeometry(P.display), BEZEL), m.display),
     mesh(partGeometry(P.rubber), m.rubber),
@@ -435,6 +459,13 @@ export function connectedCaliper(): THREE.Object3D {
     send,
     screwNeck,
     screwKnob,
-    rollerFillet(),
   )
+  if (moving) {
+    slider.add(mesh(boxUV(partGeometry(P.steel, onSlider), 60), m.steel),
+      mesh(planarUV(partGeometry(P.scale, onSlider), beam), m.scale))
+    object.add(slider)
+  } else {
+    object.add(...slider.children, rollerFillet())
+  }
+  return { object, slider, send }
 }

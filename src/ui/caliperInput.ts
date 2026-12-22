@@ -135,7 +135,7 @@ function ghostOf(box: HTMLElement, input: HTMLInputElement, prev: string) {
 // caliper jaw, overwriting it as it goes — the new reading revealed behind the line with a green
 // glow trailing it. Where the unit text was, the caliper glyph pops in as the line passes; ring,
 // tint and glyph hold, then fade out together and the unit text comes back.
-function wipe(input: HTMLInputElement, prev: string) {
+export function wipe(input: HTMLInputElement, prev: string, manual = false) {
   const box = input.closest<HTMLElement>('.ss-input') ?? input
   landed.get(box)?.() // a second reading on the heels of the first restarts the reveal
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -193,7 +193,7 @@ function wipe(input: HTMLInputElement, prev: string) {
         ghostHost.animate([{ transform: `translateX(${FEATHER}px)` }, { transform: `translateX(${-(b.width + FEATHER)}px)` }], timing),
       ]
   if (reduced) sweep.remove()
-  const t = window.setTimeout(() => cleanup(), FLASH_MS)
+  const t = manual ? undefined : window.setTimeout(() => cleanup(), FLASH_MS)
   const cleanup = () => {
     window.clearTimeout(t)
     for (const a of anims) a.cancel()
@@ -203,6 +203,11 @@ function wipe(input: HTMLInputElement, prev: string) {
     landed.delete(box)
   }
   landed.set(box, cleanup)
+  if (manual) {
+    const animations = box.getAnimations({ subtree: true })
+    for (const animation of animations) animation.pause()
+    return { cleanup, seek(ms: number) { for (const animation of animations) animation.currentTime = ms } }
+  }
 }
 
 export function installCaliperInput() {

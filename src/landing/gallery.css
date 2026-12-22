@@ -1,0 +1,161 @@
+.gallery, .gallery-rows, .gallery-row, #get-started { scroll-margin-top: 68px; }
+.landing .gallery { background: #0d1018; color: #fdfdfe; }
+.gallery button {
+  padding: 8px 14px;
+  background: transparent;
+  color: #dce5fc;
+  border: 1px solid #49526a;
+  border-radius: 32px;
+  font: 500 13px var(--font-ui);
+  cursor: pointer;
+}
+.gallery button:hover { background: #263248; }
+.gallery-rows {
+  width: min(1160px, 100%);
+  display: grid;
+  gap: clamp(72px, 9vw, 128px);
+  margin-top: clamp(32px, 5vw, 72px);
+  text-align: left;
+}
+.gallery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(32px, 5vw, 72px);
+}
+.gallery-row:nth-child(even) { flex-direction: row-reverse; }
+.gallery-media {
+  position: relative;
+  width: 52%;
+  flex: none;
+  background: radial-gradient(ellipse closest-side, #203667, transparent);
+}
+.gallery-media:empty { display: none; }
+.gallery-media > :is(canvas, svg, .bit-wave) { display: block; width: 100%; height: auto; aspect-ratio: 1.8; }
+.gallery-copy { max-width: 470px; }
+.gallery-copy h3 { margin: 14px 0; font-size: clamp(26px, 2.8vw, 38px); line-height: 1.12; }
+.gallery-copy h3 + p { margin: 0; font-size: 17px; line-height: 1.6; color: #c3ccde; }
+.gallery-copy a { display: inline-block; margin-top: 20px; font-weight: 600; }
+.gallery-copy a span { margin-left: 6px; color: #8fb1ff; }
+.gallery-copy a:hover { text-decoration: underline; text-underline-offset: 4px; }
+
+/* Studio drawing: one 9s loop shared by every part, so the percentages below are a single timeline.
+   0-15 shapes pop in, 21-34 circle dragged to the corner, 42 and 51 shapes clicked, 53 button
+   appears, 65 button clicked, 66-74 offcuts shrink away, 94-98 result fades. */
+.shift [class^="shift-"] { animation: 9s ease-in-out infinite; }
+.gallery-rows[data-paused="true"] .shift [class^="shift-"] { animation-play-state: paused; }
+.shift .shift-square { transform-origin: 190px 190px; animation-name: shift-square; }
+.shift .shift-circle { transform-origin: 250px 130px; animation-name: shift-circle; }
+.shift .shift-drag { animation-name: shift-drag; }
+.shift .shift-offcut { stroke: #76a4ff; transform-origin: 250px 130px; animation-name: shift-offcut; }
+.shift .shift-result { stroke: #76a4ff; animation-name: shift-result; }
+.shift .shift-button { color: #fdfdfe; transform-origin: 410px 190px; animation-name: shift-button; }
+.shift-button > circle { fill: #2a2b2d; stroke: #49526a; }
+.shift .shift-cursor { animation-name: shift-cursor; }
+.shift .shift-arrow { fill: #fdfdfe; stroke: #101625; stroke-width: 1.5; stroke-linejoin: round; animation-name: shift-press; }
+.shift .shift-ripple { stroke: #fdfdfe; stroke-width: 2; animation-name: shift-ripple; }
+
+@keyframes shift-square {
+  0% { transform: scale(0); }
+  5% { transform: scale(1.07); }
+  7%, 100% { transform: none; }
+  0%, 42% { stroke: #dbe7ff; fill: #91b5ff14; }
+  43%, 100% { stroke: #76a4ff; fill: #264ba6b3; }
+  0%, 66% { opacity: 1; }
+  66.01%, 100% { opacity: 0; }
+}
+@keyframes shift-circle {
+  0%, 8% { transform: scale(0); }
+  13% { transform: scale(1.07); }
+  15%, 66% { transform: none; }
+  74%, 100% { transform: scale(0); }
+  0%, 51% { stroke: #dbe7ff; fill: #91b5ff14; }
+  52%, 100% { stroke: #76a4ff; fill: #264ba6b3; }
+}
+@keyframes shift-drag {
+  0%, 23% { transform: translateX(140px); }
+  34%, 100% { transform: none; }
+}
+@keyframes shift-offcut {
+  0%, 66% { opacity: 0; transform: none; }
+  66.01% { opacity: 1; }
+  74%, 100% { opacity: 1; transform: scale(0); }
+}
+@keyframes shift-result {
+  0%, 66% { opacity: 0; fill: #264ba6b3; }
+  66.01% { opacity: 1; fill: #264ba6b3; }
+  74%, 94% { opacity: 1; fill: #2f62e0; }
+  98%, 100% { opacity: 0; fill: #2f62e0; }
+}
+@keyframes shift-button {
+  0%, 53% { transform: scale(0); }
+  56% { transform: scale(1.1); }
+  57.5%, 64% { transform: none; }
+  65% { transform: scale(.88); }
+  67%, 74% { transform: none; }
+  78%, 100% { transform: scale(0); }
+}
+@keyframes shift-cursor {
+  0%, 14% { transform: translate(470px, 250px); opacity: 0; }
+  16% { opacity: 1; }
+  21%, 23% { transform: translate(425px, 105px); }
+  34%, 36% { transform: translate(285px, 105px); }
+  41%, 44% { transform: translate(165px, 215px); }
+  50%, 53% { transform: translate(285px, 105px); }
+  63%, 69% { transform: translate(422px, 203px); opacity: 1; }
+  74%, 100% { transform: translate(450px, 240px); opacity: 0; }
+}
+/* Held down through the drag, then three clicks. */
+@keyframes shift-press {
+  0%, 21%, 36%, 41%, 43.5%, 50%, 52.5%, 64%, 66.5%, 100% { transform: none; }
+  22%, 34.5%, 42%, 51%, 65% { transform: scale(.82); }
+}
+@keyframes shift-ripple {
+  0%, 41.9%, 46%, 50.9%, 55%, 64.9%, 69%, 100% { transform: scale(0); opacity: 0; }
+  42%, 51%, 65% { transform: scale(.2); opacity: 1; }
+  45.9%, 54.9%, 68.9% { transform: scale(1.4); opacity: 0; }
+}
+/* Starts paused here: hold on the overlapping shapes and the button, not the empty first frame. */
+@media (prefers-reduced-motion: reduce) {
+  .shift [class^="shift-"] { animation-delay: -5.3s; }
+}
+
+@media (max-width: 760px) {
+  .gallery-row, .gallery-row:nth-child(even) { flex-direction: column; gap: 24px; }
+  .gallery-media, .gallery-copy { width: min(100%, 520px); max-width: none; }
+  .gallery-copy h3 + p { font-size: 16px; }
+}
+
+.gallery-media .gallery-reading {
+  position: absolute;
+  top: 8%;
+  right: 12%;
+  width: clamp(110px, 30%, 150px);
+  height: 36px;
+  pointer-events: none;
+  background: #f3f5fa;
+  color: #141921;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.gallery-reading .ss-input__adorn { color: #56617a; }
+.gallery-media > .bit-wave {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bit-wave span {
+  width: 10%;
+  flex: none;
+  aspect-ratio: 128 / 416;
+  margin: 0 -0.6%;
+  background: url('/images/gallery-bits.webp') 0 center / 1100% 100% no-repeat;
+  animation: bit-wave 5s ease-in-out infinite;
+}
+.gallery-rows[data-paused="true"] .bit-wave span { animation-play-state: paused; }
+@keyframes bit-wave {
+  0%, 100% { transform: translateY(-24%) rotate(-6deg) scale(.9); }
+  25% { transform: translateY(0) rotate(-3deg) scale(1.13); }
+  50% { transform: translateY(24%) rotate(-6deg) scale(.9); }
+  75% { transform: translateY(0) rotate(-9deg) scale(.77); }
+}

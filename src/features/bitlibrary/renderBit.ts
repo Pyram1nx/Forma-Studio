@@ -177,9 +177,7 @@ function metal(finish: BitFinish, light: number, ch: number, brazed: boolean) {
 }
 
 // The brazed cutters have a textured dark steel body, bright ground
-// inserts, and a smoother shank. The T-slot photo has the flag on the left.
-const DOVETAIL_SHAFT = [177, 174, 170, 163, 151, 158, 162, 140, 207, 245, 242, 228, 107, 76, 62, 57, 67, 144, 164, 174]
-const SLOT_SHAFT = [193, 172, 153, 85, 59, 55, 62, 81, 194, 245, 246, 165, 133, 164, 154, 153, 169, 173, 183, 197]
+// inserts, and the same polished shank as the solid cutters.
 
 // Project a brazed T-slot insert in pixels. Its broad wing and narrow leg
 // share one inner edge across the head/neck step. The single-blade photo
@@ -272,20 +270,14 @@ function coveBodyLight(x: number, h: number, length: number, grit: number) {
   return face + bevel + grit * 0.52 - 18 * smooth(0.91, 1, t)
 }
 
-/** Light across a brazed cutter's shank, x from -1 to 1. */
-function shankBand(slot: boolean, x: number) {
-  const bands = slot ? SLOT_SHAFT : DOVETAIL_SHAFT
-  const f = clamp((x + 1) / 2) * (bands.length - 1)
-  const i = Math.min(bands.length - 2, Math.floor(f))
-  return mix(bands[i], bands[i + 1], f - i)
+/** The strip light's highlight on a polished body, in line with the one down the shank. */
+function strip(x: number) {
+  return Math.abs(x) < 0.5 ? smooth(160, 217, reflection(x)) : 0
 }
 
 function brazedLight(slot: boolean, x: number, h: number, length: number, profile: ReturnType<typeof bitProfile>, grain: number) {
   const { head, usable, shaftStart } = profile
   // x spans -1..1 across the visible section, h is measured from the tip.
-  if (h >= shaftStart) {
-    return shankBand(slot, x) + grain * 0.19
-  }
   if (profile.specialty === 'coving') return coveBodyLight(x, h, length, grain)
   const t = h / length
   const collar = clamp((h - usable) / (shaftStart - usable))
@@ -317,8 +309,7 @@ function brazedLight(slot: boolean, x: number, h: number, length: number, profil
   return 55 + 27 * hotspot - 27 * relief + 47 * rim + grain * (0.28 + 0.64 * hotspot)
 }
 
-function dovetailBody(x: number, h: number, length: number, profile: ReturnType<typeof bitProfile>) {
-  if (h >= profile.shaftStart) return false
+function dovetailBody(x: number, h: number, length: number) {
   const t = h / length
   return t > 1 || (t >= 0.085 && x >= -0.37 - 0.56 * t * t && x <= 0.7)
 }
@@ -500,6 +491,8 @@ function renderPixels(bit: Bit, size: RenderSize, transparent: boolean, out: Bit
       // Only the runout blends back into the cylinder. Across the cutting
       // length use the original grind directly for all 385 angular samples.
       const groove = fade === 0 ? grind : (u: number) => Math.max(0, grind(u) - fade * (1 + smooth(0.25, 0.04, u)))
+      // Below the head and neck a brazed cutter is the same ground cylinder as any other.
+      const shaft = h >= shaftStart
       // The wings are slightly turned away from the sensor in the catalogue.
       const projection = specialty === 'dovetail' ? mix(0.88, 1, smooth(length, shaftStart, h))
         : slot && h <= head ? profile.headProjection : 1
@@ -572,11 +565,11 @@ function renderPixels(bit: Bit, size: RenderSize, transparent: boolean, out: Bit
             const X = screenX * pixel
             const Y = y * pixel
             const speckle = noise(Math.floor(X * 2), Math.floor(Y))
-            if (specialty) {
+            if (specialty && !shaft) {
               grit = speckle * 16 + grain(X, Y / 5) * 9 + grain(X * 0.5, Y / 40) * 7
               light = brazedLight(slot, x / r, h, length, profile, grit)
-              steel = paint !== undefined && (slot || coving ? h < shaftStart : dovetailBody(x / r, h, length, profile))
-              if (steel) glint = smooth(160, 245, shankBand(slot, screenX / (shank / 2 * scale)))
+              steel = paint !== undefined && (slot || coving || dovetailBody(x / r, h, length))
+              if (steel) glint = strip(screenX / (shank / 2 * scale))
               if (blade > 0) {
                 if (slot) bladeLight = slotBladeLight(bladeX / (slotRadius * scale), h, head, profile.neck / slotRadius, grit)
                 else bladeLight += grit * 0.35
@@ -618,7 +611,7 @@ function renderPixels(bit: Bit, size: RenderSize, transparent: boolean, out: Bit
           for (let ch = 0; ch < 3; ch++) {
             const material = steel
               ? paintedLight(paint![ch], look.body!.finish, screenX / r, light, grit, glint)
-              : metal(slot || coving ? 'carbide' : look.finish, light, ch, specialty !== null)
+              : metal(slot || coving ? 'carbide' : look.finish, light, ch, specialty !== null && !shaft)
             const lit = Math.max(0, Math.min(255, blade > 0
               ? mix(material * bodyShade, metal(look.finish, bladeLight, ch, true), blade) : material * bodyShade))
             if (transparent) out[o + ch] = (out[o + ch] * prev + lit * coverage) / (prev + alpha || 1)
@@ -677,7 +670,7 @@ export function paintBit(ctx: CanvasRenderingContext2D, bit: Bit, pixels: BitPix
     ctx.translate(size.width / 2 - shankW * 0.09, startY)
     ctx.rotate(Math.PI / 2)
     ctx.font = `600 ${Math.min(size.height / 46, shankW * 0.23)}px system-ui, sans-serif`
-    ctx.fillStyle = specialty ? 'rgba(23, 22, 21, 0.77)' : 'rgba(247, 245, 231, 0.32)'
+    ctx.fillStyle = 'rgba(247, 245, 231, 0.32)'
     ctx.textBaseline = 'middle'
     ctx.fillText(label, 0, 0)
     ctx.restore()
