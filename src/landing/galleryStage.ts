@@ -126,7 +126,7 @@ export function mountGallery(host: HTMLElement) {
       o.geometry.dispose()
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (m instanceof LineMaterial) lineMaterials.delete(m)
-        if (m instanceof T.SpriteMaterial || (m instanceof T.MeshBasicMaterial && m.map?.isCanvasTexture)) m.map?.dispose()
+        if (m instanceof T.SpriteMaterial || (m instanceof T.MeshBasicMaterial && m.map instanceof T.CanvasTexture)) m.map?.dispose()
         m.dispose()
       }
     })
