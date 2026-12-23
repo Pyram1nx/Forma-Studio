@@ -2,13 +2,13 @@
 // feature that hosts Trace (the studio, Systainer Insert, and whatever comes next) without
 // photographing the drawing a second time. See TraceLibrary.tsx for the screen.
 //
-// Kept in this browser in IndexedDB (its own database, so the designs database is untouched),
-// falling back to localStorage where IndexedDB is unavailable. The list is held in memory as
-// well so the screen renders it synchronously. Every write is announced through a localStorage
-// key so other pages (the account home, the studio) refresh their copy.
+// Each trace is an item in the shared store (storage/designStore.ts): kept in this browser, and in
+// the account when signed in.
 import { useEffect, useState } from 'react'
 import type { TraceResult } from './TraceMode'
 import { uid } from '../../model/ids'
+import { deleteItem, listItems, saveItem, subscribeDesigns } from '../../storage/designStore'
+import { traceItem, traceOf } from './traceItem'
 
 export interface SavedTrace {
   id: string
@@ -21,113 +21,40 @@ export interface SavedTrace {
 
 type Listener = (traces: SavedTrace[]) => void
 
-const DB_NAME = 'forma-traces'
-const STORE = 'traces'
-const LS_KEY = 'forma.traces'
-const PING_KEY = 'forma.traces.changed'
-
-interface Backend {
-  all(): Promise<SavedTrace[]>
-  put(t: SavedTrace): Promise<void>
-  remove(id: string): Promise<void>
-}
-
-function req<T>(r: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    r.onsuccess = () => resolve(r.result)
-    r.onerror = () => reject(r.error)
-  })
-}
-
-async function openIdb(): Promise<Backend> {
-  if (typeof indexedDB === 'undefined') throw new Error('No IndexedDB')
-  const open = indexedDB.open(DB_NAME, 1)
-  open.onupgradeneeded = () => {
-    if (!open.result.objectStoreNames.contains(STORE)) open.result.createObjectStore(STORE, { keyPath: 'id' })
-  }
-  const db = await req(open)
-  const store = (mode: IDBTransactionMode) => db.transaction(STORE, mode).objectStore(STORE)
-  return {
-    all: () => req(store('readonly').getAll() as IDBRequest<SavedTrace[]>),
-    put: async (t) => void (await req(store('readwrite').put(t))),
-    remove: async (id) => void (await req(store('readwrite').delete(id))),
-  }
-}
-
-function localBackend(): Backend {
-  const read = (): SavedTrace[] => {
-    try {
-      const v = JSON.parse(localStorage.getItem(LS_KEY) ?? '[]')
-      return Array.isArray(v) ? v : []
-    } catch {
-      return []
-    }
-  }
-  const write = (list: SavedTrace[]) => localStorage.setItem(LS_KEY, JSON.stringify(list))
-  return {
-    all: async () => read(),
-    put: async (t) => write([...read().filter((x) => x.id !== t.id), t]),
-    remove: async (id) => write(read().filter((x) => x.id !== id)),
-  }
-}
-
-let backend: Promise<Backend> | null = null
-const getBackend = () => (backend ??= openIdb().catch(() => localBackend()))
-
-let cache: SavedTrace[] | null = null
-let loading: Promise<SavedTrace[]> | null = null
-const listeners = new Set<Listener>()
-
 const newestFirst = (a: SavedTrace, b: SavedTrace) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)
 
-const valid = (t: SavedTrace | null | undefined): t is SavedTrace =>
-  !!t && typeof t.id === 'string' && !!t.result && Array.isArray(t.result.groups)
+/** Parsed traces by their stored text, so an unrelated save does not re-parse the library. */
+let parsed = new Map<string, SavedTrace | null>()
+let cache: SavedTrace[] = []
 
-function emit() {
-  const list = cache ?? []
-  for (const l of listeners) l(list)
-}
-
-async function reload(): Promise<SavedTrace[]> {
-  const b = await getBackend()
-  cache = (await b.all()).filter(valid).sort(newestFirst)
-  emit()
+/** The saved traces, newest first. The same array until one of them changes. */
+export function cachedTraces(): SavedTrace[] {
+  const next = new Map<string, SavedTrace | null>()
+  for (const r of listItems('trace')) {
+    const key = r.updatedAt + r.data
+    next.set(key, parsed.has(key) ? parsed.get(key)! : traceOf(r))
+  }
+  const changed = next.size !== parsed.size || [...next.keys()].some((k) => !parsed.has(k))
+  parsed = next
+  if (changed) cache = [...next.values()].filter((t): t is SavedTrace => !!t).sort(newestFirst)
   return cache
 }
 
-function ping() {
-  try {
-    localStorage.setItem(PING_KEY, String(Date.now()))
-  } catch {
-    /* storage blocked: other pages refresh on their next load */
-  }
-}
+export const loadTraces = (): Promise<SavedTrace[]> => Promise.resolve(cachedTraces())
 
-/** The saved traces, newest first (loads them on first call). */
-export function loadTraces(): Promise<SavedTrace[]> {
-  if (cache) return Promise.resolve(cache)
-  return (loading ??= reload().finally(() => (loading = null)))
-}
-
-/** What is already in memory (null until loaded). */
-export const cachedTraces = (): SavedTrace[] | null => cache
-
-/** Called with the list whenever it changes, here or in another page. */
+/** Called with the list whenever it changes, here, in another page or on another device. */
 export function subscribeTraces(fn: Listener): () => void {
-  listeners.add(fn)
-  if (listeners.size === 1 && typeof window !== 'undefined') window.addEventListener('storage', onStorage)
-  return () => {
-    listeners.delete(fn)
-    if (!listeners.size && typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
-  }
-}
-
-function onStorage(e: StorageEvent) {
-  if (e.key === PING_KEY || e.key === LS_KEY) void reload()
+  let last = cachedTraces()
+  return subscribeDesigns(() => {
+    const list = cachedTraces()
+    if (list === last) return
+    last = list
+    fn(list)
+  })
 }
 
 /** The next free "Trace n" name. */
-export function nextTraceName(list: SavedTrace[] = cache ?? []): string {
+export function nextTraceName(list: SavedTrace[] = cachedTraces()): string {
   const n = Math.max(0, ...list.map((t) => Number(/^Trace (\d+)$/.exec(t.name)?.[1] ?? 0))) + 1
   return `Trace ${n}`
 }
@@ -147,65 +74,41 @@ export function traceSignature(r: TraceResult): string {
   return `${r.mode}|${r.groups.length}|${n}|${sx.toFixed(2)}|${sy.toFixed(2)}|${r.wMm.toFixed(2)}x${r.hMm.toFixed(2)}`
 }
 
-async function write(t: SavedTrace) {
-  await loadTraces()
-  await (await getBackend()).put(t)
-  cache = [...(cache ?? []).filter((x) => x.id !== t.id), t].sort(newestFirst)
-  emit()
-  ping()
-}
-
 /** Keep a newly confirmed trace. Returns the saved record. */
 export async function saveTrace(result: TraceResult, name?: string): Promise<SavedTrace> {
-  const list = await loadTraces()
   const now = new Date().toISOString()
-  const t: SavedTrace = { id: uid('trace'), name: name?.trim() || nextTraceName(list), createdAt: now, updatedAt: now, result }
-  await write(t)
+  const t: SavedTrace = { id: uid('trace'), name: name?.trim() || nextTraceName(), createdAt: now, updatedAt: now, result }
+  await saveItem('trace', traceItem(t))
   return t
 }
 
 export async function renameTrace(id: string, name: string): Promise<void> {
-  const t = (await loadTraces()).find((x) => x.id === id)
+  const t = cachedTraces().find((x) => x.id === id)
   const clean = name.trim()
   if (!t || !clean || clean === t.name) return
-  await write({ ...t, name: clean, updatedAt: new Date().toISOString() })
+  await saveItem('trace', traceItem({ ...t, name: clean, updatedAt: new Date().toISOString() }))
 }
 
 export async function deleteTrace(id: string): Promise<void> {
   await deleteTraces([id])
 }
 
-/** Remove several traces in one go (one refresh for listeners). */
+/** Remove several traces in one go. */
 export async function deleteTraces(ids: string[]): Promise<void> {
-  if (!ids.length) return
-  await loadTraces()
-  const b = await getBackend()
-  for (const id of ids) await b.remove(id)
-  const gone = new Set(ids)
-  cache = (cache ?? []).filter((x) => !gone.has(x.id))
-  emit()
-  ping()
+  await Promise.all(ids.map((id) => deleteItem('trace', id)))
 }
 
 /** Put deleted traces back exactly as they were (same ids, names and dates): Undo of a delete. */
 export async function restoreTraces(list: SavedTrace[]): Promise<void> {
-  if (!list.length) return
-  await loadTraces()
-  const b = await getBackend()
-  for (const t of list) await b.put(t)
-  const ids = new Set(list.map((t) => t.id))
-  cache = [...(cache ?? []).filter((x) => !ids.has(x.id)), ...list].sort(newestFirst)
-  emit()
-  ping()
+  await Promise.all(list.map((t) => saveItem('trace', traceItem(t))))
 }
 
-/** The saved traces, live (null while the first load runs). */
+/** The saved traces, live. */
 export function useTraces(): SavedTrace[] | null {
-  const [list, setList] = useState<SavedTrace[] | null>(cachedTraces)
+  const [list, setList] = useState<SavedTrace[]>(cachedTraces)
   useEffect(() => {
-    const off = subscribeTraces(setList)
-    void loadTraces().then(setList, () => setList([]))
-    return off
+    setList(cachedTraces())
+    return subscribeTraces(setList)
   }, [])
   return list
 }

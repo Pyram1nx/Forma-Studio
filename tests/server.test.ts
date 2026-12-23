@@ -99,6 +99,15 @@ describe('sync', () => {
     expect(list.body.items).toEqual([expect.objectContaining({ id: 'a', deleted: true })])
   })
 
+  it('takes every kind of saved work, and keeps heavy 3D files out', async () => {
+    const { token } = await signup()
+    for (const kind of ['systainer', 'joinery', 'trace', 'tape', 'carve', 'model', 'setting']) expect((await put(token, 'a', '{}', 0, kind)).status).toBe(200)
+    expect((await put(token, 'a', '{}', 0, 'toString')).status).toBe(400)
+    expect((await put(token, 'b', 'x'.repeat(300 * 1024), 0, 'carve')).status).toBe(413)
+    expect((await put(token, 'b', 'x'.repeat(300 * 1024), 0, 'model')).status).toBe(200)
+    expect((await put(token, 'c', 'x'.repeat(500 * 1024), 0, 'model')).status).toBe(413)
+  })
+
   it('keeps accounts apart', async () => {
     const a = await signup('a@example.com')
     const b = await signup('b@example.com')

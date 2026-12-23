@@ -3,9 +3,10 @@ import type { Contour, CutSettings, FreeOrigin, Group, ImportPayload, Mode, Orig
 import { uid } from '../model/ids'
 import type { DocHandle } from '../io/projectFile'
 import { mapCurves, penOf } from '../geometry/pen'
-import { bake, bboxCenter, bboxH, bboxValid, bboxW, shapesBBox, type BBox } from '../geometry/transform'
+import { bake, bboxCenter, bboxFraction, bboxH, bboxValid, bboxW, shapesBBox, type BBox } from '../geometry/transform'
 import { scaleModifiers } from '../geometry/modifiers'
 import { relinkCurves, syncCurves } from '../editor/curveLink'
+import { framePoint, selectionFrame, toFrame, withBoxAngle } from '../editor/boxFrame'
 import { getPrefs, newDocSettings } from './prefs'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../storage/space'
 import { registerScrubSnapshot } from './scrubRestore'
@@ -161,12 +162,10 @@ function nextGroupName(doc: StudioDoc): string {
 export function activeOrigin(doc: StudioDoc, selection: readonly string[]): OriginRef | undefined {
   const g = groupForSelection(doc, selection)
   if (!g?.anchor) return doc.settings.originPoint
-  const all = shapesBBox(doc.shapes.filter((s) => s.groupId === g.id))
-  const vis = shapesBBox(doc.shapes.filter((s) => selection.includes(s.id) && !s.hidden))
-  if (!bboxValid(all) || !bboxValid(vis)) return doc.settings.originPoint
-  const wx = all.minX + g.anchor.fx * (all.maxX - all.minX)
-  const wy = all.minY + g.anchor.fy * (all.maxY - all.minY)
-  return { fx: (wx - vis.minX) / Math.max(vis.maxX - vis.minX, 1e-9), fy: (wy - vis.minY) / Math.max(vis.maxY - vis.minY, 1e-9) }
+  const all = selectionFrame(doc.shapes.filter((s) => s.groupId === g.id))
+  const vis = selectionFrame(doc.shapes.filter((s) => selection.includes(s.id) && !s.hidden))
+  if (!all || !vis) return doc.settings.originPoint
+  return bboxFraction(vis.b, toFrame(framePoint(all, g.anchor), vis.angle))
 }
 
 /**
@@ -208,6 +207,8 @@ interface State {
   curvePick: string | null
   /** The pen path whose nodes are being edited on the canvas (double-click a pen path), if any. */
   penEditId: string | null
+  /** The group opened with a double click: its members are picked and edited one by one until it is left. */
+  enteredGroup: string | null
   /** The points picked in the Edit Points editor (contour and node index). */
   penPicked: { c: number; i: number }[]
   /** Plan mode: a shape lit on the canvas while its Manage Selection tile is held down. */
@@ -240,6 +241,8 @@ interface State {
   redo: () => void
   /** Set by the pen tool while its unfinished path has steps to undo or redo. */
   draftHistory: DraftHistory | null
+  /** Design undo steps made since the pen tool came out (e.g. pencil strokes): undoing these keeps the tool. */
+  penSteps: number
 
   // document
   setDoc: (doc: StudioDoc, handle?: DocHandle | null) => void
@@ -288,7 +291,10 @@ interface State {
   // selection / ui
   select: (ids: string[]) => void
   /** Select every unlocked shape of a group. Locked shapes are skipped. */
+  /** Select a whole group as one object (and leave it, if it was open). */
   selectGroup: (groupId: string) => void
+  /** Open a group to edit its members one by one, with these selected. */
+  enterGroup: (groupId: string, ids: string[]) => void
   setMode: (m: Mode) => void
   setTool: (t: Tool) => void
   setAnchorPicking: (on: boolean) => void
@@ -366,6 +372,7 @@ export const useStore = create<State>((set, get) => {
     anchorPicking: false,
     curvePick: null,
     penEditId: null,
+    enteredGroup: null,
     penPicked: [],
     planHighlight: null,
     selection: [],
@@ -387,22 +394,25 @@ export const useStore = create<State>((set, get) => {
 
     checkpoint: () => {
       if (suppressCheckpoints > 0) return
-      const { doc, past } = get()
-      set({ past: [...past.slice(-HISTORY_LIMIT + 1), doc], future: [], lastNudge: 0 })
+      const { doc, past, tool, penSteps } = get()
+      set({ past: [...past.slice(-HISTORY_LIMIT + 1), doc], future: [], lastNudge: 0, penSteps: tool === 'pen' ? penSteps + 1 : 0 })
     },
     draftHistory: null,
+    penSteps: 0,
     undo: () => {
-      const { past, doc, future, selection, tool, draftHistory } = get()
+      const { past, doc, future, selection, tool, draftHistory, penSteps } = get()
       if (tool === 'pen' && draftHistory?.canUndo) return draftHistory.undo()
       if (!past.length) return
       // Keep the current view preferences (units, settings) — they aren't part of history.
       const prev = { ...past[past.length - 1], units: doc.units, settings: doc.settings }
       set({ doc: prev, past: past.slice(0, -1), future: [doc, ...future], selection: carrySelection(doc, prev, selection), dirty: true, lastNudge: 0 })
-      // This step is older than the pen tool's session, so the tool goes with it.
-      if (tool === 'pen') set({ tool: 'select' })
+      if (tool !== 'pen') return
+      // A step made with the tool out (a pencil stroke) leaves it out; an older one puts it away.
+      if (penSteps > 0) set({ penSteps: penSteps - 1 })
+      else set({ tool: 'select' })
     },
     redo: () => {
-      const { past, doc, future, selection, tool, draftHistory } = get()
+      const { past, doc, future, selection, tool, draftHistory, penSteps } = get()
       if (tool === 'pen' && draftHistory) {
         if (draftHistory.canRedo) return draftHistory.redo()
         // Nothing of the path to bring back: leave the design alone while it is being drawn.
@@ -410,11 +420,11 @@ export const useStore = create<State>((set, get) => {
       }
       if (!future.length) return
       const next = { ...future[0], units: doc.units, settings: doc.settings }
-      set({ doc: next, past: [...past, doc], future: future.slice(1), selection: carrySelection(doc, next, selection), dirty: true, lastNudge: 0 })
+      set({ doc: next, past: [...past, doc], future: future.slice(1), selection: carrySelection(doc, next, selection), dirty: true, lastNudge: 0, penSteps: tool === 'pen' ? penSteps + 1 : 0 })
     },
 
     setDoc: (doc, handle = null) => {
-      set({ doc, past: [], future: [], selection: [], shifter: null, fileHandle: handle, dirty: false, mode: 'design', tool: 'select', popover: null, lastNudge: 0, penEditId: null })
+      set({ doc, past: [], future: [], selection: [], shifter: null, fileHandle: handle, dirty: false, mode: 'design', tool: 'select', popover: null, lastNudge: 0, penEditId: null, enteredGroup: null })
       setTimeout(() => get().zoomToFit(), 0)
       // Text set with an earlier release of a library font is redrawn with the current one (no undo step).
       if (doc.shapes.some((s) => s.kind === 'text')) void import('../editor/fontRefresh').then((m) => m.refreshLegacyText()).catch(() => {})
@@ -451,15 +461,10 @@ export const useStore = create<State>((set, get) => {
       if (g) {
         // Convert the pick (against the visible selection) to a point on the group's full bounds.
         const f = typeof p === 'string' ? CELL_FRACTION[p] : p
-        const vis = shapesBBox(doc.shapes.filter((s) => selection.includes(s.id) && !s.hidden))
-        const all = shapesBBox(doc.shapes.filter((s) => s.groupId === g.id))
-        const wx = vis.minX + f.fx * (vis.maxX - vis.minX)
-        const wy = vis.minY + f.fy * (vis.maxY - vis.minY)
+        const vis = selectionFrame(doc.shapes.filter((s) => selection.includes(s.id) && !s.hidden))
+        const all = selectionFrame(doc.shapes.filter((s) => s.groupId === g.id))
         if (doc !== get().doc) commitDoc(doc)
-        get().setGroupAnchor(g.id, {
-          fx: (wx - all.minX) / Math.max(all.maxX - all.minX, 1e-9),
-          fy: (wy - all.minY) / Math.max(all.maxY - all.minY, 1e-9),
-        })
+        if (vis && all) get().setGroupAnchor(g.id, bboxFraction(all.b, toFrame(framePoint(vis, f), all.angle)))
         return
       }
       if (doc.settings.originPoint === p && doc === get().doc) return
@@ -551,16 +556,21 @@ export const useStore = create<State>((set, get) => {
       set({ selection: [] })
     },
     duplicateSelected: (inPlace = false) => {
-      const { selection, doc } = get()
+      const { selection, doc, enteredGroup } = get()
       const sel = doc.shapes.filter((s) => selection.includes(s.id))
       if (!sel.length) return
       get().checkpoint()
       const off = inPlace ? 0 : doc.units === 'in' ? 6.35 : 5
-      // Each source group gets its own fresh group, so copies never join the originals.
+      // Each source group gets its own fresh group, so copies never join the originals;
+      // only inside an open group do they stay in it.
       const groupMap = new Map<string, string>()
       const newGroups: Group[] = []
       for (const s of sel) {
         if (!s.groupId || groupMap.has(s.groupId)) continue
+        if (s.groupId === enteredGroup) {
+          groupMap.set(s.groupId, s.groupId)
+          continue
+        }
         const src = doc.groups.find((g) => g.id === s.groupId)
         const gid = uid('g')
         groupMap.set(s.groupId, gid)
@@ -584,16 +594,13 @@ export const useStore = create<State>((set, get) => {
       if (!ids.length) return
       const sel = doc.shapes.filter((s) => ids.includes(s.id))
       // Mirror about the active anchor (a stock point, a group anchor or the custom anchor), not the centre.
-      const b = shapesBBox(sel)
+      const box = selectionFrame(sel)
+      if (!box) return
       const o = activeOrigin(doc, get().selection) ?? 'mc'
-      const c = typeof o === 'object'
-        ? { x: b.minX + o.fx * (b.maxX - b.minX), y: b.minY + o.fy * (b.maxY - b.minY) }
-        : {
-            x: o[1] === 'l' ? b.minX : o[1] === 'r' ? b.maxX : (b.minX + b.maxX) / 2,
-            y: o[0] === 't' ? b.minY : o[0] === 'b' ? b.maxY : (b.minY + b.maxY) / 2,
-          }
+      const c = framePoint(box, typeof o === 'object' ? o : CELL_FRACTION[o])
       get().updateShapes(ids, (s0) => {
-        const s = bake(s0)
+        // The box is mirrored with the shape, so it leans the other way.
+        const s = withBoxAngle(bake(s0), -(s0.boxAngle ?? 0))
         const flip = (cs: Contour[]) =>
           cs.map((ct) => ({ ...ct, pts: ct.pts.map((p) => (axis === 'h' ? { x: -p.x, y: p.y } : { x: p.x, y: -p.y })) }))
         const pen = penOf(s)
@@ -616,13 +623,8 @@ export const useStore = create<State>((set, get) => {
       const after = get().doc
       const g = groupForSelection(after, get().selection)
       if (g?.anchor) {
-        const all = shapesBBox(after.shapes.filter((s) => s.groupId === g.id))
-        if (bboxValid(all)) {
-          get().setGroupAnchor(g.id, {
-            fx: (c.x - all.minX) / Math.max(all.maxX - all.minX, 1e-9),
-            fy: (c.y - all.minY) / Math.max(all.maxY - all.minY, 1e-9),
-          })
-        }
+        const all = selectionFrame(after.shapes.filter((s) => s.groupId === g.id))
+        if (all) get().setGroupAnchor(g.id, bboxFraction(all.b, toFrame(c, all.angle)))
       } else if (after.settings.originPoint) {
         const op = after.settings.originPoint
         const swap = (a: string, x: string, y: string) => (a === x ? y : a === y ? x : a)
@@ -732,7 +734,8 @@ export const useStore = create<State>((set, get) => {
     },
 
     select: (ids) => set({ selection: ids }),
-    selectGroup: (groupId) => set({ selection: get().doc.shapes.filter((s) => s.groupId === groupId && !s.locked).map((s) => s.id) }),
+    selectGroup: (groupId) => set({ enteredGroup: null, selection: get().doc.shapes.filter((s) => s.groupId === groupId && !s.locked).map((s) => s.id) }),
+    enterGroup: (enteredGroup, selection) => set({ enteredGroup, selection }),
     setMode: (mode) => {
       const { doc, selection } = get()
       let next = selection
@@ -748,9 +751,10 @@ export const useStore = create<State>((set, get) => {
       }
       // References exist only in Design: they are hidden in Plan and Review, so they leave the selection.
       if (mode !== 'design') next = next.filter((id) => !doc.shapes.find((s) => s.id === id)?.locked)
-      set({ mode, selection: next, tool: 'select', popover: null, anchorPicking: false, curvePick: null, penEditId: null })
+      set({ mode, selection: next, tool: 'select', popover: null, anchorPicking: false, curvePick: null, penEditId: null, enteredGroup: null })
     },
-    setTool: (tool) => set({ tool, popover: null, curvePick: null, penEditId: null }),
+    // What the pen draws is not part of the open group, so taking it out leaves the group.
+    setTool: (tool) => set({ tool, enteredGroup: tool === 'pen' ? null : get().enteredGroup, popover: null, curvePick: null, penEditId: null, penSteps: tool === get().tool ? get().penSteps : 0 }),
     setAnchorPicking: (anchorPicking) => set({ anchorPicking }),
     setCurvePick: (curvePick) => set({ curvePick }),
     setPenEdit: (penEditId) => set({ penEditId }),
@@ -845,6 +849,18 @@ useStore.subscribe((state, prev) => {
   if (shapes !== state.doc.shapes) useStore.setState({ doc: { ...state.doc, shapes } })
 })
 
+// An open group is left once it is gone (deleted, undone, regrouped) or something outside it is selected.
+useStore.subscribe((state, prev) => {
+  const g = state.enteredGroup
+  if (!g || (state.doc.shapes === prev.doc.shapes && state.selection === prev.selection && g === prev.enteredGroup)) return
+  const sel = new Set(state.selection)
+  const members = state.doc.shapes.some((s) => s.groupId === g)
+  if (!members || state.doc.shapes.some((s) => s.groupId !== g && sel.has(s.id))) useStore.setState({ enteredGroup: null })
+})
+
+/** What a shape counts as in Design: its whole group, or just itself when loose or in the open group. */
+export const unitKey = (s: Shape, enteredGroup: string | null) => (s.groupId && s.groupId !== enteredGroup ? 'g:' + s.groupId : s.id)
+
 export const selectedShapes = (s: { doc: StudioDoc; selection: string[] }) => {
   const sel = new Set(s.selection)
   return s.doc.shapes.filter((x) => sel.has(x.id))
@@ -852,8 +868,8 @@ export const selectedShapes = (s: { doc: StudioDoc; selection: string[] }) => {
 
 // A cancelled drag on a field's units leaves the design and its history as they were.
 registerScrubSnapshot(() => {
-  const { doc, past, future, dirty, lastNudge } = useStore.getState()
+  const { doc, past, future, dirty, lastNudge, penSteps } = useStore.getState()
   return () => {
-    if (useStore.getState().doc !== doc) useStore.setState({ doc, past, future, dirty, lastNudge })
+    if (useStore.getState().doc !== doc) useStore.setState({ doc, past, future, dirty, lastNudge, penSteps })
   }
 })

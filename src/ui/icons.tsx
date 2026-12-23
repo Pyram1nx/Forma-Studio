@@ -1,5 +1,6 @@
-// Outline icon set in the style of Studio's UI (24px grid, one 1.75 stroke weight).
-// Filled glyphs are used only where Studio uses them (logo, end nodes, half-shaded modes).
+// Outline icon set (24px grid, one 1.75 stroke weight, round ends). The app's own drawings are also
+// kept as files in brand/new-icons/. A few small glyphs use a tighter viewBox than their file, so they
+// fill the 11-22px boxes they are shown in.
 import type { ReactNode, SVGProps } from 'react'
 
 type P = SVGProps<SVGSVGElement> & { size?: number }
@@ -26,7 +27,8 @@ const I = (children: ReactNode, vb = '0 0 24 24') =>
     )
   }
 
-// Filled glyphs taken from Shaper Studio's own SVGs (originals in brand/original-icons/).
+// Filled glyphs. Those with an original in brand/original-icons/ (bits, cut types, offset, origin anchor,
+// trace) are taken from Shaper Studio's own SVGs.
 // They use currentColor so they follow the surrounding text colour like the outline set.
 const F = (children: ReactNode, vb = '0 0 24 24') =>
   function Icon({ size = 24, ...rest }: P) {
@@ -46,7 +48,13 @@ const F = (children: ReactNode, vb = '0 0 24 24') =>
     )
   }
 
-export const IconLogo = F(<><path d="M23.4761 21.9086L12.4704 21.8963L17.9959 12.2771L23.4761 21.9086Z" /><path fillRule="evenodd" clipRule="evenodd" d="M17.9959 0L33.5839 9V27L17.9959 36L2.4079 27V9L17.9959 0ZM10.9605 23.7189H25.0149C25.7513 23.7189 26.2944 22.9618 25.7554 22.0238L18.971 10.2075C18.432 9.26537 17.5598 9.26537 17.0249 10.2075L10.2363 22.0238C9.70561 22.9577 10.261 23.7189 10.9605 23.7189Z" /></>, '0 0 36 36')
+export const IconLogo = F(
+  <>
+    <path d="M17.9959 0L33.5839 9V27L17.9959 36L2.4079 27V9L17.9959 0Z" />
+    <path d="M10.86 22.81L18 10.39L25.14 22.81" fill="none" stroke="var(--white)" strokeWidth="1.82" strokeLinecap="round" strokeLinejoin="round" />
+  </>,
+  '0 0 36 36',
+)
 
 // Full-colour Forma Studio logo (hexagon + white open "A" chevron with round ends); standalone copy in brand/forma-logo.svg.
 // Colours come from --logo-disc / --logo-mark so themes can invert it.
@@ -59,12 +67,13 @@ export function FormaLogo({ size = 40, ...rest }: P) {
     </svg>
   )
 }
-export const IconUndo = F(<path d="M10.0711 5.76028L8.65685 4.34607L3 10.0029L8.65685 15.6598L10.0711 14.2456L6.8255 11H14C16.2091 11 18 12.7909 18 15C18 17.2091 16.2091 19 14 19H11V21H14C17.3137 21 20 18.3137 20 15C20 11.6863 17.3137 9 14 9H6.83135L10.0711 5.76028Z" />)
-// Redo is Studio's undo glyph mirrored left-to-right.
-export const IconRedo = F(<g transform="matrix(-1 0 0 1 24 0)"><path d="M10.0711 5.76028L8.65685 4.34607L3 10.0029L8.65685 15.6598L10.0711 14.2456L6.8255 11H14C16.2091 11 18 12.7909 18 15C18 17.2091 16.2091 19 14 19H11V21H14C17.3137 21 20 18.3137 20 15C20 11.6863 17.3137 9 14 9H6.83135L10.0711 5.76028Z" /></g>)
-export const IconSearch = F(<path fillRule="evenodd" clipRule="evenodd" d="M15.8645 14.3208H15.0515L14.7633 14.0429C15.7719 12.8696 16.3791 11.3465 16.3791 9.68954C16.3791 5.99485 13.3842 3 9.68954 3C5.99485 3 3 5.99485 3 9.68954C3 13.3842 5.99485 16.3791 9.68954 16.3791C11.3465 16.3791 12.8696 15.7719 14.0429 14.7633L14.3208 15.0515V15.8645L19.4666 21L21 19.4666L15.8645 14.3208ZM9.68954 14.3208C7.12693 14.3208 5.05832 12.2521 5.05832 9.68954C5.05832 7.12693 7.12693 5.05832 9.68954 5.05832C12.2521 5.05832 14.3208 7.12693 14.3208 9.68954C14.3208 12.2521 12.2521 14.3208 9.68954 14.3208Z" />)
+export const IconUndo = I(<><path d="M10 3.5l-5 5 5 5" /><path d="M5 8.5h8.5a5.5 5.5 0 0 1 0 11H10" /></>)
+// Redo is the undo glyph mirrored left-to-right.
+export const IconRedo = I(<><path d="M14 3.5l5 5-5 5" /><path d="M19 8.5h-8.5a5.5 5.5 0 0 0 0 11H14" /></>)
+export const IconSearch = I(<><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.1 15.1L20 20" /></>)
 /** Pen tool: a nib over a Bézier anchor with its handle. */
-export const IconMoon = I(<path d="M19.5 14.6A7.75 7.75 0 0 1 9.4 4.5a7.75 7.75 0 1 0 10.1 10.1Z" />)
+export const IconMoon = I(<><path d="M20.5 13.8A8.75 8.75 0 1 1 10.2 3.5a7 7 0 0 0 10.3 10.3Z" /></>)
+export const IconSun = I(<><circle cx="12" cy="12" r="4" /><path d="M19.25 12L21 12M17.13 17.13L18.36 18.36M12 19.25L12 21M6.87 17.13L5.64 18.36M4.75 12L3 12M6.87 6.87L5.64 5.64M12 4.75L12 3M17.13 6.87L18.36 5.64" /></>)
 /** Mouse with its scroll wheel, for the editor-controls preset. */
 export const IconMouse = I(
   <>
@@ -73,51 +82,40 @@ export const IconMouse = I(
   </>,
 )
 export const IconPen = I(<><path d="M12 3.5 7.5 11l1.75 6.5h5.5L16.5 11Z" /><path d="M12 3.5v6.25" /><circle cx="12" cy="11.25" r="1.5" /><path d="M8.5 20.5h7" /></>)
-export const IconDraw = F(<path fillRule="evenodd" clipRule="evenodd" d="M3.91602 4.38927C3.91602 5.20287 4.37908 5.90831 5.05603 6.25643L3.90746 16.785C3.00654 17.0207 2.3418 17.8402 2.3418 18.815C2.3418 19.9739 3.28122 20.9133 4.44005 20.9133C5.45164 20.9133 6.29603 20.1974 6.49428 19.2447L16.5623 17.6266C17.0568 18.7904 18.2105 19.6064 19.5547 19.6064C21.3496 19.6064 22.8047 18.1514 22.8047 16.3564C22.8047 14.5615 21.3496 13.1064 19.5547 13.1064C17.8299 13.1064 16.4189 14.45 16.3113 16.1477L6.25629 17.7637C6.05483 17.4164 5.75663 17.1322 5.39857 16.948L6.54716 6.41925C6.9918 6.30285 7.37888 6.04423 7.6569 5.69493L14.9318 7.99226C14.931 8.01513 14.9307 8.03809 14.9307 8.06114C14.9307 9.21997 15.8701 10.1594 17.0289 10.1594C18.1877 10.1594 19.1272 9.21997 19.1272 8.06114C19.1272 6.90231 18.1877 5.96289 17.0289 5.96289C16.4358 5.96289 15.9002 6.20895 15.5186 6.60456L8.10888 4.26465C8.0444 3.16383 7.13126 2.29102 6.01427 2.29102C4.85543 2.29102 3.91602 3.23043 3.91602 4.38927ZM19.5547 14.6064C18.5882 14.6064 17.8047 15.3899 17.8047 16.3564C17.8047 17.3229 18.5882 18.1064 19.5547 18.1064C20.5212 18.1064 21.3047 17.3229 21.3047 16.3564C21.3047 15.3899 20.5212 14.6064 19.5547 14.6064Z" />)
+export const IconDraw = I(<><path d="M4 20l1-4.5L15.5 5a2.47 2.47 0 0 1 3.5 3.5L8.5 19ZM13 7.5l3.5 3.5" /><path d="M13 20c1.2-2.4 2.7-2.4 3.8-1s2.4 1.4 3.7-1" /></>)
 // A scribble: one smooth zigzag stroke.
 export const IconScribble = I(<path d="M3.5 16.5C5 11 7 6 8.5 7s-1.5 9 .5 10 4.5-11 6.5-10-1.5 9.5.5 10S19.5 12 20.5 9" />)
 export const IconCurve = I(<><path d="M3.5 17C6 7.5 18 7.5 20.5 17" /><path d="M6.5 6.5 8 9.5M12 4.5V8M17.5 6.5 16 9.5" /></>)
-export const IconShapes = F(<path fillRule="evenodd" clipRule="evenodd" d="M13 17.5C13 19.9853 15.0147 22 17.5 22C19.9853 22 22 19.9853 22 17.5C22 15.0147 19.9853 13 17.5 13C15.0147 13 13 15.0147 13 17.5ZM17.5 11L12 2L6.5 11H17.5ZM10.0661 9H13.9339L12 5.83546L10.0661 9ZM11 13.5H3V21.5H11V13.5ZM9 19.5V15.5H5V19.5H9ZM17.5 20C18.8807 20 20 18.8807 20 17.5C20 16.1193 18.8807 15 17.5 15C16.1193 15 15 16.1193 15 17.5C15 18.8807 16.1193 20 17.5 20Z" />)
-export const IconText = F(<><path fillRule="evenodd" clipRule="evenodd" d="M5.5 17L10.5956 3H13.38L18.4756 17H16.3472L15.2516 13.9899V14H8.72027L7.62836 17H5.5ZM11.9878 5.02256L14.5274 12H9.44821L11.9878 5.02256Z" /><path d="M4.5 21H19.5V19H4.5V21Z" /></>)
+export const IconShapes = I(<><path d="M12 3l4 6.5H8Z" /><circle cx="6.5" cy="17" r="3.5" /><rect x="14" y="13.5" width="7" height="7" rx="1" /></>)
+export const IconText = I(<path d="M5 7V4h14v3M12 4v16" />)
 export const IconUpload = I(<><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" /><path d="M4.5 14v5.5h15V14" /></>)
-// Studio's File Import glyph (arrow down into a tray).
-export const IconImportFile = F(<><path d="M12 3.58578L7.29289 8.29289L8.70711 9.70711L11 7.41421V15H13V7.41421L15.2929 9.70711L16.7071 8.29289L12 3.58578Z" /><path d="M4 15V20H20V15H18V18H6V15H4Z" /></>)
+// File Import: an arrow down into a document.
+export const IconImportFile = I(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M12 10L12 17M9.53 14.53L12 17L14.47 14.53" /></>)
 export const IconPaste = I(<><rect x="4.5" y="5" width="15" height="16.5" rx="2" /><path d="M9 5V4a3 3 0 0 1 6 0v1" /><path d="M8.5 11.5h7M8.5 15.5h4.5" /></>)
-export const IconFullscreen = F(<path fillRule="evenodd" clipRule="evenodd" d="M15.9999 0H11.9998V2H15.9999V6H17.9999V2C17.9999 0.9 17.0999 0 15.9999 0ZM6.00004 2.00004H2.00004V6.00004H3.75276e-05V2.00004C3.75276e-05 0.900038 0.900038 3.75276e-05 2.00004 3.75276e-05H6.00004V2.00004ZM0 12H2V16H6V18H2C0.9 18 0 17.1 0 16V12ZM11.9998 16H15.9999V12H17.9999V16C17.9999 17.1 17.0999 18 15.9999 18H11.9998V16Z" />, '0 0 18 18')
-export const IconZoomSel = F(<path fillRule="evenodd" clipRule="evenodd" d="M2 2H6V0H2C0.9 0 0 0.9 0 2V6H2V2ZM2 12H0V16C0 17.1 0.9 18 2 18H6V16H2V12ZM12 0H16C17.1 0 18 0.9 18 2V6H16V2H12V0ZM16 16H12V18H16C17.1 18 18 17.1 18 16V12H16V16ZM6 9C6 7.34 7.34 6 9 6C10.66 6 12 7.34 12 9C12 10.66 10.66 12 9 12C7.34 12 6 10.66 6 9Z" />, '0 0 18 18')
-export const IconChevronDown = F(<path d="M10.59 0.59L6 5.17L1.41 0.59L0 2L6 8L12 2L10.59 0.59Z" />, '0 0 12 8')
+export const IconFullscreen = I(<><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><rect x="8" y="9" width="8" height="6" rx="1" /></>)
+export const IconZoomSel = I(<><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.1 15.1L20 20" /><rect x="8.5" y="8.5" width="4" height="4" rx="1" /></>)
+export const IconChevronDown = I(<path d="M6 9l6 6 6-6" />, '4 4 16 16')
 export const IconChevronRight = I(<path d="m9 6 6 6-6 6" />)
 export const IconChevronLeft = I(<path d="m15 6-6 6 6 6" />)
-export const IconDesignMode = F(
-  <>
-    <path d="M2 12C2 6.48 6.48 2 12 2V4C7.58 4 4 7.58 4 12C4 16.42 7.58 20 12 20C16.42 20 20 16.42 20 12H22C22 17.52 17.52 22 12 22C6.48 22 2 17.52 2 12Z" />
-    <path d="M19 10H17V7H14V5H17V2H19V5H22V7H19V10Z" />
-  </>,
-)
-export const IconPlanMode = F(<path fillRule="evenodd" clipRule="evenodd" d="M10 2C5.58172 2 2 5.58172 2 10C2 14.4183 5.58172 18 10 18C14.4183 18 18 14.4183 18 10C18 5.58172 14.4183 2 10 2ZM0 10C0 4.47715 4.47715 0 10 0C15.5228 0 20 4.47715 20 10C20 15.5228 15.5228 20 10 20C4.47715 20 0 15.5228 0 10Z" />, '0 0 20 20')
-export const IconReviewMode = F(
-  <>
-    <path d="M12 10.25C11.0317 10.25 10.25 11.0317 10.25 12C10.25 12.9683 11.0317 13.75 12 13.75C12.9683 13.75 13.75 12.9683 13.75 12C13.75 11.0317 12.9683 10.25 12 10.25Z" />
-    <path fillRule="evenodd" clipRule="evenodd" d="M5.58333 12C6.5925 9.43917 9.08333 7.625 12 7.625C14.9167 7.625 17.4075 9.43917 18.4167 12C17.4075 14.5608 14.9167 16.375 12 16.375C9.08333 16.375 6.5925 14.5608 5.58333 12ZM9.08333 12C9.08333 13.61 10.39 14.9167 12 14.9167C13.61 14.9167 14.9167 13.61 14.9167 12C14.9167 10.39 13.61 9.08333 12 9.08333C10.39 9.08333 9.08333 10.39 9.08333 12Z" />
-    <path fillRule="evenodd" clipRule="evenodd" d="M22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12ZM20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 7.58172 7.58172 4 12 4C16.4183 4 20 7.58172 20 12Z" />
-  </>,
-)
+export const IconDesignMode = I(<><path d="M4.5 19C4.5 11 7 6 12 6s7.5 5 7.5 13M4.5 6h15" /><circle cx="4.5" cy="6" r="1.5" fill="currentColor" stroke="none" /><circle cx="19.5" cy="6" r="1.5" fill="currentColor" stroke="none" /></>)
+export const IconPlanMode = I(<path d="M7 5H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2v10h-5v-5H7Z" />)
+export const IconReviewMode = I(<><path d="M4.21 16.5L4.21 7.5L12 3L15.9 5.25L15.9 9.75L19.79 12L19.79 16.5L12 21Z" /><path d="M4.21 7.5L8.1 9.75L8.1 14.25L12 16.5L12 21M15.9 5.25L8.1 9.75M19.79 12L12 16.5" /></>)
 export const IconClose = I(<path d="M6 6l12 12M18 6 6 18" />)
 // Generic bit outline for the bit-library button (the engraving glyph is reserved for the 0.02 in / 0.5 mm presets).
-export const IconBitLibrary = I(<><path d="M9 3h6v6H9Z" /><path d="M10 9h4l-.5 7-1.5 5-1.5-5Z" /></>)
+export const IconBitLibrary = I(<><path d="M9.5 9V4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5" /><path d="M8 9h8a1 1 0 0 1 1 1v7l-5 4-5-4v-7a1 1 0 0 1 1-1Z" /><path d="M7 16l10-4" /></>)
 // Bit-diameter glyphs for the Plan-mode presets (Studio originals).
 export const IconBitEngraveMm = F(<path fillRule="evenodd" clipRule="evenodd" d="M1.5 2.36963H18.5V13.3504L10 18.2672L1.5 13.3504V2.36963ZM10 20.0001L20 14.2156V2.36963V0.869629H18.5H1.5H0V2.36963V14.2156L10 20.0001ZM10.4798 7.13911H13.1214V5.99998H9.56309L9.34642 9.43476L10.3714 9.58259C10.4492 9.48983 10.5603 9.39708 10.7048 9.30433C10.8548 9.20578 11.0436 9.1565 11.2714 9.1565C11.5436 9.1565 11.7575 9.23766 11.9131 9.39998C12.0686 9.5623 12.1464 9.78259 12.1464 10.0608V10.1304C12.1464 10.4261 12.0686 10.6637 11.9131 10.8435C11.7631 11.0232 11.5381 11.113 11.2381 11.113C10.9381 11.113 10.6992 11.0319 10.5214 10.8695C10.3436 10.7014 10.1909 10.4985 10.0631 10.2608L9.15475 11.0087C9.24364 11.1652 9.3492 11.313 9.47142 11.4522C9.59364 11.5913 9.73809 11.7159 9.90475 11.8261C10.0714 11.9304 10.2631 12.0145 10.4798 12.0782C10.6964 12.142 10.9464 12.1739 11.2298 12.1739C11.5853 12.1739 11.902 12.1217 12.1798 12.0174C12.4575 11.9072 12.6909 11.7565 12.8798 11.5652C13.0742 11.3739 13.2186 11.1478 13.3131 10.8869C13.4131 10.6203 13.4631 10.3333 13.4631 10.0261C13.4631 9.72462 13.4159 9.45505 13.3214 9.21737C13.227 8.97389 13.0992 8.77099 12.9381 8.60867C12.777 8.44056 12.5881 8.31302 12.3714 8.22607C12.1548 8.13911 11.9214 8.09563 11.6714 8.09563C11.4881 8.09563 11.3298 8.11882 11.1964 8.1652C11.0631 8.21157 10.9492 8.27824 10.8548 8.3652C10.7603 8.44636 10.677 8.5478 10.6048 8.66954C10.5381 8.78549 10.477 8.91592 10.4214 9.06085H10.3548L10.4798 7.13911ZM6.84167 11.9739C6.96389 12.1014 7.15 12.1652 7.4 12.1652C7.65 12.1652 7.83333 12.1014 7.95 11.9739C8.07222 11.8406 8.13333 11.6724 8.13333 11.4695V11.2956C8.13333 11.0927 8.07222 10.9275 7.95 10.8C7.83333 10.6666 7.65 10.6 7.4 10.6C7.15 10.6 6.96389 10.6666 6.84167 10.8C6.725 10.9275 6.66667 11.0927 6.66667 11.2956V11.4695C6.66667 11.6724 6.725 11.8406 6.84167 11.9739Z" />, '0 0 20 20')
 export const IconBitEighth = F(<><path d="M8.78725 17.078V15.962H10.6233V11.57H10.5153L9.12925 13.136L8.22925 12.38L9.93925 10.436H12.0453V15.962H13.6833V17.078H8.78725ZM10.9646 23L20.0546 10.436H21.6386L12.5666 23H10.9646ZM21.4792 23.108C20.6272 23.108 19.9672 22.928 19.4992 22.568C19.0432 22.196 18.8152 21.734 18.8152 21.182C18.8152 20.762 18.9472 20.42 19.2112 20.156C19.4752 19.88 19.8172 19.688 20.2372 19.58V19.508C19.8892 19.388 19.6012 19.202 19.3732 18.95C19.1572 18.698 19.0492 18.38 19.0492 17.996C19.0492 17.48 19.2592 17.06 19.6792 16.736C20.0992 16.412 20.6992 16.25 21.4792 16.25C22.2592 16.25 22.8592 16.412 23.2792 16.736C23.6992 17.06 23.9092 17.48 23.9092 17.996C23.9092 18.38 23.7952 18.698 23.5672 18.95C23.3512 19.202 23.0692 19.388 22.7212 19.508V19.58C23.1412 19.688 23.4832 19.88 23.7472 20.156C24.0112 20.42 24.1432 20.762 24.1432 21.182C24.1432 21.734 23.9092 22.196 23.4412 22.568C22.9852 22.928 22.3312 23.108 21.4792 23.108ZM21.4792 22.046C21.8512 22.046 22.1332 21.968 22.3252 21.812C22.5292 21.656 22.6312 21.446 22.6312 21.182V20.984C22.6312 20.72 22.5292 20.51 22.3252 20.354C22.1332 20.198 21.8512 20.12 21.4792 20.12C21.1072 20.12 20.8192 20.198 20.6152 20.354C20.4232 20.51 20.3272 20.72 20.3272 20.984V21.182C20.3272 21.446 20.4232 21.656 20.6152 21.812C20.8192 21.968 21.1072 22.046 21.4792 22.046ZM21.4792 19.094C21.8272 19.094 22.0912 19.022 22.2712 18.878C22.4632 18.734 22.5592 18.536 22.5592 18.284V18.14C22.5592 17.888 22.4632 17.69 22.2712 17.546C22.0912 17.402 21.8272 17.33 21.4792 17.33C21.1312 17.33 20.8612 17.402 20.6692 17.546C20.4892 17.69 20.3992 17.888 20.3992 18.14V18.284C20.3992 18.536 20.4892 18.734 20.6692 18.878C20.8612 19.022 21.1312 19.094 21.4792 19.094Z" /></>, '0 0 33 32')
 export const IconBitQuarter = F(<path d="M9.12075 17.078V15.962H10.9567V11.57H10.8487L9.46275 13.136L8.56275 12.38L10.2727 10.436H12.3787V15.962H14.0167V17.078H9.12075ZM11.2981 23L20.3881 10.436H21.9721L12.9001 23H11.2981ZM21.7483 23V21.722H18.5263V20.534L21.3523 16.358H23.1163V20.642H24.0523V21.722H23.1163V23H21.7483ZM21.7483 17.798H21.6583L19.6963 20.642H21.7483V17.798Z" />, '0 0 33 32')
 export const IconBitHalf = F(<path d="M8.454 17.078V15.962H10.29V11.57H10.182L8.796 13.136L7.896 12.38L9.606 10.436H11.712V15.962H13.35V17.078H8.454ZM10.6314 23L19.7214 10.436H21.3054L12.2334 23H10.6314ZM23.5919 23H18.5699V21.74L20.7479 20.012C21.1439 19.7 21.4319 19.424 21.6119 19.184C21.8039 18.932 21.8999 18.662 21.8999 18.374V18.302C21.8999 18.014 21.8039 17.798 21.6119 17.654C21.4319 17.51 21.1919 17.438 20.8919 17.438C20.5319 17.438 20.2619 17.528 20.0819 17.708C19.9019 17.888 19.7639 18.116 19.6679 18.392L18.4259 17.924C18.5939 17.468 18.8819 17.078 19.2899 16.754C19.6979 16.418 20.2739 16.25 21.0179 16.25C21.7859 16.25 22.3799 16.436 22.7999 16.808C23.2199 17.18 23.4299 17.66 23.4299 18.248C23.4299 18.524 23.3819 18.782 23.2859 19.022C23.1899 19.262 23.0579 19.484 22.8899 19.688C22.7219 19.892 22.5239 20.09 22.2959 20.282C22.0679 20.462 21.8279 20.642 21.5759 20.822L20.1179 21.848H23.5919V23Z" />, '0 0 32 32')
-export const IconPlus = F(<path d="M14 8H8V14H6V8H0V6H6V0H8V6H14V8Z" />, '0 0 14 14')
+export const IconPlus = I(<path d="M6 12h12M12 6v12" />, '4 4 16 16')
 export const IconMinus = I(<path d="M5 12h14" />)
 export const IconOffset = F(<><path d="M15 5V2H17V5H15Z" /><path d="M15 11V7H17V11H15Z" /><path d="M15 13V17H17V13H15Z" /><path d="M15 22V19H17V22H15Z" /><path d="M19 2L19 22.25H21L21 2H19Z" /><path d="M9.58579 11H3V13H9.58579L7.29289 15.2929L8.70711 16.7071L13.4142 12L8.70711 7.29289L7.29289 8.70711L9.58579 11Z" /></>)
-// Two-headed horizontal arrow: flips the offset direction.
-export const IconFlipOffset = F(<path fillRule="evenodd" clipRule="evenodd" d="M12.8837 0.375L16.375 3.875L12.8837 7.375V4.75H6.75V3H12.8837V0.375ZM0.625 9.125L4.11625 5.625V8.25H10.25V10H4.11625V12.625L0.625 9.125Z" />, '0 0 17 13')
-export const IconShapeShifter = F(<path fillRule="evenodd" clipRule="evenodd" d="M8.97492 15.9498C9.29714 15.9498 9.61426 15.928 9.92488 15.8857L11.685 22.4545L22.5 11.6395L15.893 9.8692C15.9305 9.5764 15.9498 9.27792 15.9498 8.97492C15.9498 5.12278 12.8271 2 8.97492 2C5.12278 2 2 5.12278 2 8.97492C2 12.8271 5.12278 15.9498 8.97492 15.9498ZM7.72671 7.68118L15.893 9.8692C15.4942 12.9875 13.0353 15.4617 9.92488 15.8857L7.72671 7.68118Z" />)
-export const IconMirrorV = F(<path d="M2 18L20 18L20 12L18 12L18 16L4 16L4 12L2 12L2 18ZM3.49691e-07 10L22 10L22 8L4.37114e-07 8L3.49691e-07 10ZM2 6L20 6L20 -8.74228e-08L2 -8.74228e-07L2 6Z" />, '0 0 22 18')
-export const IconMirrorH = F(<path d="M18 20V2H12V4H16V18H12V20H18ZM10 22V0H8V22H10ZM6 20V2H0V20H6Z" />, '0 0 18 22')
+// Two arrows pointing away from each other: flips the offset direction.
+export const IconFlipOffset = I(<><path d="M10 8h11M17 4l4 4-4 4" /><path d="M14 16H3M7 12l-4 4 4 4" /></>, '2 2 20 20')
+export const IconShapeShifter = I(<><rect x="4" y="4" width="11" height="11" rx="2" /><circle cx="14.5" cy="14.5" r="5.5" /></>)
+export const IconMirrorV = I(<><path d="M6 8L18 8L18 2.5Z" /><path d="M6 16L18 16L18 21.5Z" /><path d="M3.5 12h17" strokeDasharray="2.5 3" pathLength={19} /></>)
+export const IconMirrorH = I(<><path d="M8 6L8 18L2.5 18Z" /><path d="M16 6L16 18L21.5 18Z" /><path d="M12 3.5v17" strokeDasharray="2.5 3" pathLength={19} /></>)
 // Align: a guide line with two bars set against (or centred on) it.
 export const IconAlignLeft = F(<path d="M3 2H5V22H3ZM7 6H21V10H7ZM7 14H15V18H7Z" />)
 export const IconAlignCenter = F(<path d="M11 2H13V6H19V10H13V14H17V18H13V22H11V18H7V14H11V10H5V6H11Z" />)
@@ -130,29 +128,21 @@ export const IconPointCorner = I(<><path d="M4 19 12 7l8 12" /><rect x="10" y="5
 export const IconPointMirrored = I(<><path d="M3 8h18M4 19c2-7 5-10 8-10s6 3 8 10" /><rect x="10" y="6" width="4" height="4" fill="currentColor" /><circle cx="3.5" cy="8" r="1.5" /><circle cx="20.5" cy="8" r="1.5" /></>)
 export const IconPointAligned = I(<><path d="M3 8h13M4 19c0-7 2-11 5-11 5 0 9 4 11 11" /><rect x="7" y="6" width="4" height="4" fill="currentColor" /><circle cx="3.5" cy="8" r="1.5" /><circle cx="17" cy="8" r="1.5" /></>)
 export const IconPointFree = I(<><path d="M4 5l8 8 8-5M4 20c2-4 5-6 8-7 3 1 6 3 8 7" /><rect x="10" y="11" width="4" height="4" fill="currentColor" /><circle cx="4" cy="5" r="1.5" /><circle cx="20" cy="8" r="1.5" /></>)
-export const IconDuplicate = F(<><path d="M14 8V2H2V14H8V8H14Z" /><path fillRule="evenodd" clipRule="evenodd" d="M10 10H22V22H10V10ZM15 20V17H12V15H15V12H17V15H20V17H17V20H15Z" /></>)
-export const IconDuplicateInPlace = F(<><path d="M15 5V4H4V15H5V5H15Z" /><path fillRule="evenodd" clipRule="evenodd" d="M7 7H19V19H7V7ZM12 17V14H9V12H12V9H14V12H17V14H14V17H12Z" /></>)
-export const IconDelete = F(<path fillRule="evenodd" clipRule="evenodd" d="M15.5 4H19V6H5V4H8.5L9.5 3H14.5L15.5 4ZM18 21H6V7.5H18V21Z" />)
-// Studio's path-type-lock: a dotted square with a padlock (Set As Reference & Lock / Make Editable).
-export const IconPathTypeLock = F(
-  <>
-    <path fillRule="evenodd" clipRule="evenodd" d="M7 3H9V5H7V3ZM3 19H5V21H3V19ZM7 19H9V21H7V19ZM19 9H21V7H19V9ZM11 3H13V5H11V3ZM15 3H17V5H15V3ZM3 3H5V5H3V3ZM3 7H5V9H3V7ZM3 11H5V13H3V11ZM3 15H5V17H3V15ZM19 3H21V5H19V3Z" />
-    <path fillRule="evenodd" clipRule="evenodd" d="M13.5 22C13.075 22 12.7188 21.8562 12.4313 21.5687C12.1438 21.2812 12 20.925 12 20.5V16C12 15.575 12.1438 15.2188 12.4313 14.9313C12.7188 14.6438 13.075 14.5 13.5 14.5V13C13.5 12.175 13.7938 11.4688 14.3813 10.8813C14.9688 10.2938 15.675 10 16.5 10C17.325 10 18.0313 10.2938 18.6188 10.8813C19.2063 11.4688 19.5 12.175 19.5 13V14.5C19.925 14.5 20.2813 14.6438 20.5688 14.9313C20.8563 15.2188 21 15.575 21 16V20.5C21 20.925 20.8563 21.2812 20.5688 21.5687C20.2813 21.8562 19.925 22 19.5 22H13.5ZM16 11.5C15.4477 11.5 15 11.9477 15 12.5V14.5H18V12.5C18 11.9477 17.5523 11.5 17 11.5H16Z" />
-  </>,
-)
-// Studio's info-outline (the info button on its toasts).
-export const IconInfoOutline = F(
-  <path fillRule="evenodd" clipRule="evenodd" d="M1.33325 8.00016C1.33325 4.32016 4.31992 1.3335 7.99992 1.3335C11.6799 1.3335 14.6666 4.32016 14.6666 8.00016C14.6666 11.6802 11.6799 14.6668 7.99992 14.6668C4.31992 14.6668 1.33325 11.6802 1.33325 8.00016ZM8.66659 7.3335V11.3335H7.33325V7.3335H8.66659ZM7.99992 13.3335C5.05992 13.3335 2.66659 10.9402 2.66659 8.00016C2.66659 5.06016 5.05992 2.66683 7.99992 2.66683C10.9399 2.66683 13.3333 5.06016 13.3333 8.00016C13.3333 10.9402 10.9399 13.3335 7.99992 13.3335ZM8.66659 4.66683V6.00016H7.33325V4.66683H8.66659Z" />,
-  '0 0 16 16',
-)
+export const IconDuplicate = I(<><rect x="7" y="7" width="14" height="14" rx="2" /><path d="M11 14h6M14 11v6" /><path d="M3 15V5a2 2 0 0 1 2-2h10" /></>)
+export const IconDuplicateInPlace = I(<><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9 12h6M12 9v6" /></>)
+export const IconDelete = I(<path d="M4 6.5h16M9 6.5V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M6 6.5V19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6.5M10 10.5v6.5M14 10.5v6.5" />)
+// A dashed square with a padlock (Set As Reference & Lock / Make Editable).
+export const IconPathTypeLock = I(<><path strokeDasharray="2.5 3" d="M9 18H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" /><rect x="12.5" y="15" width="8.5" height="6" rx="1" /><path d="M14.5 15v-1.5a2.25 2.25 0 0 1 4.5 0V15" /></>)
+// The info button on toasts.
+export const IconInfoOutline = I(<><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="7.75" r="1.5" fill="currentColor" stroke="none" /><path d="M12 12v4.5" /></>, '2 2 20 20')
 // Warning triangle: the unsaved-progress warning (editor/UnsavedWarning).
 export const IconWarning = I(<><path d="M12 3.75 2.8 19.75h18.4Z" /><path d="M12 9.5v4.5" /><path d="M12 17h.01" /></>)
 export const IconLock = I(<><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>)
 export const IconUnlock = I(<><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.5-2" /></>)
-// Linked dimensions: Studio's aspect-ratio chain (the unlinked state is IconUnlink).
-export const IconLink = F(<path fillRule="evenodd" clipRule="evenodd" d="M0 5C0 2.24 2.24 0 5 0C7.76 0 10 2.24 10 5V9H8V5C8 3.35 6.65 2 5 2C3.35 2 2 3.35 2 5V9H0V5ZM5 18C6.65 18 8 16.65 8 15V11H10V15C10 17.76 7.76 20 5 20C2.24 20 0 17.76 0 15V11H2V15C2 16.65 3.35 18 5 18ZM6 14V6H4V14H6Z" />, '0 0 10 20')
-export const IconUnlink = F(<path fillRule="evenodd" clipRule="evenodd" d="M14.555 3.11L17.665 0L19.075 1.41L2.33495 18.15L0.924952 16.74L4.93495 12.73V11H6.66495L8.93495 8.73V6H10.935V6.73L13.005 4.66C12.835 3.11 11.525 1.9 9.93495 1.9C8.22495 1.9 6.83495 3.29 6.83495 5V9H4.93495V5C4.93495 2.24 7.17495 0 9.93495 0C12.025 0 13.815 1.29 14.555 3.11ZM14.935 15L14.935 11L13.035 11L13.035 15C13.035 16.71 11.645 18.1 9.93495 18.1C8.66495 18.1 7.56495 17.33 7.09495 16.23L5.69495 17.63C6.57495 19.05 8.14495 20 9.93495 20C12.695 20 14.935 17.76 14.935 15ZM10.935 12.39L9.32495 14H10.935V12.39Z" />, '0 0 20 20')
-export const IconPencil = F(<path d="M18.85 8.65L15.475 5.3L17.875 2.925L21.225 6.3L18.85 8.65ZM3.65002 20.5V17.125L14.4 6.375L17.775 9.75L7.02502 20.5H3.65002Z" />)
+// Linked dimensions: a chain link (the unlinked state is IconUnlink).
+export const IconLink = I(<path d="M10.5 7.5H7.5a4.5 4.5 0 0 0 0 9h3M13.5 7.5h3a4.5 4.5 0 0 1 0 9h-3M8.5 12h7" />)
+export const IconUnlink = I(<><path d="M10.5 16.5h-3A4.5 4.5 0 0 1 3.94 9.24M13.5 7.5h3A4.5 4.5 0 0 1 20.06 14.76" /><path d="M5 5l14 14" /></>)
+export const IconPencil = I(<path d="M4 20l1-4.5L15.5 5a2.47 2.47 0 0 1 3.5 3.5L8.5 19ZM13 7.5l3.5 3.5" />)
 export const IconGitHub = F(<path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z" />, '0 0 16 16')
 export const IconMobile = I(<><rect x="7" y="2.5" width="10" height="19" rx="2" /><path d="M11 18.5h2" /></>)
 export const IconDesktop = I(<><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></>)
@@ -170,29 +160,40 @@ export const IconWindowsOutline = F(<><path d="M22 2L11.2 3.6v8l10.8-.1zM10.2 12
 export const IconLinuxOutline = F(<><path d="M19.7 17.6c-.1-.2-.2-.4-.2-.6c0-.4-.2-.7-.5-1c-.1-.1-.3-.2-.4-.2c.6-1.8-.3-3.6-1.3-4.9c-.8-1.2-2-2.1-1.9-3.7c0-1.9.2-5.4-3.3-5.1c-3.6.2-2.6 3.9-2.7 5.2c0 1.1-.5 2.2-1.3 3.1c-.2.2-.4.5-.5.7c-1 1.2-1.5 2.8-1.5 4.3c-.2.2-.4.4-.5.6c-.1.1-.2.2-.2.3c-.1.1-.3.2-.5.3c-.4.1-.7.3-.9.7c-.1.3-.2.7-.1 1.1c.1.2.1.4 0 .7c-.2.4-.2.9 0 1.4c.3.4.8.5 1.5.6c.5 0 1.1.2 1.6.4c.5.3 1.1.5 1.7.5c.3 0 .7-.1 1-.2c.3-.2.5-.4.6-.7c.4 0 1-.2 1.7-.2c.6 0 1.2.2 2 .1c0 .1 0 .2.1.3c.2.5.7.9 1.3 1h.2c.8-.1 1.6-.5 2.1-1.1c.4-.4.9-.7 1.4-.9c.6-.3 1-.5 1.1-1c.1-.7-.1-1.1-.5-1.7M12.8 4.8c.6.1 1.1.6 1 1.2q0 .45-.3.9h-.1c-.2-.1-.3-.1-.4-.2c.1-.1.1-.3.2-.5c0-.4-.2-.7-.4-.7c-.3 0-.5.3-.5.7v.1c-.1-.1-.3-.1-.4-.2V6c-.1-.5.3-1.1.9-1.2m-.3 2c.1.1.3.2.4.2s.3.1.4.2c.2.1.4.2.4.5s-.3.6-.9.8c-.2.1-.3.1-.4.2c-.3.2-.6.3-1 .3c-.3 0-.6-.2-.8-.4c-.1-.1-.2-.2-.4-.3c-.1-.1-.3-.3-.4-.6c0-.1.1-.2.2-.3c.3-.2.4-.3.5-.4l.1-.1c.2-.3.6-.5 1-.5c.3.1.6.2.9.4M10.4 5c.4 0 .7.4.8 1.1v.2c-.1 0-.3.1-.4.2v-.2c0-.3-.2-.6-.4-.5c-.2 0-.3.3-.3.6c0 .2.1.3.2.4c0 0-.1.1-.2.1c-.2-.2-.4-.5-.4-.8c0-.6.3-1.1.7-1.1m-1 16.1c-.7.3-1.6.2-2.2-.2c-.6-.3-1.1-.4-1.8-.4c-.5-.1-1-.1-1.1-.3s-.1-.5.1-1q.15-.45 0-.9c-.1-.3-.1-.5 0-.8s.3-.4.6-.5s.5-.2.7-.4c.1-.1.2-.2.3-.4c.3-.4.5-.6.8-.6c.6.1 1.1 1 1.5 1.9c.2.3.4.7.7 1c.4.5.9 1.2.9 1.6c0 .5-.2.8-.5 1m4.9-2.2c0 .1 0 .1-.1.2c-1.2.9-2.8 1-4.1.3l-.6-.9c.9-.1.7-1.3-1.2-2.5c-2-1.3-.6-3.7.1-4.8c.1-.1.1 0-.3.8c-.3.6-.9 2.1-.1 3.2c0-.8.2-1.6.5-2.4c.7-1.3 1.2-2.8 1.5-4.3c.1.1.1.1.2.1c.1.1.2.2.3.2c.2.3.6.4.9.4h.1c.4 0 .8-.1 1.1-.4c.1-.1.2-.2.4-.2q.45-.15.9-.6c.4 1.3.8 2.5 1.4 3.6c.4.8.7 1.6.9 2.5c.3 0 .7.1 1 .3c.8.4 1.1.7 1 1.2H18c0-.3-.2-.6-.9-.9s-1.3-.3-1.5.4c-.1 0-.2.1-.3.1c-.8.4-.8 1.5-.9 2.6c.1.4 0 .7-.1 1.1m4.6.6c-.6.2-1.1.6-1.5 1.1c-.4.6-1.1 1-1.9.9c-.4 0-.8-.3-.9-.7c-.1-.6-.1-1.2.2-1.8c.1-.4.2-.7.3-1.1c.1-1.2.1-1.9.6-2.2c0 .5.3.8.7 1c.5 0 1-.1 1.4-.5h.2c.3 0 .5 0 .7.2s.3.5.3.7c0 .3.2.6.3.9c.5.5.5.8.5.9c-.1.2-.5.4-.9.6m-9-12c-.1 0-.1 0-.1.1c0 0 0 .1.1.1s.1.1.1.1c.3.4.8.6 1.4.7c.5-.1 1-.2 1.5-.6l.6-.3c.1 0 .1-.1.1-.1c0-.1 0-.1-.1-.1c-.2.1-.5.2-.7.3c-.4.3-.9.5-1.4.5s-.9-.3-1.2-.6c-.1 0-.2-.1-.3-.1" /></>, '0 0 24 24')
 export const IconMobileOutline = F(<><path d="m12.71 16.29l-.15-.12a.8.8 0 0 0-.18-.09L12.2 16a1 1 0 0 0-.91.27a1.2 1.2 0 0 0-.21.33a1 1 0 0 0 1.3 1.31a1.5 1.5 0 0 0 .33-.22a1 1 0 0 0 .21-1.09a1 1 0 0 0-.21-.31M16 2H8a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3V5a3 3 0 0 0-3-3m1 17a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1Z" /></>, '0 0 24 24')
 export const IconDesktopOutline = F(<><path d="M19 3H5a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3h6v2H7a1 1 0 0 0 0 2h10a1 1 0 0 0 0-2h-4v-2h6a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3m1 11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1Z" /></>, '0 0 24 24')
-export const IconDownload = F(<path fillRule="evenodd" clipRule="evenodd" d="M10 6H14L7 13L0 6H4V0H10V6ZM0 17V15H14V17H0Z" />, '0 0 14 17')
+export const IconDownload = I(<><path d="M12 4L12 15M9.53 12.53L12 15L14.47 12.53" /><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" /></>)
+const CLOUD = <path d="M7 18.75h10a4 4 0 0 0 .8-7.92A6 6 0 0 0 6.3 9.8 4.5 4.5 0 0 0 7 18.75Z" />
+/** Cloud saving (account/CloudStatus): changes waiting, all saved, saving (spins), and trouble. */
+export const IconCloud = I(CLOUD)
+export const IconCloudCheck = I(<>{CLOUD}<path d="m9.2 13.4 2.1 2.1 3.7-3.9" /></>)
+export const IconCloudOff = I(<>{CLOUD}<path d="M4.5 4.5l15 16" /></>)
+export const IconCloudAlert = I(<>{CLOUD}<path d="M12 10.5v3M12 16v.01" /></>)
+export const IconSyncArrows = I(<><path d="M19.5 12a7.5 7.5 0 0 1-13.2 4.9M4.5 12a7.5 7.5 0 0 1 13.2-4.9" /><path d="M17.9 3.4v3.8h-3.8M6.1 20.6v-3.8h3.8" /></>)
+/** Tape generator: a printer with its sheet. */
+export const IconPrint = I(<><path d="M7 8.5V4h10v4.5" /><path d="M7 17H5.5a2 2 0 0 1-2-2v-4.5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2H17" /><path d="M7 13.5h10V20H7Z" /></>)
 export const IconSave = I(<><path d="M5 4h11l3 3v13H5Z" /><path d="M8 4v5h7V4M8 20v-6h8v6" /></>)
-export const IconFolderOpen = F(<path d="M8 0H2C0.9 0 0.01 0.9 0.01 2L0 14C0 15.1 0.9 16 2 16H18C19.1 16 20 15.1 20 14V4C20 2.9 19.1 2 18 2H10L8 0Z" />, '0 0 20 16')
-export const IconNewFile = F(<path fillRule="evenodd" clipRule="evenodd" d="M0 10C0 4.48 4.48 0 10 0C15.52 0 20 4.48 20 10C20 15.52 15.52 20 10 20C4.48 20 0 15.52 0 10ZM11 11H15V9H11V5H9V9H5V11H9V15H11V11Z" />, '0 0 20 20')
-// Duplicate-workspace glyph: a copy of the whole design.
-export const IconCopyDesign = F(<path d="M14 16H16V13H19V11H16V8H14V11H11V13H14V16ZM6 20.5C4.18333 19.8667 2.72933 18.7707 1.638 17.212C0.546 15.654 0 13.9167 0 12C0 10.0833 0.546 8.34567 1.638 6.787C2.72933 5.229 4.18333 4.13333 6 3.5V5.7C4.76667 6.28333 3.79167 7.14167 3.075 8.275C2.35833 9.40833 2 10.65 2 12C2 13.35 2.35833 14.5917 3.075 15.725C3.79167 16.8583 4.76667 17.7167 6 18.3V20.5ZM15 21C13.75 21 12.5793 20.7627 11.488 20.288C10.396 19.8127 9.446 19.1707 8.638 18.362C7.82933 17.554 7.18767 16.604 6.713 15.512C6.23767 14.4207 6 13.25 6 12C6 10.75 6.23767 9.579 6.713 8.487C7.18767 7.39567 7.82933 6.44567 8.638 5.637C9.446 4.829 10.396 4.18733 11.488 3.712C12.5793 3.23733 13.75 3 15 3C16.25 3 17.421 3.23733 18.513 3.712C19.6043 4.18733 20.5543 4.829 21.363 5.637C22.171 6.44567 22.8127 7.39567 23.288 8.487C23.7627 9.579 24 10.75 24 12C24 13.25 23.7627 14.4207 23.288 15.512C22.8127 16.604 22.171 17.554 21.363 18.362C20.5543 19.1707 19.6043 19.8127 18.513 20.288C17.421 20.7627 16.25 21 15 21Z" />)
+export const IconFolderOpen = I(<><path d="M5 19a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3.5a2 2 0 0 1 1.6.8L11.75 8H17a2 2 0 0 1 2 2v2" /><path d="M5 19l2.45-5.75A2 2 0 0 1 9.3 12H20a1 1 0 0 1 .92 1.4l-1.9 4.4A2 2 0 0 1 17.2 19Z" /></>)
+export const IconNewFile = I(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M9 14h6M12 11v6" /></>)
+// A copy of the whole design.
+export const IconCopyDesign = I(<><path d="M16 3H9a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M16 3v4a1 1 0 0 0 1 1h4" /><path d="M3 7v10" /></>)
 export const IconRecent = I(<><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>)
-// Studio's "Recents" glyph: a clock with a trailing arc.
-export const IconRecents = F(<path d="M11.8 13.952L13.2 12.552L10 9.352V4.752H8V10.152L11.8 13.952ZM18 18.252V16.052C19.233 15.469 20.208 14.61 20.925 13.477C21.642 12.344 22 11.102 22 9.752C22 8.402 21.642 7.16 20.925 6.027C20.208 4.894 19.233 4.035 18 3.452V1.252C19.817 1.885 21.271 2.981 22.363 4.539C23.454 6.098 24 7.835 24 9.752C24 11.669 23.454 13.406 22.363 14.964C21.271 16.523 19.817 17.619 18 18.252ZM9 18.752C7.75 18.752 6.579 18.515 5.487 18.04C4.396 17.565 3.446 16.923 2.638 16.114C1.829 15.306 1.188 14.356 0.713 13.264C0.238 12.173 0 11.002 0 9.752C0 8.502 0.238 7.331 0.713 6.239C1.188 5.148 1.829 4.198 2.638 3.389C3.446 2.581 4.396 1.939 5.487 1.464C6.579 0.989 7.75 0.752 9 0.752C10.25 0.752 11.421 0.989 12.512 1.464C13.604 1.939 14.554 2.581 15.363 3.389C16.171 4.198 16.813 5.148 17.288 6.239C17.763 7.331 18 8.502 18 9.752C18 11.002 17.763 12.173 17.288 13.264C16.813 14.356 16.171 15.306 15.363 16.114C14.554 16.923 13.604 17.565 12.512 18.04C11.421 18.515 10.25 18.752 9 18.752ZM9 16.752C10.95 16.752 12.604 16.073 13.963 14.714C15.321 13.356 16 11.702 16 9.752C16 7.802 15.321 6.148 13.963 4.789C12.604 3.431 10.95 2.752 9 2.752C7.05 2.752 5.396 3.431 4.037 4.789C2.679 6.148 2 7.802 2 9.752C2 11.702 2.679 13.356 4.037 14.714C5.396 16.073 7.05 16.752 9 16.752Z" />, '0 0 24 19')
+// Heading of the Recents list: a clock.
+export const IconRecents = I(<><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>)
 /** Opens in another window or tab. */
 export const IconOpenExternal = I(<><path d="M10 5H6.5A1.5 1.5 0 0 0 5 6.5v11A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V14" /><path d="M14 5h5v5M19 5l-8 8" /></>)
 export const IconPlay = I(<path d="M8 5v14l11-7z" />)
 export const IconPause = I(<path d="M9 5v14M15 5v14" />)
 export const IconRestart = I(<><path d="M4 12a8 8 0 1 0 2.3-5.7" /><path d="M4 4v4h4" /></>)
 export const IconCube = I(<><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9Z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></>)
-/** Two tails flaring out from a board end. */
-export const IconDovetail = I(<path d="M3 20v-8h2L4 5h6l-1 7h6l-1-7h6l-1 7h2v8Z" />)
-/** A Systainer: case with a lid line, latch and handle. */
-export const IconSystainer = I(<><path d="M3.5 8.5h17v11h-17Z" /><path d="M3.5 12h17" /><path d="M10.5 12v2.5h3V12" /><path d="M8 8.5V6.2c0-.7.5-1.2 1.2-1.2h5.6c.7 0 1.2.5 1.2 1.2v2.3" /></>)
+/** 3D Carve: a ball-nose cutter over the bowl it has carved. */
+export const IconCarve = I(<><path d="M9.5 3v6.5a2.5 2.5 0 0 0 5 0V3" /><path d="M3 12h4a5 5 0 0 0 10 0h4v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></>)
+/** Joinery: two boards meeting in a dovetail. */
+export const IconDovetail = I(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 14.5h5.5L7 9.5h10l-1.5 5H21" /></>)
+/** A Systainer: the contour of the turning catch on its front, with a thin line near the top. */
+export const IconSystainer = I(<><path d="M19.2 5.75C20.3 5.75 21 6.5 21 7.6C21 10.8 20.6 13 18.7 14C17.8 14.5 17.4 14.9 16.9 15.8C15.9 17.6 14.6 18.25 12 18.25C9.4 18.25 8.1 17.6 7.1 15.8C6.6 14.9 6.2 14.5 5.3 14C3.4 13 3 10.8 3 7.6C3 6.5 3.7 5.75 4.8 5.75Z" /><path strokeWidth={1.25} d="M6.5 9h11" /></>)
 /** A strip of ShaperTape: a roll's end with domino markers. */
 export const IconTape = I(<><path d="M3 8.5h18v7H3Z" /><path d="M6 11h3M6 13h3M11 11h2M11 13h2M15 11h3M15 13h3" /></>)
 export const IconPaper = I(<><path d="M6 3.5h8.5L18 7v13.5H6Z" /><path d="M14 3.5V7.5h4" /><path d="M8.5 14c1.5-3 3-3 4 0s2.5 2.5 3-1" /></>)
-export const IconHelp = F(<path fillRule="evenodd" clipRule="evenodd" d="M2.5 12C2.5 6.48 6.98 2 12.5 2C18.02 2 22.5 6.48 22.5 12C22.5 17.52 18.02 22 12.5 22C6.98 22 2.5 17.52 2.5 12ZM13.5 16V18H11.5V16H13.5ZM12.5 20C8.09 20 4.5 16.41 4.5 12C4.5 7.59 8.09 4 12.5 4C16.91 4 20.5 7.59 20.5 12C20.5 16.41 16.91 20 12.5 20ZM8.5 10C8.5 7.79 10.29 6 12.5 6C14.71 6 16.5 7.79 16.5 10C16.5 11.2829 15.71 11.9733 14.9408 12.6455C14.211 13.2833 13.5 13.9046 13.5 15H11.5C11.5 13.1787 12.4421 12.4566 13.2704 11.8217C13.9202 11.3236 14.5 10.8792 14.5 10C14.5 8.9 13.6 8 12.5 8C11.4 8 10.5 8.9 10.5 10H8.5Z" />, '0 0 25 24')
+export const IconHelp = I(<><circle cx="12" cy="12" r="8.5" /><path d="M9.5 9.25a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .6-1 1.2" /><circle cx="12" cy="16.5" r="1.5" fill="currentColor" stroke="none" /></>, '2 2 20 20')
 /** Orbit: an ellipse round a centre dot with an arrowhead, for 3D-view navigation. */
 export const IconOrbit = I(<><ellipse cx="12" cy="12" rx="9" ry="4.5" /><path d="m15.5 5.5 2.5 2-3 1.2" /><circle cx="12" cy="12" r="1.5" /></>)
 /** A trackpad with two finger dots, for the two-finger scroll setting. */
@@ -211,16 +212,16 @@ export const IconUser = I(<><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.
 export const IconSliders = I(<><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" /></>)
 export const IconUnits = I(<path d="M4 7h16M4 12h16M4 17h16M8 5v4M12 10v4M16 15v4" />)
 export const IconMagnet = I(<><path d="M6 4v8a6 6 0 0 0 12 0V4" /><path d="M6 8h3M15 8h3" /><path d="M9 4v8a3 3 0 0 0 6 0V4" /></>)
-// Shaper Studio's Position glyph: arrow up, anchor square, arrow right.
-export const IconPosition = F(<><path d="M6.99995 1.83594L11.7071 6.54304L10.2928 7.95726L8.00006 5.66447V12.0001H6.00006V5.66426L3.70706 7.95726L2.29285 6.54304L6.99995 1.83594Z" /><path d="M5.00003 15.0001H9.00003V19.0001H5.00003V15.0001Z" /><path d="M18.3358 18.0001H12V16.0001H18.3358L16.0429 13.7072L17.4571 12.293L22.1642 17.0001L17.4571 21.7072L16.0429 20.293L18.3358 18.0001Z" /></>)
+// Position: X and Y axes with a point.
+export const IconPosition = I(<><path d="M5 4v15h15M7.47 6.47L5 4L2.53 6.47M17.53 21.47L20 19L17.53 16.53" /><circle cx="14" cy="10" r="1.5" fill="currentColor" stroke="none" /></>)
 // Shaper Origin glyph, used for the origin-anchor setting.
 export const IconAnchor = F(<g transform="translate(-0.75)"><path fillRule="evenodd" clipRule="evenodd" d="M7.81494 5C7.81494 3.89543 8.71037 3 9.81494 3H15.8149C16.9195 3 17.8149 3.89543 17.8149 5V15H18.792C19.3442 15 19.792 15.4477 19.792 16C19.792 16 20.4174 15.8889 20.6058 15.5821C20.8034 15.2601 20.7726 14.8941 20.74 14.5081C20.7051 14.0943 20.6682 13.6575 20.9088 13.2271C21.4589 12.2431 22.668 12.1179 23.4816 12.9044C24.5496 13.9367 24.9703 15.7918 24.6791 16.792C24.3684 17.859 23.5924 17.7563 22.8667 17.5017C22.7345 17.4554 22.6013 17.3896 22.4686 17.324C22.0904 17.1371 21.7169 16.9525 21.3868 17.2289C21.0375 17.5212 20.294 17.8618 20.0475 17.9337C19.9629 17.9583 19.792 18 19.792 18V21H5.79196V18C5.79196 18 5.62104 17.9583 5.53647 17.9337C5.28995 17.8618 4.54647 17.5212 4.19716 17.2289C3.86701 16.9525 3.49351 17.1371 3.11531 17.324C2.98264 17.3896 2.8494 17.4554 2.71724 17.5017C1.9915 17.7563 1.2155 17.859 0.904842 16.792C0.613629 15.7918 1.03435 13.9367 2.1023 12.9044C2.91596 12.1179 4.12502 12.2431 4.67517 13.2271C4.91574 13.6575 4.87887 14.0943 4.84395 14.5081C4.81137 14.8941 4.78049 15.2601 4.97814 15.5821C5.16648 15.8889 5.79196 16 5.79196 16C5.79196 15.4477 6.23968 15 6.79196 15H7.81494V5ZM9.81494 5L15.8149 5V8H9.81494V5Z" /></g>)
 export const IconArrowDown = I(<path d="M12 4v15M6.5 13.5 12 19l5.5-5.5" />)
 export const IconBit = F(<path fillRule="evenodd" clipRule="evenodd" d="M1.5 2.36963H18.5V13.3504L10 18.2672L1.5 13.3504V2.36963ZM10 20.0001L20 14.2156V2.36963V0.869629H18.5H1.5H0V2.36963V14.2156L10 20.0001ZM8.77142 12.1479C8.01031 12.1479 7.44642 11.8725 7.07975 11.3218C6.71309 10.7711 6.52975 10.0001 6.52975 9.00876C6.52975 8.01746 6.71309 7.24644 7.07975 6.69572C7.44642 6.14499 8.01031 5.86963 8.77142 5.86963C9.53253 5.86963 10.0964 6.14499 10.4631 6.69572C10.8298 7.24644 11.0131 8.01746 11.0131 9.00876C11.0131 10.0001 10.8298 10.7711 10.4631 11.3218C10.0964 11.8725 9.53253 12.1479 8.77142 12.1479ZM8.77142 11.0435C9.10475 11.0435 9.33531 10.916 9.46309 10.6609C9.59086 10.4059 9.65475 10.0464 9.65475 9.58267V8.43485C9.65475 7.97108 9.59086 7.61166 9.46309 7.35659C9.33531 7.10151 9.10475 6.97398 8.77142 6.97398C8.43809 6.97398 8.20753 7.10151 8.07975 7.35659C7.95197 7.61166 7.88809 7.97108 7.88809 8.43485V9.58267C7.88809 10.0464 7.95197 10.4059 8.07975 10.6609C8.20753 10.916 8.43809 11.0435 8.77142 11.0435ZM4.9 12.1392C4.65 12.1392 4.46389 12.0754 4.34167 11.9479C4.225 11.8146 4.16667 11.6464 4.16667 11.4435V11.2696C4.16667 11.0667 4.225 10.9015 4.34167 10.774C4.46389 10.6406 4.65 10.574 4.9 10.574C5.15 10.574 5.33333 10.6406 5.45 10.774C5.57222 10.9015 5.63333 11.0667 5.63333 11.2696V11.4435C5.63333 11.6464 5.57222 11.8146 5.45 11.9479C5.33333 12.0754 5.15 12.1392 4.9 12.1392ZM11.8265 12.0435H15.9432V10.9479H13.1932L14.2765 10.0609C14.4821 9.88702 14.6793 9.71601 14.8682 9.54789C15.0571 9.37977 15.2209 9.20296 15.3598 9.01746C15.5043 8.82615 15.6182 8.62325 15.7015 8.40876C15.7848 8.19427 15.8265 7.95659 15.8265 7.69572C15.8265 7.43485 15.7821 7.19427 15.6932 6.97398C15.6043 6.74789 15.4737 6.55369 15.3015 6.39137C15.1348 6.22905 14.9293 6.10151 14.6848 6.00876C14.4404 5.91601 14.1598 5.86963 13.8432 5.86963C13.5432 5.86963 13.2737 5.91021 13.0348 5.99137C12.7959 6.07253 12.5876 6.18557 12.4098 6.3305C12.2376 6.46963 12.0932 6.63485 11.9765 6.82615C11.8598 7.01166 11.7682 7.20876 11.7015 7.41746L12.7932 7.85224C12.8209 7.7363 12.8598 7.62905 12.9098 7.5305C12.9598 7.42615 13.0209 7.3363 13.0932 7.26093C13.1709 7.17977 13.2598 7.11601 13.3598 7.06963C13.4654 7.02325 13.5876 7.00006 13.7265 7.00006C13.8209 7.00006 13.9126 7.01456 14.0015 7.04354C14.0959 7.07253 14.1793 7.11601 14.2515 7.17398C14.3237 7.23195 14.3821 7.30441 14.4265 7.39137C14.4709 7.47832 14.4932 7.57977 14.4932 7.69572V7.81746C14.4932 7.94499 14.4765 8.06383 14.4432 8.17398C14.4154 8.28412 14.3654 8.39717 14.2932 8.51311C14.2265 8.62325 14.1376 8.73919 14.0265 8.86093C13.9154 8.97688 13.7793 9.10731 13.6182 9.25224L11.8265 10.8522V12.0435Z" />, '0 0 20 20')
 export const IconLayers = I(<><path d="m12 4 8.5 4.5L12 13 3.5 8.5Z" /><path d="m3.5 12.5 8.5 4.5 8.5-4.5" /><path d="m3.5 16 8.5 4.5 8.5-4.5" /></>)
-// Eye: almond outline with a pupil. Filled like Studio's own toggle icons (no stroke).
-export const IconEye = F(<><path d="M12 6c3.79 0 7.17 2.13 8.82 5.5C19.17 14.87 15.79 17 12 17s-7.17-2.13-8.82-5.5C4.83 8.13 8.21 6 12 6m0-2C7 4 2.73 7.11 1 11.5 2.73 15.89 7 19 12 19s9.27-3.11 11-7.5C21.27 7.11 17 4 12 4m0 5c1.38 0 2.5 1.12 2.5 2.5S13.38 14 12 14s-2.5-1.12-2.5-2.5S10.62 9 12 9m0-2c-2.48 0-4.5 2.02-4.5 4.5S9.52 16 12 16s4.5-2.02 4.5-4.5S14.48 7 12 7"></path></>)
-export const IconEyeOff = F(<><path d="M12 6c3.79 0 7.17 2.13 8.82 5.5-.59 1.22-1.42 2.27-2.41 3.12l1.41 1.41c1.39-1.23 2.49-2.77 3.18-4.53C21.27 7.11 17 4 12 4c-1.27 0-2.49.2-3.64.57l1.65 1.65C10.66 6.09 11.32 6 12 6m-1.07 1.14L13 9.21c.57.25 1.03.71 1.28 1.28l2.07 2.07c.08-.34.14-.7.14-1.07C16.5 9.01 14.48 7 12 7c-.37 0-.72.05-1.07.14M2.01 3.87l2.68 2.68C3.06 7.83 1.77 9.53 1 11.5 2.73 15.89 7 19 12 19c1.52 0 2.98-.29 4.32-.82l3.42 3.42 1.41-1.41L3.42 2.45zm7.5 7.5 2.61 2.61c-.04.01-.08.02-.12.02-1.38 0-2.5-1.12-2.5-2.5 0-.05.01-.08.01-.13m-3.4-3.4 1.75 1.75c-.23.55-.36 1.15-.36 1.78 0 2.48 2.02 4.5 4.5 4.5.63 0 1.23-.13 1.77-.36l.98.98c-.88.24-1.8.38-2.75.38-3.79 0-7.17-2.13-8.82-5.5.7-1.43 1.72-2.61 2.93-3.53"></path></>)
+// Eye: almond outline with a pupil.
+export const IconEye = I(<><path d="M3 12C5 8 8.2 5.5 12 5.5C15.8 5.5 19 8 21 12C19 16 15.8 18.5 12 18.5C8.2 18.5 5 16 3 12Z" /><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" /></>)
+export const IconEyeOff = I(<><path d="M3 12C5 8 8.2 5.5 12 5.5M12 5.5C15.8 5.5 19 8 21 12M21 12C19 16 15.8 18.5 12 18.5M12 18.5C8.2 18.5 5 16 3 12" /><path d="M5 5l14 14" /></>)
 export const IconUnion = I(<path d="M4 4h10v6h6v10H10v-6H4Z" fill="currentColor" fillOpacity={0.2} />)
 export const IconSubtract = I(<><path d="M4 4h10v6h-4v4H4Z" fill="currentColor" fillOpacity={0.2} /><path d="M10 10h10v10H10Z" strokeDasharray="2 2" /></>)
 export const IconIntersect = I(<><path d="M4 4h10v10H4Z" strokeDasharray="2 2" /><path d="M10 10h10v10H10Z" strokeDasharray="2 2" /><path d="M10 10h4v4h-4Z" fill="currentColor" /></>)

@@ -8,6 +8,9 @@ import DesignPreview from '../ui/DesignPreview'
 import { getSession, accountsEnabled } from '../account/api'
 import { isDesktop } from '../desktop/runtime'
 import { CHECK_UPDATES_EVENT } from '../desktop/UpdatePrompt'
+import { CloudIcon, cloudAction } from '../account/CloudStatus'
+import { useCloud } from '../account/useCloud'
+import { isAccountSpace } from '../storage/space'
 import { openHome } from '../desktop/windows'
 import { duplicateDesign, exportSvg, newDesign, openFromComputer, openRecent, saveLabel, saveToComputer } from './fileActions'
 import { goToStudioDialog, switchTool, type StudioDialog, type ToolId } from '../features/toolRoutes'
@@ -28,6 +31,31 @@ function Item({ icon, label, onClick, right }: { icon: ReactNode; label: string;
   )
 }
 
+/** Saving to the account: how it stands, and a click saves now. Signed out, the way in. */
+function CloudItem({ close }: { close: () => void }) {
+  const cloud = useCloud()
+  if (!accountsEnabled()) return null
+  return (
+    <button
+      className="app-menu__item app-menu__cloud"
+      onClick={() => {
+        if (cloud && cloud.state !== 'signin') return cloudAction(cloud)()
+        close()
+        void openHome()
+      }}
+    >
+      <span className="app-menu__icon" aria-hidden="true">
+        {cloud ? <CloudIcon state={cloud.state} size={24} /> : <Ic.IconCloud />}
+      </span>
+      <span className="app-menu__label">
+        {cloud ? cloud.label : 'Save to Cloud'}
+        <span className="app-menu__cloud-detail">{cloud ? cloud.detail : 'Sign in and your work saves itself, on every device.'}</span>
+      </span>
+      {cloud?.state === 'waiting' && <span className="ss-muted">Save now</span>}
+    </button>
+  )
+}
+
 /** Studio's short date: 26-11-07. */
 function shortDate(when: string | number) {
   const d = new Date(when)
@@ -42,6 +70,9 @@ export interface MenuRecentEntry {
   updatedAt: string
 }
 
+/** Where removing a recent design removes it from. */
+const savedWhere = () => (isAccountSpace() ? 'your account' : 'this browser')
+
 function RecentRow({ entry, thumb, selected, onSelect, onOpen, onRemove }: { entry: MenuRecentEntry; thumb: ReactNode; selected: boolean; onSelect: () => void; onOpen: () => void; onRemove?: () => void }) {
   return (
     <div className={'recent__row' + (selected ? ' is-selected' : '')}>
@@ -55,7 +86,7 @@ function RecentRow({ entry, thumb, selected, onSelect, onOpen, onRemove }: { ent
         </span>
       </button>
       {onRemove && (
-        <button className="recent__del" aria-label={`Remove ${entry.name} from this browser`} title="Remove from this browser" onClick={onRemove}>
+        <button className="recent__del" aria-label={`Delete ${entry.name} from ${savedWhere()}`} title={`Delete from ${savedWhere()}`} onClick={onRemove}>
           <Ic.IconClose size={16} />
         </button>
       )}
@@ -171,10 +202,11 @@ export function AppMenuDrawer({ open, onClose, here, design }: { open: boolean; 
                 onClick={run(design.save)}
                 right={
                   <span className="app-menu__kbd">
-                    {design.dirty && <span className="app-menu__dirty" aria-label="Unsaved changes" />} {mod}S
+                    {design.dirty && !isAccountSpace() && <span className="app-menu__dirty" aria-label="Not saved to your computer" title="Not saved to your computer" />} {mod}S
                   </span>
                 }
               />
+              <CloudItem close={close} />
               <Item icon={<Ic.IconFolderOpen />} label="Open from Computer" onClick={run(design.openFromComputer)} right={<span className="app-menu__kbd">{mod}O</span>} />
               {design.extraItems?.(run)}
               <div className="app-menu__divider" />
@@ -202,6 +234,8 @@ export function AppMenuDrawer({ open, onClose, here, design }: { open: boolean; 
                       r.id === design.id
                         ? undefined
                         : () => {
+                            // From the account it goes on every device, so ask first.
+                            if (isAccountSpace() && !window.confirm(`Delete “${r.name}” from your account? It goes on all your devices.`)) return
                             design.removeRecent(r.id)
                             if (picked === r.id) setPicked(null)
                             setRecentVersion((v) => v + 1)
@@ -232,13 +266,13 @@ export function AppMenuDrawer({ open, onClose, here, design }: { open: boolean; 
         <div className="app-menu__dashboard" hidden={recentOpen}>
           <div className="app-menu__goto">Go To</div>
           <Item icon={<Ic.IconFolderOpen />} label="Designs" onClick={run(() => void openHome())} />
-          <Item icon={<Ic.IconCube />} label="3D Carve" onClick={goTool('carve3d')} right={<span className="ss-badge ss-badge--new">new</span>} />
+          <Item icon={<Ic.IconCarve />} label="3D Carve" onClick={goTool('carve3d')} right={<span className="ss-badge ss-badge--new">new</span>} />
           <Item icon={<Ic.IconTrace />} label="Trace" onClick={goDialog('trace')} right={<span className="ss-badge ss-badge--new">new</span>} />
           <Item icon={<Ic.IconDovetail />} label="Joinery" onClick={goTool('joinery')} right={<span className="ss-badge ss-badge--new">new</span>} />
           <Item icon={<Ic.IconSystainer />} label="Systainer Insert" onClick={goTool('systainer')} right={<span className="ss-badge ss-badge--new">new</span>} />
           <Item icon={<Ic.IconBitLibrary />} label="Bit Gallery" onClick={goDialog('bits')} />
           <Item
-            icon={<Ic.IconMoon />}
+            icon={theme.dark ? <Ic.IconMoon /> : <Ic.IconSun />}
             label="Appearance"
             onClick={() => theme.set(THEME_PREFS[(THEME_PREFS.indexOf(theme.pref) + 1) % THEME_PREFS.length])}
             right={<span className="ss-muted">{THEME_LABELS[theme.pref]}</span>}
@@ -252,7 +286,7 @@ export function AppMenuDrawer({ open, onClose, here, design }: { open: boolean; 
             <Item icon={<Ic.IconDownload />} label="Check for Updates" onClick={run(() => window.dispatchEvent(new Event(CHECK_UPDATES_EVENT)))} />
           )}
           <div className="app-menu__foot ss-muted">
-            Forma Studio · runs locally in your browser.
+            Forma Studio · {isAccountSpace() ? 'saved on this device and in your account.' : 'runs locally in your browser.'}
             <br />
             Not affiliated with Shaper Tools.
           </div>

@@ -1,36 +1,19 @@
-// Icons of Studio's text tool: the "Edit Text" heading, the font-menu category chips and the
-// expand-styles button. Paths are Studio's own.
+// Icons of the font menu: the category chips (Studio's own paths) and the expand-styles button
+// (ours, in brand/new-icons/).
 import type { SVGProps } from 'react'
 import type { FontCategory } from '../io/fontCatalog'
 
 type P = SVGProps<SVGSVGElement>
 
-export const IconEditText = (p: P) => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" {...p}>
-    <path d="M20 2H18V22H20V2Z" fill="currentColor" />
-    <path d="M7.94297 8.09202V20H11.057V8.09202H16V5H3V8.09202H7.94297Z" fill="currentColor" />
-  </svg>
-)
-
 export const IconUnfoldMore = (p: P) => (
-  <svg width="21" height="21" viewBox="0 0 21 21" fill="none" xmlns="http://www.w3.org/2000/svg" {...p}>
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M13.1478 7.60596L10.5062 4.96429L7.86449 7.60596L6.68115 6.43096L10.5062 2.60596L14.3228 6.43096L13.1478 7.60596ZM7.86449 12.606L10.5062 15.2476L13.1478 12.606L14.3312 13.781L10.5062 17.606L6.68949 13.781L7.86449 12.606Z"
-      fill="currentColor"
-    />
+  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg" {...p}>
+    <path d="M7 9l5-5 5 5M7 15l5 5 5-5" />
   </svg>
 )
 
 export const IconUnfoldLess = (p: P) => (
-  <svg width="21" height="21" viewBox="0 0 21 21" fill="none" xmlns="http://www.w3.org/2000/svg" {...p}>
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M13.1478 3.43945L14.3312 4.61445L10.5062 8.43945L6.68115 4.61445L7.86449 3.43945L10.5062 6.08112L13.1478 3.43945ZM7.86449 16.7728L6.68115 15.5978L10.5062 11.7728L14.3228 15.5978L13.1478 16.7728L10.5062 14.1311L7.86449 16.7728Z"
-      fill="currentColor"
-    />
+  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg" {...p}>
+    <path d="M7 4l5 5 5-5M7 20l5-5 5 5" />
   </svg>
 )
 

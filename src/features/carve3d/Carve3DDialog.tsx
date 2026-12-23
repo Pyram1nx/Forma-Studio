@@ -2,13 +2,13 @@
 // design. The plan is always multi-sided: the block is carved from the faces that need it, each
 // in process stages (rough → detail → engrave), with the outline cut through the stock and
 // bridges holding the part in the block between flips.
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import type { Group, ImportPayload, Units } from '../../model/types'
 import { fmtLen, fromUnits, toUnits } from '../../model/factory'
 import { IconLink, IconUnlink, IconPause, IconPlay, IconRestart } from '../../ui/icons'
 import { NumField } from '../../editor/Panels'
 import { useScrubRestore } from '../../state/scrubRestore'
-import { GoalPicker, WizardSteps } from './SetupWizard'
+import { GoalPicker, ResumeModel, WizardSteps } from './SetupWizard'
 import { GOAL_LABEL, type CarveGoal } from './goal'
 import { fitOptions, orientationLabel, sameOrientation, type BlockOrientation } from './fitBlock'
 import { CarveCancelled, type TabSettings } from './carvePlan'
@@ -18,7 +18,7 @@ import { carvedSurface, type CarvedSurface } from './finishedSurface'
 import { Field, NumInput } from './fields'
 import MultiSidePanel from './MultiSidePanel'
 import BridgeEditor from './BridgeEditor'
-import { autoMoments, defaultSides, STAGE_LABEL, type Moment } from './multiSide'
+import { autoMoments, defaultSides, MIN_STAGE, STAGE_LABEL, type Moment } from './multiSide'
 import { ownedBits, useBitLibrary } from '../bitlibrary/library'
 import { createMultiSideClient, type AnalysisMap, type MultiSideClient } from './multiSideClient'
 import type { PartMesh } from './finishedPart'
@@ -27,6 +27,27 @@ import { BITS, HOLDER_ALLOWANCE } from './bits'
 import { sideFrame, SIDE_LABEL, type SideId } from './sideAnalysis'
 import { disposeThumbnails, renderThumbnail } from './thumbnails'
 import { buildCutFiles } from './cutFiles'
+import {
+  extentsOf,
+  fitsDevice,
+  meshSignature,
+  modelKey,
+  modelsUsed,
+  packMoments,
+  readCarve,
+  sameModel,
+  thumbKey,
+  unpackMoments,
+  type CarveModelInfo,
+  type CarveSettings,
+  type CarveThumb,
+  type SavedCarve,
+} from './carveSave'
+import { listToolDesigns } from '../toolDesigns'
+import { getModels, pruneModels, putModel } from '../../storage/modelStore'
+import { subscribeDesigns } from '../../storage/designStore'
+import { isAccountSpace } from '../../storage/space'
+import { onceSettled, syncSettled } from '../../storage/sync'
 import { saveCutFiles } from './saveCutFiles'
 import Viewer3D, { type AnimState, type CarveView, type LayerOutline } from './Viewer3D'
 import LoadingDomino from '../../ui/LoadingDomino'
@@ -63,41 +84,57 @@ export interface Carve3DDialogProps {
   onImport: (p: ImportPayload) => void
   /** The tool page's units picker; this tool has no settings dropdown for it yet. */
   onUnitsChange?: (u: Units) => void
+  /** The open carve as saved (carveSave.ts); null = a new one. Read once: another carve remounts the dialog. */
+  saved?: string | null
+  /** The carve as it stands now, whenever it changes. */
+  onSave?: (raw: string) => void
+  onName?: (name: string) => void
+  /** The Forma logo that opens the app menu, and the cloud beside it. */
+  menuButton?: ReactNode
 }
 
-export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport }: Carve3DDialogProps) {
+export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport, saved = null, onSave, onName, menuButton }: Carve3DDialogProps) {
+  /** The carve this opened on, if it was saved before. */
+  const [opened] = useState<SavedCarve | null>(() => readCarve(saved))
+  const was: Partial<CarveSettings> = opened?.settings ?? {}
   // ---- model -------------------------------------------------------------
   /** The model's file name (inside a zip: the model's own name). */
-  const [file, setFile] = useState<{ name: string } | null>(null)
+  const [file, setFile] = useState<{ name: string } | null>(() => (opened?.model ? { name: opened.model.name } : null))
   const [modelRev, setModelRev] = useState(0)
   const [raw, setRaw] = useState<Float32Array | null>(null)
-  const [loading, setLoading] = useState(false)
+  /** The model the carve is made with. Without `raw`, it is still to be fetched, or added again. */
+  const [modelInfo, setModelInfo] = useState<CarveModelInfo | null>(opened?.model ?? null)
+  /** The saved model is on neither this device nor the account: the user has to add the file. */
+  const [modelMissing, setModelMissing] = useState(false)
+  /** The file added again is not the size of the one the carve was made with. */
+  const [otherModel, setOtherModel] = useState(false)
+  const [loading, setLoading] = useState(!!opened?.model)
   /** The file was not watertight: the model in use is its outer shell, at this voxel size (file units). */
-  const [shellVoxel, setShellVoxel] = useState<number | null>(null)
+  const [shellVoxel, setShellVoxel] = useState<number | null>(opened?.model?.shellVoxel ?? null)
   const [error, setError] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
-  const [modelUnit, setModelUnit] = useState<ModelUnit>('mm')
-  const [up, setUp] = useState<UpAxis>('z')
+  const [modelUnit, setModelUnit] = useState<ModelUnit>(was.modelUnit ?? 'mm')
+  const [up, setUp] = useState<UpAxis>(was.up ?? 'z')
   /** Target model size in mm (W = x, L = y, H = z). null = the file's natural size. */
-  const [sizeMm, setSizeMm] = useState<Vec3 | null>(null)
-  const [lockRatio, setLockRatio] = useState(true)
+  const [sizeMm, setSizeMm] = useState<Vec3 | null>(was.sizeMm ?? null)
+  const [lockRatio, setLockRatio] = useState(was.lockRatio ?? true)
   const fileInputRef = useRef<HTMLInputElement>(null)
   /** Only the newest load may update state (a slow earlier load must not overwrite a newer one). */
   const loadSeq = useRef(0)
 
   // ---- setup wizard (see SetupWizard) --------------------------------------
   /** null: step 1, the goal is still to be chosen. */
-  const [goal, setGoal] = useState<CarveGoal | null>(null)
+  const [goal, setGoal] = useState<CarveGoal | null>(was.goal ?? null)
   /** Step 3 confirmed: only then is the carve planned. */
-  const [setupDone, setSetupDone] = useState(false)
+  const [setupDone, setSetupDone] = useState(was.setupDone ?? false)
   /** The user's block (mm, W = x, L = y, T = z) for the 'block' goal. */
-  const [block, setBlock] = useState<Vec3>(() => (units === 'in' ? { x: 12 * 25.4, y: 8 * 25.4, z: 2 * 25.4 } : { x: 300, y: 200, z: 50 }))
+  const [block, setBlock] = useState<Vec3>(() => was.block ?? (units === 'in' ? { x: 12 * 25.4, y: 8 * 25.4, z: 2 * 25.4 } : { x: 300, y: 200, z: 50 }))
   /** The fit may lay the model on a side, not only turn it on the bench. */
-  const [allowSide, setAllowSide] = useState(false)
+  const [allowSide, setAllowSide] = useState(was.allowSide ?? false)
   /** The orientation picked from the fit options; null (or no longer offered) = the largest fit. */
-  const [fitPick, setFitPick] = useState<BlockOrientation | null>(null)
+  const [fitPick, setFitPick] = useState<BlockOrientation | null>(was.fitPick ?? null)
   /** 'size' goal: the model's quarter turn, kept when switching over from a turned block fit. */
-  const [sizeTurn, setSizeTurn] = useState(false)
+  const [sizeTurn, setSizeTurn] = useState(was.sizeTurn ?? false)
   useScrubRestore(() => () => {
     setSizeMm(sizeMm)
     setBlock(block)
@@ -106,18 +143,18 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
   const [goalOpen, setGoalOpen] = useState(false)
 
   // ---- carve settings (stored in mm) --------------------------------------
-  const [stepOverride, setStepOverride] = useState<number | null>(null)
-  const [stockOverride, setStockOverride] = useState<number | null>(null)
-  const [marginMm, setMarginMm] = useState(12)
+  const [stepOverride, setStepOverride] = useState<number | null>(was.stepOverride ?? null)
+  const [stockOverride, setStockOverride] = useState<number | null>(was.stockOverride ?? null)
+  const [marginMm, setMarginMm] = useState(was.marginMm ?? 12)
   // Every moment clears its waste (pockets): there is no outline-only carve to choose any more.
-  const [outputs, setOutputs] = useState({ contour: false, toolpath: true, pocket: true as const })
+  const [outputs, setOutputs] = useState({ contour: was.outputs?.contour ?? false, toolpath: was.outputs?.toolpath ?? true, pocket: true as const })
   /**
    * Manual depth passes (an Origin without Auto Pass or Bench Pilot): every cut as a stack of
    * shapes `passMm` apart. Remembered: it is about the user's machine, not this model.
    */
-  const [manualPasses, setManualPasses] = useState(() => readPref(PASSES_KEY) === '1')
+  const [manualPasses, setManualPasses] = useState(() => was.manualPasses ?? readPref(PASSES_KEY) === '1')
   const [passMm, setPassMm] = useState(() => {
-    const v = Number(readPref(PASS_MM_KEY))
+    const v = was.passMm ?? Number(readPref(PASS_MM_KEY))
     return v > 0 ? v : DEFAULT_PASS_MM
   })
   useEffect(() => writePref(PASSES_KEY, manualPasses ? '1' : '0'), [manualPasses])
@@ -135,17 +172,20 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
   const scrubResume = useRef(false)
 
   // ---- multi-side process plan --------------------------------------------
-  const [msSides, setMsSides] = useState<SideId[]>([])
+  const [msSides, setMsSides] = useState<SideId[]>(was.sides ?? [])
   // Stage bits default to the bits the user actually owns (a stage nothing owned can do
   // falls back to the catalogue). Changing the gallery later does not re-pick; the panel
   // is editable.
   const libOwned = useBitLibrary((s) => s.owned)
   const libCustom = useBitLibrary((s) => s.custom)
   const ownedPool = useMemo(() => ownedBits({ owned: libOwned, custom: libCustom }), [libOwned, libCustom])
-  const [moments, setMoments] = useState<Moment[]>(() => autoMoments(ownedPool))
-  const [msAllowance, setMsAllowance] = useState(1)
-  const [msEngraveDepth, setMsEngraveDepth] = useState(1.5)
-  const [msBridges, setMsBridges] = useState<TabSettings>({ count: 4, width: 10, height: 4, auto: true })
+  const [moments, setMoments] = useState<Moment[]>(() => {
+    const kept = unpackMoments(was.moments ?? [], libCustom)
+    return kept.length ? kept : autoMoments(ownedPool)
+  })
+  const [msAllowance, setMsAllowance] = useState(was.allowance ?? 1)
+  const [msEngraveDepth, setMsEngraveDepth] = useState(was.engraveDepth ?? 1.5)
+  const [msBridges, setMsBridges] = useState<TabSettings>(was.bridges ?? { count: 4, width: 10, height: 4, auto: true })
   /**
    * Sliding the bridges along the cut-out in a top-down view. The moves live here as a draft (spots
    * undefined: reset to auto) and only go into msBridges on Done, so the cut paths plan once, not
@@ -154,11 +194,11 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
   const [bridgeDraft, setBridgeDraft] = useState<{ spots: [number, number][] | undefined } | null>(null)
   const bridgeEdit = bridgeDraft !== null
   /** Cut the part out of the block on the last top/bottom face (false: leave it in, cut it free by hand). */
-  const [msCutout, setMsCutout] = useState(true)
+  const [msCutout, setMsCutout] = useState(was.cutout ?? true)
   /** Boards the block is split into (each a multi-sided job of its own). */
-  const [msLayers, setMsLayers] = useState(1)
+  const [msLayers, setMsLayers] = useState(was.layers ?? 1)
   /** Bit length lost to the collet and spindle (sets how deep a bit reaches). */
-  const [holderMm, setHolderMm] = useState(HOLDER_ALLOWANCE)
+  const [holderMm, setHolderMm] = useState(was.holderMm ?? HOLDER_ALLOWANCE)
   const [msPlan, setMsPlan] = useState<LayeredPlan | null>(null)
   /** Each layer's finished part (its own frame), for the plan key they were built for. */
   const [parts, setParts] = useState<{ key: string; byLayer: Record<number, PartMesh | null> } | null>(null)
@@ -217,6 +257,8 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
   const stepMm = stepOverride ?? 2
   // Fitted to a block, the stock is the block's full thickness.
   const stockMm = goal === 'block' ? block.z : stockOverride ?? H
+  /** Stock under the model that the Bottom face has to clear, mm. */
+  const extraStock = stockMm - H > MIN_STAGE ? stockMm - H : 0
   /** Viewer stock margin; each stage plan raises the margin to its own bit's reach itself. */
   const effMargin = Math.max(marginMm, 9)
   /** The blank the plan carves: the model and its margin all round, the stock thick. */
@@ -274,9 +316,19 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
   // off the main thread. Chip auto-selection runs once per placed model so user toggles stick.
   const clientRef = useRef<MultiSideClient | null>(null)
   const placedRef = useRef(placed)
+  const hasExtra = extraStock > 0
+  const hasExtraRef = useRef(hasExtra)
   useEffect(() => {
     placedRef.current = placed
+    hasExtraRef.current = hasExtra
   })
+  /** Until the saved carve has been planned once, its sides are the user's: nothing picks them again. */
+  const keepSides = useRef(!!opened?.settings.setupDone && opened.settings.sides.length > 0)
+  // Stock made thicker than the model: the Bottom face goes on to clear the extra (once, so the
+  // user can still switch it off).
+  useEffect(() => {
+    if (hasExtra && !keepSides.current) setMsSides((cur) => (cur.length && !cur.includes('bottom') ? [...cur, 'bottom'] : cur))
+  }, [hasExtra])
   const chipDefaultsFor = useRef<Float32Array | null>(null)
   const getClient = () => {
     if (!clientRef.current) {
@@ -286,7 +338,12 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
           const pos = placedRef.current?.positions ?? null
           if (pos && chipDefaultsFor.current !== pos) {
             chipDefaultsFor.current = pos
-            setMsSides(defaultSides(a))
+            if (keepSides.current) {
+              keepSides.current = false
+              return
+            }
+            const on = defaultSides(a)
+            setMsSides(hasExtraRef.current && !on.includes('bottom') ? [...on, 'bottom'] : on)
           }
         },
         onPlan: (p) => {
@@ -547,7 +604,30 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
       // winding; carve their outer shell instead.
       const shell = await outerShell(read)
       if (seq !== loadSeq.current) return
+      const info: CarveModelInfo = {
+        name,
+        sig: meshSignature(shell.positions),
+        extents: extentsOf(read),
+        shellVoxel: shell.solidified ? shell.voxel : null,
+        inAccount: false,
+      }
+      keepModel(info, shell.positions, seq)
+      // The saved carve's model, added again: every setting stays, and the plan picks up from it.
+      if (modelMissing && modelInfo) {
+        setOtherModel(!sameModel(modelInfo, info))
+        setRaw(shell.positions)
+        setShellVoxel(info.shellVoxel)
+        setFile({ name })
+        setModelInfo(info)
+        setModelMissing(false)
+        setModelRev((r) => r + 1)
+        return
+      }
       const d = defaultsFor(name)
+      keepSides.current = false
+      setModelInfo(info)
+      setOtherModel(false)
+      onName?.(name.replace(/\.[^.]+$/, ''))
       setRaw(shell.positions)
       setShellVoxel(shell.solidified ? shell.voxel : null)
       setFile({ name })
@@ -566,8 +646,111 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
     }
   }
 
+  /** Keep the model for next time: on this device, and in the account when it is light. */
+  function keepModel(info: CarveModelInfo, positions: Float32Array, seq: number) {
+    if (!onSave || !fitsDevice(positions)) return
+    void putModel({ id: modelKey(info.sig), name: info.name, positions }).then(
+      ({ inAccount }) => seq === loadSeq.current && inAccount && setModelInfo((m) => (m?.sig === info.sig ? { ...m, inAccount } : m)),
+      () => {
+        /* no room, or no IndexedDB: it lasts this session, and is asked for next time */
+      },
+    )
+  }
+
+  // Fetch the saved carve's model, from this device or the account.
+  const fetchModel = useCallback(async (info: CarveModelInfo) => {
+    const seq = ++loadSeq.current
+    const [m] = await getModels([modelKey(info.sig)]).catch(() => [])
+    if (seq !== loadSeq.current) return false
+    setLoading(false)
+    setModelMissing(!m)
+    if (!m) return false
+    setRaw(m.positions)
+    setModelRev((r) => r + 1)
+    return true
+  }, [])
+  useEffect(() => {
+    const info = opened?.model
+    let off = () => {}
+    if (info) {
+      void fetchModel(info).then((ok) => {
+        // Opened on a new device, the carve can be here before its model is: take it when it lands.
+        if (!ok && info.inAccount && !syncSettled()) {
+          off = subscribeDesigns(() => {
+            if (modelWaiting.current) void fetchModel(info).then((got) => got && off())
+          })
+        }
+      })
+    }
+    // Models no saved carve uses any more.
+    const cancel = onSave
+      ? onceSettled(() => void pruneModels('carve:', new Set([...modelsUsed(listToolDesigns('carve')), ...(usedModel.current ? [usedModel.current] : [])]), true).catch(() => {}))
+      : () => {}
+    return () => {
+      off()
+      cancel()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const modelWaiting = useRef(false)
+  const usedModel = useRef<string | null>(null)
+  useEffect(() => {
+    modelWaiting.current = modelMissing && !loading
+    usedModel.current = modelInfo ? modelKey(modelInfo.sig) : null
+  })
+
+  // ---- saving --------------------------------------------------------------
+  // Everything the cut paths come from, reported on each change (the page autosaves it).
+  const settings: CarveSettings = {
+    goal,
+    setupDone,
+    modelUnit,
+    up,
+    sizeMm,
+    lockRatio,
+    block,
+    allowSide,
+    fitPick,
+    sizeTurn,
+    stepOverride,
+    stockOverride,
+    marginMm,
+    outputs: { contour: outputs.contour, toolpath: outputs.toolpath },
+    manualPasses,
+    passMm,
+    sides: msSides,
+    moments: packMoments(moments),
+    allowance: msAllowance,
+    engraveDepth: msEngraveDepth,
+    bridges: msBridges,
+    cutout: msCutout,
+    layers: msLayers,
+    holderMm,
+  }
+  const [thumb, setThumb] = useState<CarveThumb | null>(() => (opened?.thumb && opened.thumbKey ? { key: opened.thumbKey, url: opened.thumb } : null))
+  const partsDone = msCurrent && partsCurrent && !!msPlan && msPlan.layers.every((l) => parts!.byLayer[l.index]) && !show.inBlock
+  const wantThumb = !modelInfo || !placed ? null : setupDone ? (partsDone ? thumbKey(modelInfo.sig, settings, true) : null) : thumbKey(modelInfo.sig, settings, false)
+  useEffect(() => {
+    if (!onSave || !wantThumb || thumb?.key === wantThumb || !placed) return
+    const one = partsDone ? (assembledPart ?? parts!.byLayer[msPlan!.layers[0].index]) : null
+    const url = one ? renderThumbnail(one.positions, one.indices, true, 120, 'image/webp') : renderThumbnail(placed.positions, null, false, 120, 'image/webp')
+    if (url) setThumb({ key: wantThumb, url })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantThumb])
+  const state = JSON.stringify({ v: 1, model: modelInfo, settings, thumb: thumb?.url ?? null, thumbKey: thumb?.key ?? null } satisfies SavedCarve)
+  const onSaveRef = useRef(onSave)
+  useEffect(() => {
+    onSaveRef.current = onSave
+  })
+  useEffect(() => onSaveRef.current?.(state), [state])
+
   function resetModel() {
     loadSeq.current++
+    keepSides.current = false
+    setModelInfo(null)
+    setModelMissing(false)
+    setOtherModel(false)
+    setThumb(null)
     setRaw(null)
     setShellVoxel(null)
     setFile(null)
@@ -691,9 +874,10 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
   const sideFacesOn = msSides.filter((sd) => sd !== 'top' && sd !== 'bottom')
 
   return (
-    <div className="ss-dialog c3d-dialog" role="dialog" aria-label="3D Carve">
+    <div className={'ss-dialog c3d-dialog' + (menuButton ? ' has-launcher' : '')} role="dialog" aria-label="3D Carve">
       {(loading || computing || carving || partBusy) && <LoadingDomino withOverlay passThrough />}
       <div className="ss-dialog__header">
+        {menuButton && <div className="app-launcher c3d-launcher">{menuButton}</div>}
         <h1 className="ss-dialog__title">3D Carve</h1>
         {onUnitsChange && (
           <div className="ss-seg ss-seg--units c3d-units" role="group" aria-label="Units">
@@ -961,8 +1145,16 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
             </>
           ) : (
             <div className="c3d-wizard c3d-wizard--drop">
-              <WizardSteps step={2} goal={goal} />
-              <h2 className="c3d-wizard__title">{goal === 'block' ? 'Which model goes in the block?' : 'Which model are you making?'}</h2>
+              {modelInfo ? (
+                <ResumeModel name={modelInfo.name} thumb={thumb?.url ?? null} opening={!modelMissing} />
+              ) : (
+                <>
+                  <WizardSteps step={2} goal={goal} />
+                  <h2 className="c3d-wizard__title">{goal === 'block' ? 'Which model goes in the block?' : 'Which model are you making?'}</h2>
+                </>
+              )}
+            {(!modelInfo || modelMissing) && (
+              <>
             <div
               className={`ss-dropzone c3d-drop${dragOver ? ' is-over' : ''}`}
               onClick={() => fileInputRef.current?.click()}
@@ -985,15 +1177,17 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
                   e.target.value = ''
                 }}
               />
-              <strong>{loading ? 'Loading model…' : 'Drop a 3D model here'}</strong>
+              <strong>{loading ? 'Loading model…' : modelInfo ? `Drop ${modelInfo.name} here` : 'Drop a 3D model here'}</strong>
               <span className="ss-muted">{MODEL_FORMATS_LABEL}. A .gltf with its .bin: drop both, or the folder zipped. Click to choose.</span>
               {error && <span className="c3d-error">{error}</span>}
             </div>
               <div className="c3d-wizard__foot">
-                <button type="button" className="ss-btn ss-btn--sm" onClick={() => setGoal(null)}>
-                  Back
+                <button type="button" className="ss-btn ss-btn--sm" onClick={modelInfo ? resetModel : () => setGoal(null)}>
+                  {modelInfo ? 'Use another model' : 'Back'}
                 </button>
               </div>
+              </>
+            )}
             </div>
           )}
         </div>
@@ -1182,6 +1376,14 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
               smoothed.
             </span>
           )}
+          {otherModel && (
+            <span className="c3d-warn">This file is not the size of the model this carve was made with. Your settings were kept: check them before cutting.</span>
+          )}
+          {onSave && raw && modelInfo && isAccountSpace() && !modelInfo.inAccount && (
+            <span className="ss-muted c3d-note">
+              This model is too large for your account. The carve’s settings are saved there{fitsDevice(raw) ? ' and the model stays on this device' : ''}: on another device, add the file again to carry on.
+            </span>
+          )}
           {error && <span className="c3d-error">{error}</span>}
 
           {step === 3 && (
@@ -1213,6 +1415,7 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport 
               stockMm={stockMm}
               onStock={(v) => (goal === 'block' ? v > 0 && setBlock((b) => ({ ...b, z: fromU(v) })) : setStockOverride(fromU(v)))}
               marginMm={marginMm}
+              extraStock={extraStock}
               onMargin={setMarginMm}
               onAllowance={setMsAllowance}
               onEngraveDepth={setMsEngraveDepth}

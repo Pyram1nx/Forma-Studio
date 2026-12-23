@@ -16,6 +16,7 @@ import './styles/numpad.css'
 import App from './App'
 import HomeApp from './home/HomeApp'
 import LandingPage from './landing/LandingPage'
+import LegalPage from './landing/LegalPage'
 import TraceTestCard from './features/paper/TraceTestCard'
 import LoadingDomino from './ui/LoadingDomino'
 import { installPinchZoomGuard } from './ui/pinchZoomGuard'
@@ -31,7 +32,7 @@ const ToolPage = lazy(() => import('./features/ToolPage'))
 const BitLibraryPage = lazy(() => import('./features/bitlibrary/BitLibrary').then((m) => ({ default: m.BitLibraryPage })))
 
 // Routes: / is the public home page, /account the account and saved designs, /bits the bit
-// gallery, /studio the editor, and /3d-carve, /joinery and /systainer the tools that make
+// gallery, /legal the legal notice, /studio the editor, and /3d-carve, /joinery and /systainer the tools that make
 // shapes for it. ?view=tracecard shows a Trace test card to scan. Unknown paths go to the
 // home page.
 const path = window.location.pathname.replace(/\/+$/, '') || '/'
@@ -55,6 +56,7 @@ function Root() {
         <BitLibraryPage />
       </Suspense>
     )
+  if (path === '/legal') return <LegalPage />
   return <LandingPage />
 }
 

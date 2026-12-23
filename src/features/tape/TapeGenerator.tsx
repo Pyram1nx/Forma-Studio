@@ -1,26 +1,17 @@
 // Tape generator: printable ShaperTape-style domino strips (or a full sticker sheet) with a live
 // preview, SVG / PDF download and a print path that prints only the sheet, at 100% scale.
-// Domino rules and sources: see tapeGeometry.ts.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+// Domino rules and sources: see tapeGeometry.ts. What is remembered, and presets: tapeStore.ts.
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { downloadBlob } from '../../io/projectFile'
-import { MM_PER_IN, type Units } from '../../model/types'
+import type { Units } from '../../model/types'
+import { NumField } from '../../editor/Panels'
 import * as Ic from '../../ui/icons'
-import { DEFAULT_TAPE_OPTIONS, DOMINO_COUNT, PAGE_SIZES, layoutTape, type TapeOptions } from './tapeGeometry'
+import { onRemoteSetting, SYNCED_SETTINGS } from '../../storage/space'
+import { DOMINO_COUNT, PAGE_SIZES, layoutTape, type TapeMode, type TapeOptions } from './tapeGeometry'
+import { addTapePreset, loadTapeOptions, parseTapeOptions, putTapePreset, rememberTapeOptions, removeTapePreset, sameTape, useTapePresets } from './tapeStore'
 import { tapePdf } from './tapePdf'
 import { tapeSvg } from './tapeSvg'
 import './tape.css'
-
-const STORE_KEY = 'formastudio:tape'
-
-function loadOptions(): TapeOptions {
-  try {
-    const raw = localStorage.getItem(STORE_KEY)
-    if (raw) return { ...DEFAULT_TAPE_OPTIONS, ...(JSON.parse(raw) as Partial<TapeOptions>) }
-  } catch {
-    /* storage unavailable or bad JSON: defaults */
-  }
-  return DEFAULT_TAPE_OPTIONS
-}
 
 function randomSeed(): string {
   const a = new Uint32Array(1)
@@ -69,71 +60,18 @@ function printSheet(svg: string, w: number, h: number) {
   }, 50)
 }
 
-// ---------- Fields ----------
+// ---------- Parts ----------
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="ss-field tape-field">
+    <div className="ss-field tape-field" role="group" aria-label={label}>
       <span className="ss-label">{label}</span>
       {children}
-      {hint && <span className="tape-hint">{hint}</span>}
-    </label>
+    </div>
   )
 }
 
-/** A number box that keeps what is typed until Enter or blur, then commits a clamped value. */
-function NumberBox({
-  value,
-  onCommit,
-  adorn,
-  min,
-  max,
-  placeholder,
-  ariaLabel,
-}: {
-  value: number | null
-  onCommit: (v: number | null) => void
-  adorn?: string
-  min?: number
-  max?: number
-  placeholder?: string
-  ariaLabel?: string
-}) {
-  const shown = value === null ? '' : String(value)
-  const [draft, setDraft] = useState<string | null>(null)
-  const commit = () => {
-    if (draft === null) return
-    const t = draft.trim()
-    setDraft(null)
-    if (t === '') return onCommit(null)
-    const v = Number(t.replace(',', '.'))
-    if (!Number.isFinite(v)) return
-    onCommit(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v)))
-  }
-  return (
-    <span className="ss-input">
-      <input
-        type="text"
-        inputMode="decimal"
-        aria-label={ariaLabel}
-        value={draft ?? shown}
-        placeholder={placeholder}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-          if (e.key === 'Escape') {
-            setDraft(null)
-            ;(e.target as HTMLInputElement).blur()
-          }
-        }}
-      />
-      {adorn && <span className="ss-input__adorn">{adorn}</span>}
-    </span>
-  )
-}
-
-function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: { v: T; label: ReactNode }[]; onChange: (v: T) => void; label: string }) {
   return (
     <div className="ss-seg tape-seg" role="group" aria-label={label}>
       {options.map((o) => (
@@ -145,55 +83,225 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
   )
 }
 
+/** Three dominoes to a row: strips with cut lines between them, or loose on a sheet. */
+function KindArt({ mode }: { mode: TapeMode }) {
+  return (
+    <svg viewBox="0 0 96 56" aria-hidden="true">
+      <rect className="tape-kind__paper" x="8" y="3" width="80" height="50" rx="3" />
+      {[0, 1, 2].map((r) => (
+        <g key={r}>
+          {mode === 'strips' && <rect className="tape-kind__cut" x="13" y={8 + r * 14} width="70" height="12" />}
+          {[0, 1, 2].map((c) => (
+            <rect key={c} className="tape-kind__domino" x={16 + c * 22} y={10.5 + r * 14} width="20" height="7" rx="1.5" />
+          ))}
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+const KINDS: { mode: TapeMode; title: string; text: string }[] = [
+  { mode: 'strips', title: 'Strips', text: 'Plain paper: cut out and tape down' },
+  { mode: 'sheet', title: 'Sticker sheet', text: 'Label paper: fills the whole page' },
+]
+
+/** Saved presets: pick one, keep the current settings as one, or bring one up to date. */
+function Presets({ opts, onPick }: { opts: TapeOptions; onPick: (o: TapeOptions) => void }) {
+  const presets = useTapePresets()
+  const [picked, setPicked] = useState<string | null>(null)
+  const [naming, setNaming] = useState(false)
+  // The one in use: the one these settings are, else the one they were changed from.
+  const match = presets.find((p) => p.id === picked && sameTape(p.options, opts)) ?? presets.find((p) => sameTape(p.options, opts))
+  const from = match ?? presets.find((p) => p.id === picked)
+  const changed = !!from && !match
+
+  return (
+    <section className="tape-group">
+      <div className="tape-group__head">
+        <h2 className="ss-section-title">presets</h2>
+        {!naming && !match && (
+          <button type="button" className="ss-btn ss-btn--sm" onClick={() => setNaming(true)}>
+            <Ic.IconPlus size={12} /> Save preset
+          </button>
+        )}
+      </div>
+      {naming && (
+        <form
+          className="tape-row"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const name = String(new FormData(e.currentTarget).get('name') ?? '')
+            setPicked(addTapePreset(name, opts).id)
+            setNaming(false)
+          }}
+          onKeyDown={(e) => e.key === 'Escape' && setNaming(false)}
+        >
+          <span className="ss-input tape-grow">
+            <input name="name" type="text" aria-label="Preset name" placeholder="Name, such as Workshop strips" maxLength={60} autoFocus />
+          </span>
+          <button type="submit" className="ss-btn ss-btn--sm ss-btn--primary">
+            Save
+          </button>
+          <button type="button" className="ss-btn ss-btn--sm" onClick={() => setNaming(false)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {presets.length > 0 ? (
+        <ul className="tape-presets">
+          {presets.map((p) => (
+            <li key={p.id} className={'tape-preset' + (from?.id === p.id ? ' is-on' : '')}>
+              <button
+                type="button"
+                className="tape-preset__pick"
+                aria-pressed={match?.id === p.id}
+                onClick={() => {
+                  setPicked(p.id)
+                  onPick(p.options)
+                }}
+              >
+                {p.name}
+                {changed && from.id === p.id && <span className="tape-preset__edited"> · changed</span>}
+              </button>
+              <button
+                type="button"
+                className="tape-preset__del"
+                aria-label={`Delete preset ${p.name}`}
+                title="Delete preset"
+                onClick={() => window.confirm(`Delete the preset “${p.name}”?`) && removeTapePreset(p.id)}
+              >
+                <Ic.IconClose size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        !naming && <p className="tape-hint">Save a setup you print often, to bring it back in one click.</p>
+      )}
+      {changed && !naming && (
+        <button type="button" className="ss-btn ss-btn--sm tape-update" onClick={() => putTapePreset({ ...from, options: opts })}>
+          Update “{from.name}”
+        </button>
+      )}
+    </section>
+  )
+}
+
 // ---------- Page ----------
 
 export default function TapeGenerator({ units = 'mm' }: { units?: Units }) {
-  const [opts, setOpts] = useState<TapeOptions>(loadOptions)
+  const [opts, setOpts] = useState<TapeOptions>(loadTapeOptions)
+  const [more, setMore] = useState(false)
+  const moreId = useId()
   const set = (patch: Partial<TapeOptions>) => setOpts((o) => ({ ...o, ...patch }))
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORE_KEY, JSON.stringify(opts))
-    } catch {
-      /* private mode etc.: settings just do not persist */
-    }
-  }, [opts])
+  useEffect(() => rememberTapeOptions(opts), [opts])
+  // Changed on another device or in another tab.
+  useEffect(() => onRemoteSetting(SYNCED_SETTINGS.tape, (raw) => setOpts(parseTapeOptions(raw))), [])
 
   const layout = useMemo(() => layoutTape(opts), [opts])
   const svg = useMemo(() => tapeSvg(layout), [layout])
 
-  // Lengths are stored in mm and shown in the user's units.
-  const k = units === 'in' ? MM_PER_IN : 1
-  const dp = units === 'in' ? 3 : 1
-  const show = (mm: number) => Number((mm / k).toFixed(dp))
-  const toMm = (v: number) => v * k
-  const u = units
-
-  const first = layout.dominoes[0]?.id ?? opts.start + 1
   const strips = opts.mode === 'strips'
   const count = layout.dominoes.length
+  const first = layout.dominoes[0]?.id ?? opts.start + 1
+
+  // Sheets of this pattern: each takes the next dominoes, so none repeats until they run out.
+  const sheets = count ? Math.max(1, Math.floor(DOMINO_COUNT / count)) : 1
+  const sheet = count ? Math.floor(opts.start / count) + 1 : 1
+  const goSheet = (n: number) => set({ start: (n - 1) * count })
 
   const downloadSvg = () => downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), fileStem(opts, first) + '.svg')
   const downloadPdf = () => downloadBlob(new Blob([tapePdf(layout) as BlobPart], { type: 'application/pdf' }), fileStem(opts, first) + '.pdf')
 
-  const summary = strips
-    ? `${count} dominoes · ${layout.rows} strip${layout.rows === 1 ? '' : 's'} of ${layout.perRow}`
-    : `${count} dominoes · ${layout.rows} row${layout.rows === 1 ? '' : 's'} of ${layout.perRow}`
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+  const summary = `${plural(count, 'domino').replace('dominos', 'dominoes')} · ${plural(layout.rows, strips ? 'strip' : 'row')} of ${layout.perRow}`
 
   return (
     <div className="tape">
       <header className="home__head">
         <div>
           <h1>Tape generator</h1>
-          <p className="ss-muted">Print domino marker tape for Shaper Origin: strips to cut out, or a full sheet for sticker paper.</p>
+          <p className="ss-muted">Print your own marker tape for Shaper Origin.</p>
         </div>
       </header>
 
       <div className="tape-layout">
-        <aside className="tape-settings" aria-label="Tape settings">
-          <section className="tape-group">
-            <h2 className="ss-section-title">page</h2>
-            <Field label="paper">
+        <section className="tape-stage" aria-label="Sheet preview">
+          <div className="tape-stage__info">
+            <span className="ss-badge">{layout.problem ?? summary}</span>
+          </div>
+          <div className="tape-stage__page">
+            <div
+              className="tape-sheet"
+              style={{ aspectRatio: `${layout.w} / ${layout.h}`, ['--ratio' as string]: layout.w / layout.h }}
+              role="img"
+              aria-label={`Preview: ${summary}`}
+              dangerouslySetInnerHTML={{ __html: svg }}
+            />
+          </div>
+          {count > 0 && (
+            <div className="tape-pager" role="group" aria-label="Sheet">
+              <button type="button" className="ss-btn-round" aria-label="Previous sheet" disabled={sheet <= 1} onClick={() => goSheet(sheet - 1)}>
+                <Ic.IconChevronRight className="icon tape-pager__prev" />
+              </button>
+              <span className="tape-pager__text">
+                <strong>
+                  Sheet {sheet} of {Math.max(sheets, sheet)}
+                </strong>
+                <span className="ss-muted">Dominoes {layout.range}</span>
+              </span>
+              <button type="button" className="ss-btn-round" aria-label="Next sheet" title="Another sheet for the same workspace, with no domino repeated" disabled={sheet >= sheets} onClick={() => goSheet(sheet + 1)}>
+                <Ic.IconChevronRight />
+              </button>
+            </div>
+          )}
+        </section>
+
+        <aside className="tape-side" aria-label="Tape settings">
+          <div className="tape-side__scroll">
+            <Presets opts={opts} onPick={setOpts} />
+
+            <section className="tape-group">
+              <h2 className="ss-section-title">what to print</h2>
+              <div className="tape-kinds" role="group" aria-label="What to print">
+                {KINDS.map((k) => (
+                  <button key={k.mode} type="button" className="tape-kind" aria-pressed={opts.mode === k.mode} onClick={() => set({ mode: k.mode })}>
+                    <KindArt mode={k.mode} />
+                    <strong>{k.title}</strong>
+                    <span>{k.text}</span>
+                  </button>
+                ))}
+              </div>
+              {strips && (
+                <div className="tape-pair">
+                  <Field label="strips">
+                    <NumField
+                      kind="count"
+                      label="Number of strips"
+                      units={units}
+                      value={opts.stripCount > 0 ? opts.stripCount : null}
+                      placeholder="Fill page"
+                      onCommit={(v) => set({ stripCount: Math.max(0, Math.round(v)) })}
+                      onClear={() => set({ stripCount: 0 })}
+                    />
+                  </Field>
+                  <Field label="strip length">
+                    <NumField
+                      label="Strip length"
+                      units={units}
+                      value={opts.stripLength > 0 ? opts.stripLength : null}
+                      placeholder="Full width"
+                      onCommit={(v) => set({ stripLength: Math.max(0, v) })}
+                      onClear={() => set({ stripLength: 0 })}
+                    />
+                  </Field>
+                </div>
+              )}
+            </section>
+
+            <section className="tape-group">
+              <h2 className="ss-section-title">paper</h2>
               <Seg
                 label="Paper size"
                 value={opts.page}
@@ -204,18 +312,12 @@ export default function TapeGenerator({ units = 'mm' }: { units?: Units }) {
                   { v: 'custom', label: 'Custom' },
                 ]}
               />
-            </Field>
-            {opts.page === 'custom' && (
-              <div className="tape-pair">
-                <Field label="width">
-                  <NumberBox value={show(opts.customW)} adorn={u} onCommit={(v) => v !== null && set({ customW: Math.max(20, toMm(v)) })} />
-                </Field>
-                <Field label="height">
-                  <NumberBox value={show(opts.customH)} adorn={u} onCommit={(v) => v !== null && set({ customH: Math.max(20, toMm(v)) })} />
-                </Field>
-              </div>
-            )}
-            <Field label="orientation">
+              {opts.page === 'custom' && (
+                <div className="tape-pair">
+                  <NumField label="Paper width" adorn="W" units={units} value={opts.customW} onCommit={(v) => set({ customW: Math.max(20, v) })} />
+                  <NumField label="Paper height" adorn="H" units={units} value={opts.customH} onCommit={(v) => set({ customH: Math.max(20, v) })} />
+                </div>
+              )}
               <Seg
                 label="Orientation"
                 value={opts.orientation}
@@ -225,123 +327,76 @@ export default function TapeGenerator({ units = 'mm' }: { units?: Units }) {
                   { v: 'landscape', label: 'Landscape' },
                 ]}
               />
-            </Field>
-            <Field label="margins" hint="Most printers leave about 5 mm unprinted at the edges.">
-              <NumberBox value={show(opts.margin)} adorn={u} min={0} onCommit={(v) => v !== null && set({ margin: Math.min(60, toMm(v)) })} />
-            </Field>
-          </section>
+            </section>
 
-          <section className="tape-group">
-            <h2 className="ss-section-title">layout</h2>
-            <Field label="print as">
-              <Seg
-                label="Print as"
-                value={opts.mode}
-                onChange={(mode) => set({ mode })}
-                options={[
-                  { v: 'strips', label: 'Strips' },
-                  { v: 'sheet', label: 'Full sheet' },
-                ]}
-              />
-            </Field>
-            {strips ? (
-              <div className="tape-pair">
-                <Field label="strips">
-                  <NumberBox
-                    ariaLabel="Number of strips"
-                    value={opts.stripCount > 0 ? opts.stripCount : null}
-                    placeholder="fill page"
-                    min={0}
-                    onCommit={(v) => set({ stripCount: v === null ? 0 : Math.round(v) })}
-                  />
-                </Field>
-                <Field label="strip length">
-                  <NumberBox
-                    value={opts.stripLength > 0 ? show(opts.stripLength) : null}
-                    placeholder="full width"
-                    adorn={u}
-                    min={0}
-                    onCommit={(v) => set({ stripLength: v === null ? 0 : toMm(v) })}
-                  />
-                </Field>
-              </div>
-            ) : (
-              <p className="tape-hint tape-hint--block">For sticker or label paper: dominoes fill the page. Stick the sheet down whole, or cut it into pieces.</p>
+            <section className="tape-group">
+              <button type="button" className="tape-more" aria-expanded={more} aria-controls={moreId} onClick={() => setMore(!more)}>
+                <span className="ss-section-title">more options</span>
+                <Ic.IconChevronDown size={18} />
+              </button>
+              {more && (
+                <div id={moreId} className="tape-group">
+                  <div className="tape-pair">
+                    <Field label="domino gap">
+                      <NumField label="Domino gap" units={units} value={opts.dominoGap} onCommit={(v) => set({ dominoGap: Math.min(50, Math.max(1, v)) })} />
+                    </Field>
+                    <Field label={strips ? 'strip gap' : 'row gap'}>
+                      <NumField label={strips ? 'Strip gap' : 'Row gap'} units={units} value={opts.rowGap} onCommit={(v) => set({ rowGap: Math.min(100, Math.max(0, v)) })} />
+                    </Field>
+                    <Field label="page margin">
+                      <NumField label="Page margin" units={units} value={opts.margin} onCommit={(v) => set({ margin: Math.min(60, Math.max(0, v)) })} />
+                    </Field>
+                    <Field label="start at domino">
+                      <NumField
+                        kind="count"
+                        label="Start at domino"
+                        units={units}
+                        value={opts.start + 1}
+                        onCommit={(v) => set({ start: Math.min(DOMINO_COUNT, Math.max(1, Math.round(v))) - 1 })}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="pattern name">
+                    <span className="tape-row">
+                      <span className="ss-input tape-grow">
+                        <input type="text" aria-label="Pattern name" value={opts.seed} maxLength={40} onChange={(e) => set({ seed: e.target.value, start: 0 })} />
+                      </span>
+                      <button type="button" className="ss-btn ss-btn--sm" onClick={() => set({ seed: randomSeed(), start: 0 })}>
+                        Shuffle
+                      </button>
+                    </span>
+                  </Field>
+                  <p className="tape-hint">The same name always prints the same dominoes, so a lost strip can be printed again.</p>
+                  <label className="ss-check">
+                    <input type="checkbox" checked={opts.footer} onChange={(e) => set({ footer: e.target.checked })} />
+                    Print a ruler to check the scale
+                  </label>
+                </div>
+              )}
+            </section>
+          </div>
+
+          <footer className="tape-side__foot">
+            {layout.wrapped && !layout.capped && (
+              <p className="tape-warn">This sheet runs past domino {DOMINO_COUNT} and repeats some of sheet 1. Don’t use both in one workspace.</p>
             )}
+            {layout.capped && <p className="tape-warn">There are only {DOMINO_COUNT} different dominoes, so the rest of the page stays empty.</p>}
+            <p className="tape-hint">
+              Print at <strong>100% scale</strong>, not “Fit to page”, on matte paper{opts.footer ? '. Then check the 50 mm ruler.' : '.'}
+            </p>
+            <button type="button" className="ss-btn ss-btn--primary tape-print" disabled={!count} onClick={() => printSheet(svg, layout.w, layout.h)}>
+              <Ic.IconPrint size={18} /> Print sheet
+            </button>
             <div className="tape-pair">
-              <Field label="domino gap">
-                <NumberBox value={show(opts.dominoGap)} adorn={u} min={0} onCommit={(v) => v !== null && set({ dominoGap: Math.min(50, Math.max(1, toMm(v))) })} />
-              </Field>
-              <Field label={strips ? 'strip gap' : 'row gap'}>
-                <NumberBox value={show(opts.rowGap)} adorn={u} min={0} onCommit={(v) => v !== null && set({ rowGap: Math.min(100, toMm(v)) })} />
-              </Field>
+              <button type="button" className="ss-btn" disabled={!count} onClick={downloadPdf}>
+                <Ic.IconDownload size={16} /> PDF
+              </button>
+              <button type="button" className="ss-btn" disabled={!count} onClick={downloadSvg}>
+                <Ic.IconDownload size={16} /> SVG
+              </button>
             </div>
-          </section>
-
-          <section className="tape-group">
-            <h2 className="ss-section-title">dominoes</h2>
-            <Field label="seed" hint="The seed shuffles the 452 distinct dominoes. The same seed and start print the same sheet again.">
-              <span className="tape-row">
-                <span className="ss-input tape-grow">
-                  <input type="text" aria-label="Seed" value={opts.seed} maxLength={40} onChange={(e) => set({ seed: e.target.value, start: 0 })} />
-                </span>
-                <button type="button" className="ss-btn ss-btn--sm" onClick={() => set({ seed: randomSeed(), start: 0 })}>
-                  New seed
-                </button>
-              </span>
-            </Field>
-            <Field label="start at domino" hint="For more sheets in the same workspace, keep the seed and go to the next sheet, so no domino repeats.">
-              <span className="tape-row">
-                <span className="tape-grow">
-                  <NumberBox ariaLabel="Start at domino" value={opts.start + 1} min={1} max={DOMINO_COUNT} onCommit={(v) => v !== null && set({ start: Math.round(v) - 1 })} />
-                </span>
-                <button type="button" className="ss-btn ss-btn--sm" disabled={!count} onClick={() => set({ start: layout.nextStart })}>
-                  Next sheet
-                </button>
-              </span>
-            </Field>
-            <label className="ss-check">
-              <input type="checkbox" checked={opts.footer} onChange={(e) => set({ footer: e.target.checked })} />
-              Scale ruler and sheet label
-            </label>
-          </section>
-
-          <p className="tape-note">
-            <strong>Print at 100% scale</strong> (“Actual size”, not “Fit to page”), then measure the 50 mm bar. Use a laser printer or matte paper; glossy
-            paper and smudged dots read poorly.
-          </p>
+          </footer>
         </aside>
-
-        <section className="tape-preview" aria-label="Sheet preview">
-          <div className="tape-actions">
-            <button type="button" className="ss-btn ss-btn--sm" disabled={!count} onClick={downloadSvg}>
-              <Ic.IconDownload /> SVG
-            </button>
-            <button type="button" className="ss-btn ss-btn--sm" disabled={!count} onClick={downloadPdf}>
-              <Ic.IconDownload /> PDF
-            </button>
-            <button type="button" className="ss-btn ss-btn--sm ss-btn--primary" disabled={!count} onClick={() => printSheet(svg, layout.w, layout.h)}>
-              Print
-            </button>
-          </div>
-          <div className="tape-stage">
-            <div
-              className="tape-sheet"
-              style={{ aspectRatio: `${layout.w} / ${layout.h}`, maxWidth: `min(100%, ${(layout.w / layout.h) * 70}vh)` }}
-              role="img"
-              aria-label={`Preview: ${summary}`}
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
-          </div>
-          <p className="tape-stats">
-            {layout.problem ?? summary}
-            {count > 0 && ` · dominoes ${layout.range} of ${DOMINO_COUNT}`}
-          </p>
-          {layout.wrapped && !layout.capped && (
-            <p className="tape-warn">This sheet runs past domino {DOMINO_COUNT} and starts the sequence again, so it shares dominoes with the first sheet of this seed. Don’t use both in one workspace.</p>
-          )}
-          {layout.capped && <p className="tape-warn">There are only {DOMINO_COUNT} distinct dominoes, so the rest of the page is left empty.</p>}
-        </section>
       </div>
     </div>
   )

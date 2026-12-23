@@ -225,12 +225,14 @@ export function ShortcutsDialog() {
     ['Scroll', mouseNav === 'pan' ? 'Pan (middle drag zooms)' : 'Zoom'],
     ['Pinch / ⌘ scroll', 'Zoom'],
     ['P', 'Pen tool (drag for curves, ⌥ breaks handles); switch it to Pencil for freehand strokes'],
-    ['Enter / Backspace / Esc', 'Finish / remove last point / cancel while drawing'],
+    ['Enter or Esc / Backspace', 'Finish / remove last point while drawing'],
     ['Double-click a pen path', 'Edit its points (click a segment to add one, ⌥ click to toggle smooth)'],
     ['1 / 2 / 3', 'Design / Plan / Review'],
+    ['Double-click a group', 'Edit the objects inside it one by one (Esc or click away to leave) (Design)'],
     ['Alt + click', 'Select one object of a group'],
     ['Shift', 'Lock move to axis or 45° / snap angle / free scale / add to selection'],
     ['Ctrl / Alt + drag', 'Move, resize or draw without snapping'],
+    [`${mod} + rotate`, 'Snap to 5° steps (rotation handle, box handle or rotation field)'],
   ]
   return (
     <div className="modal-backdrop" onPointerDown={() => useStore.getState().openDialog(null)}>

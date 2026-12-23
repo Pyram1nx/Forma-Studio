@@ -28,6 +28,21 @@ export function WizardSteps({ step, goal, hasModel = false }: { step: 1 | 2 | 3;
   )
 }
 
+/** A saved carve without its model: it is on its way, or the file has to be added again. */
+export function ResumeModel({ name, thumb, opening }: { name: string; thumb: string | null; opening: boolean }) {
+  return (
+    <>
+      {thumb && <img className="c3d-resume__thumb" src={thumb} alt="" />}
+      <h2 className="c3d-wizard__title">{opening ? `Opening ${name}…` : `Add ${name} to carry on`}</h2>
+      {!opening && (
+        <p className="ss-muted c3d-wizard__lead">
+          Your sizes, bits, sides and bridges are saved. The model was too large to save with them, so add the file again and the cut paths come back as you left them.
+        </p>
+      )}
+    </>
+  )
+}
+
 /** Step 1: the two ways into a carve. */
 export function GoalPicker({ onPick, current, hasModel }: { onPick: (g: CarveGoal) => void; current: CarveGoal | null; hasModel: boolean }) {
   return (

@@ -4,6 +4,39 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Everything saves to your account**: Systainers, joints, 3D carves, traces, tape presets and custom bits now
+  sync next to your studio designs. Bits added on two devices are merged, so neither device loses any.
+- **Cloud icon**: signed in, a small cloud beside the logo shows how saving stands: arrows turn while it saves, then
+  a check mark. It replaces the orange dot, and the Forma menu has it in words under Download Design File. Changes
+  save 3 seconds after you stop, and at least every 20 seconds while you keep working.
+- **3D carves are kept**: sizes, bits, sides, bridges and a picture of the part are saved as you work, under
+  **3D carves** in your account. Light models are saved too; for a heavy one, add the file again and carry on.
+- **Tape generator, redone**: a simpler page with the sheet up front, a pager for further sheets with no repeated
+  dominoes, and **presets** to keep the setups you print often.
+- **Your Systainers and joints** are listed on their own pages, to open or delete.
+
+- **3D Carve cut paths**: extra stock under the model is cleared from the Bottom face, walls come out to size below
+  the finer bit's reach, floors and ledges at any height are cut flat, and no bridge is cut deeper than the bit reaches.
+  Side depths are right on layered jobs, and manual depth passes on side faces start at the stock face. Finer and
+  V-bits no longer re-cut cleared areas. The bridge release comes last of all, and Add to Design includes it.
+
+- **Systainer Insert undo / redo**: round buttons under the Forma logo as in the studio, each on a see-through circle so it stands out from the view.
+- **Systainer button**: the Systainer Insert's size and foam thickness card now opens from a Systainer button in the left toolbar. Trace left the toolbar; it is still in Add Gear.
+- **Systainer Insert on phones**: the tools sit in a named row along the bottom, settings cards open
+  only when you ask for them, the top controls fit in two rows and the case fits the screen.
+
+- **Done button for Pen and Pencil on phones**: a blue checkmark beside the Pen / Pencil switch puts the
+  tool away. An open Pen path with two or more points is kept.
+
+- **New icons**: the general buttons, the Design, Plan and Review tabs and ShapeShifter have our own icons,
+  drawn as one set.
+
+- **Rotate on the canvas**: drag the dot above a selection to rotate it about its anchor, with the
+  angle shown beside it. The square on the opposite edge turns only the selection box around the
+  shape, so its sizes and resize handles can follow any edge. Hold **Ctrl** (or **⌘**) to snap to 5°
+  steps, there and when dragging the units of the **Rotation** field. The box now turns with a rotated shape,
+  so a rotated rectangle keeps its width, height and radius when resized.
+
 - **Curve** modifier: make text follow a line, path, circle or any other shape. Pick the curve on the
   canvas, then set letter **Spacing**, **Align**, whether it sits **Above**, in the **Middle** or
   **Below** the curve, **Raise**, **Slide**, **Flip side** and **Bend letters**. The text stays linked
@@ -24,8 +57,15 @@ Each `## <version>` section becomes the release notes shown in the app's update 
   the original) and **Layered** (the original on top of the new outline, moving as one object).
   Mirror copies to any mix of Left, Right, Up and Down, and starts with no gap.
 
+- **Edit inside a group**: double-click a group to open it, then select, move, resize, restyle, align,
+  duplicate or delete its objects one by one. The rest of the design fades while it is open. Press
+  **Esc** or click away to leave. Box joints and 3D carves still act as a whole.
+
+- **Scribble** now places each stroke as its own shape, grouped together, instead of one merged shape.
+
 - **Undo with the Pen** takes back the points of the path you are drawing, one at a time. Only when
-  none are left does another Undo step back through the design, and that puts the Pen away.
+  none are left does another Undo step back through the design, and that puts the Pen away. With the
+  **Pencil**, Undo and Redo take back and restore whole strokes, and the Pencil stays out.
 
 - **Edit Points** can select several points: drag a box (from anywhere off the path) or Shift-click,
   then drag, nudge or delete them together. Only a click away, not a drag, leaves the editor.

@@ -31,7 +31,11 @@ const MAX_BODY = 4 * 1024 * 1024 // Vercel refuses request bodies over 4.5 MB.
 const MAX_ITEM = 3 * 1024 * 1024
 const MAX_ITEMS = 2000
 const PAGE = 200
-const KINDS = new Set(['design', 'setting'])
+// Item kinds and the most one item of each may hold. 3D carves are settings and a thumbnail, and
+// models only the lightweight ones the client packs (src/storage/meshCodec.ts), so the heavy
+// files stay out of the database.
+const KB = 1024
+const KINDS = { design: MAX_ITEM, setting: MAX_ITEM, systainer: MAX_ITEM, joinery: MAX_ITEM, trace: MAX_ITEM, tape: 32 * KB, carve: 256 * KB, model: 400 * KB }
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/
 const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000
 
@@ -231,7 +235,7 @@ async function deleteAccount(ctx) {
 function itemKey(url) {
   const kind = url.searchParams.get('kind') ?? ''
   const id = url.searchParams.get('id') ?? ''
-  if (!KINDS.has(kind) || !ID_RE.test(id)) throw new HttpError(400, 'Unknown item.')
+  if (!Object.hasOwn(KINDS, kind) || !ID_RE.test(id)) throw new HttpError(400, 'Unknown item.')
   return { kind, id }
 }
 
@@ -264,7 +268,7 @@ async function putItem(ctx) {
   const body = await readJson(ctx.request)
   if (typeof body.data !== 'string') throw new HttpError(400, 'Missing data.')
   const size = Buffer.byteLength(body.data, 'utf8')
-  if (size > MAX_ITEM) throw new HttpError(413, 'This design is too large to save to your account. Save it to your computer instead.')
+  if (size > KINDS[kind]) throw new HttpError(413, 'This is too large to save to your account. It stays on this device; save it to your computer to keep a copy.')
   const updatedAt = Date.parse(body.updatedAt)
   const item = {
     name: String(body.name ?? '').slice(0, 200),
@@ -276,11 +280,11 @@ async function putItem(ctx) {
   const baseRev = revParam(body.baseRev)
 
   const quotaMb = Number(ctx.env.USER_QUOTA_MB || 50)
-  const [usage, existing] = await Promise.all([ctx.db.usage(user.id), ctx.db.getItem(user.id, kind, id)])
+  const [usage, existing] = await Promise.all([ctx.db.usage(user.id), ctx.db.itemSize(user.id, kind, id)])
   const bytesAfter = usage.bytes - (existing?.size ?? 0) + size
   const itemsAfter = usage.items + (existing && !existing.deleted ? 0 : 1)
   if (bytesAfter > quotaMb * 1024 * 1024 || itemsAfter > MAX_ITEMS) {
-    throw new HttpError(507, 'Your account is full. Delete some designs, or save them to your computer.')
+    throw new HttpError(507, 'Your account is full. Delete some saved work, or save them to your computer.')
   }
 
   const out = await ctx.db.putItem(user.id, kind, id, item, baseRev)

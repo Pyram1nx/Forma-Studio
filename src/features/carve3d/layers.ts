@@ -206,7 +206,8 @@ export async function buildLayeredPlan(
     const plan = await buildMultiSidePlan(
       piece.placed,
       // The board runs from z0 up to the piece's top (the stock face sits on the model).
-      { ...st, stockThickness: piece.offsetZ + piece.placed.size.z - z0, key: `${st.key ?? ''}|L${i}` },
+      // It is as wide as the whole model, even where it holds a narrower piece of it.
+      { ...st, board: placed.bbox, stockThickness: piece.offsetZ + piece.placed.size.z - z0, key: `${st.key ?? ''}|L${i}` },
       (f) => onProgress?.((i + f) / n),
       signal,
       n === 1 ? analysis : analyzeSides(piece.placed),

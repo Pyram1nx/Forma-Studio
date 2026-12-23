@@ -1,6 +1,7 @@
 // Account home: the Joints page. The Joinery tool cuts dovetails (with a dovetail bit, or fine-pin
 // with straight bits only), Knapp joints and finger joints; the cards are the layouts it can start from. Picking one opens /joinery with that layout set
 // (features/dovetail/joineryStart.ts); Close in the tool comes back here.
+import SavedToolDesigns, { useToolDesigns } from './SavedToolDesigns'
 import { useId } from 'react'
 import type { Units } from '../model/types'
 import { openToolFromAccount } from '../features/toolRoutes'
@@ -288,6 +289,7 @@ const STEPS = [
 
 /** The account home's Joints page: the Joinery tool's layouts, each opening the tool. */
 export default function JointsPage(_props: { units?: Units } = {}) {
+  const saved = useToolDesigns('joinery')
   // A picked layout starts a new saved design (the joint open before is kept); so does New joint.
   const open = (layout: JointLayout | null) => {
     setJoineryStart(layout)
@@ -308,6 +310,9 @@ export default function JointsPage(_props: { units?: Units } = {}) {
           <Ic.IconNewFile size={16} /> New joint
         </button>
       </header>
+
+      <SavedToolDesigns tool="joinery" page="joints" heading="Your joints" designs={saved} />
+      {saved.length > 0 && <h2 className="home-saved__next">Start a new one</h2>}
 
       <ul className="home-grid home-joints-grid">
         {JOINTS.map((j) => (

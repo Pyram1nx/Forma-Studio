@@ -28,6 +28,8 @@ export interface MultiSidePanelProps {
   stockMm: number
   onStock: (v: number) => void
   marginMm: number
+  /** Stock left under the model for the bottom face to clear, mm (0 = none). */
+  extraStock: number
   onMargin: (v: number) => void
   onAllowance: (v: number) => void
   onEngraveDepth: (v: number) => void
@@ -164,18 +166,21 @@ export default function MultiSidePanel(p: MultiSidePanelProps) {
         <div className="c3d-chips" role="group" aria-label="faces to carve">
           {SIDE_ORDER.map((s) => {
             const a = p.analysis?.[s]
+            // Stock thicker than the model: the bottom face takes the extra off.
+            const extra = s === 'bottom' ? p.extraStock : 0
+            const depth = a ? (a.needed ? a.cutDepth : 0) + extra : 0
             const on = p.enabled.includes(s)
             return (
               <button
                 key={s}
                 type="button"
-                className={'c3d-chip' + (on ? ' is-on' : '') + (a && !a.needed ? ' is-empty' : '')}
+                className={'c3d-chip' + (on ? ' is-on' : '') + (a && !depth ? ' is-empty' : '')}
                 aria-pressed={on}
-                title={a && !a.needed ? 'flush with the model — nothing to carve' : a ? `carve ${p.L(a.cutDepth)} deep` : undefined}
+                title={!a ? undefined : depth ? `carve ${p.L(depth)} deep${extra ? ` (${p.L(extra)} of it extra stock under the model)` : ''}` : 'flush with the model — nothing to carve'}
                 onClick={() => p.onToggleSide(s)}
               >
                 {SIDE_LABEL[s]}
-                {a?.needed ? <em>{p.L(a.cutDepth)}</em> : null}
+                {depth ? <em>{p.L(depth)}</em> : null}
               </button>
             )
           })}

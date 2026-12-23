@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Pt } from '../src/model/types'
 import { endsAtStart, smoothStroke } from '../src/geometry/freehand'
 import { flattenPen } from '../src/geometry/pen'
+import { shapesBBox } from '../src/geometry/transform'
 
 /** A wobbly sine stroke: 400 samples with deterministic jitter. */
 const wobbly = (): Pt[] =>
@@ -69,19 +70,39 @@ describe('endsAtStart', () => {
   })
 })
 
-describe('scribbleShape', () => {
-  it('makes one shape from the pad strokes, scaled to mm and centred where asked', async () => {
-    const { scribbleShape, PAD_PX_PER_MM } = await import('../src/editor/scribble')
+describe('scribbleShapes', () => {
+  it('makes a shape per pad stroke, scaled to mm, keeping their layout and centred where asked', async () => {
+    const { scribbleShapes, PAD_PX_PER_MM } = await import('../src/editor/scribble')
     const zig: Pt[] = Array.from({ length: 200 }, (_, i) => ({ x: i * 2, y: 100 + 40 * Math.sin(i / 8) }))
     const loop = circle(200, 50).map((p) => ({ x: p.x + 200, y: p.y + 100 }))
-    const s = scribbleShape([zig, loop], 50, { x: 10, y: 20 })!
-    expect(s.pen).toHaveLength(2)
-    expect(s.pen![0].closed).toBe(false)
-    expect(s.pen![1].closed).toBe(true)
-    expect(s.cut.type).toBe('online')
-    expect({ x: s.x, y: s.y }).toEqual({ x: 10, y: 20 })
-    const xs = s.contours.flatMap((c) => c.pts.map((p) => p.x))
-    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(398 / PAD_PX_PER_MM, 0)
-    expect(scribbleShape([], 50, { x: 0, y: 0 })).toBeNull()
+    const shapes = scribbleShapes([zig, loop], 50, { x: 10, y: 20 })
+    expect(shapes.map((s) => s.pen!.length)).toEqual([1, 1])
+    expect(shapes.map((s) => s.pen![0].closed)).toEqual([false, true])
+    expect(shapes[0].cut.type).toBe('online')
+    expect(shapes[1].cut.type).not.toBe('online')
+    const b = shapesBBox(shapes)
+    expect((b.minX + b.maxX) / 2).toBeCloseTo(10)
+    expect((b.minY + b.maxY) / 2).toBeCloseTo(20)
+    expect(b.maxX - b.minX).toBeCloseTo(398 / PAD_PX_PER_MM, 0)
+    // The loop was drawn 200 px along a zigzag centred on 199 px.
+    expect((shapes[1].x - shapes[0].x) * PAD_PX_PER_MM).toBeCloseTo(1, -1)
+    expect(scribbleShapes([], 50, { x: 0, y: 0 })).toEqual([])
+  })
+
+  it('places several strokes as one selected group, a single stroke on its own', async () => {
+    const { placeScribble, scribbleShapes } = await import('../src/editor/scribble')
+    const { newDoc, useStore } = await import('../src/state/store')
+    const st = () => useStore.getState()
+    const line = (y: number): Pt[] => Array.from({ length: 50 }, (_, i) => ({ x: i * 4, y }))
+    st().setDoc(newDoc('t'))
+    placeScribble(scribbleShapes([line(0), line(50)], 50, { x: 0, y: 0 }))
+    expect(st().doc.groups).toMatchObject([{ name: 'Scribble', source: 'user' }])
+    expect(st().doc.shapes.map((s) => s.groupId)).toEqual([st().doc.groups[0].id, st().doc.groups[0].id])
+    expect(st().selection).toHaveLength(2)
+    st().undo()
+    expect(st().doc.shapes).toHaveLength(0)
+    placeScribble(scribbleShapes([line(0)], 50, { x: 0, y: 0 }))
+    expect(st().doc.groups).toHaveLength(0)
+    expect(st().doc.shapes[0].groupId).toBeUndefined()
   })
 })

@@ -3,6 +3,7 @@
 // for later. Using a trace happens in a feature (Trace in the studio or Systainer Insert).
 import { lazy, Suspense, useState, type JSX } from 'react'
 import type { Units } from '../model/types'
+import { savedWhere } from './SavedToolDesigns'
 import * as Ic from '../ui/icons'
 import { TraceLibraryGrid } from '../features/paper/TraceLibrary'
 import { useTraces } from '../features/paper/traceStore'
@@ -23,7 +24,7 @@ export default function TracesPage({ units }: { units: Units }): JSX.Element {
         <div>
           <h1>Traces</h1>
           <p className="ss-muted">
-            {count ? `${count} ${count === 1 ? 'trace' : 'traces'} saved in this browser. ` : 'Saved in this browser. '}
+            {count ? `${count} ${count === 1 ? 'trace' : 'traces'} saved ${savedWhere()}. ` : `Saved ${savedWhere()}. `}
             Open Trace in the studio or a Systainer insert to use one.
           </p>
         </div>

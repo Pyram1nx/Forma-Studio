@@ -9,18 +9,24 @@ Vercel Marketplace. No secret is ever in this repository.
 
 Everything is local-first. The app never waits for the network to save.
 
-- **No account**: designs are saved in the browser's IndexedDB, and presets, the bit kit,
-  units and the Systainer layout in localStorage. They survive closing the tab and the
+- **No account**: designs, Systainers, joints, 3D carves, traces and tape presets are saved in
+  the browser's IndexedDB, and presets, the bit kit, units and the last tape setup in localStorage. They survive closing the tab and the
   browser. On the first save the app asks the browser to keep its storage persistently.
 - **Storage spaces**: each browser keeps one space for "no account" (`local`) and one per
   account (`u:<account id>`). Signing in switches the page to the account's space. Designs
   made without an account stay in `local`, untouched and out of sight, and show again after
   signing out. Several accounts on one device never mix.
 - **Sync**: in an account space, a background engine (`src/storage/sync.ts`) pushes local
-  changes and pulls other devices' changes: on start, after edits, on focus, when back
-  online, and every minute. Each item carries a server revision. When a design changed on
+  changes and pulls other devices' changes: on start, on focus, when back online, every 10
+  minutes, and after edits: 3 seconds after the last one, at least every 20 seconds while they
+  keep coming. (An idle tab asks rarely, so the free database can sleep.) Each item carries a server revision. When a design changed on
   two devices, nothing is lost: the other device's version is kept as
-  "<name> (from another device)". Settings: the device in use wins.
+  "<name> (from another device)". Settings: the device in use wins,
+  except the bit kit, where both devices' changes are merged.
+- **3D models**: a carve always saves its settings and a small picture (256 KB at most). Its
+  model goes to the account only when it packs into 300 KB (`src/storage/meshCodec.ts`), as do
+  models uploaded to a Systainer. Larger ones stay on the device they were added on (up to
+  40 MB); elsewhere the app asks for the file again and keeps the settings.
 - **Moving designs into an account**: when signed in, the Designs page and the account page
   offer "Copy to account" for designs made without an account. The originals stay.
 - **Signing out**: pending changes are pushed first. If they cannot be (offline), the person
@@ -110,7 +116,8 @@ saved on their device, so nothing is lost.
 ## Limits worth knowing
 
 - Neon's free plan has a storage cap (1 GB per project when this was written); the default
-  quota of 50 MB per account and 3 MB per design keeps usage well inside it for small
+  quota of 50 MB per account and the size caps per kind of item (`KINDS` in `server/app.js`: 3 MB
+  per design, 400 KB per packed model) keep usage well inside it for small
   numbers of users. Check the current limits on neon.tech.
 - Vercel's free Hobby plan is for non-commercial use. A commercial site needs Pro.
 - Safari may clear website storage after weeks without a visit. People who rely on Safari

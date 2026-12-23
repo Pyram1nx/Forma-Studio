@@ -23,6 +23,9 @@ import { onOpenDesignRequest } from './desktop/windows'
 import { isDesktop } from './desktop/runtime'
 import { autosave, createAutosaver, loadLast, loadRecent, nextUntitledName, serialize } from './io/projectFile'
 import { onRemoteDesignChange, persistPendingNow, saveDesign } from './storage/designStore'
+import { isAccountSpace } from './storage/space'
+import { useSync } from './storage/sync'
+import { getSession } from './account/api'
 import { uid } from './model/ids'
 import { exportSvg, openFromComputer, openRecent, saveToComputer } from './editor/fileActions'
 import { nudgeSelection } from './editor/ops'
@@ -94,6 +97,7 @@ function useKeyboard() {
         } else if (inField) return
         else if (st.tool !== 'select') st.setTool('select')
         else if (st.penEditId) st.setPenEdit(null)
+        else if (st.enteredGroup) st.selectGroup(st.enteredGroup)
         else if (st.selection.length) st.select([])
         else return
         e.preventDefault()
@@ -129,7 +133,7 @@ function useKeyboard() {
           if (st.mode === 'design' && st.tool === 'select') st.toggleReferenceSelected()
         } else if (k === 'a') {
           e.preventDefault()
-          st.select(st.doc.shapes.filter((s) => !s.hidden && !s.locked).map((s) => s.id))
+          st.select(st.doc.shapes.filter((s) => !s.hidden && !s.locked && (!st.enteredGroup || s.groupId === st.enteredGroup)).map((s) => s.id))
         } else if (k === '=' || k === '+') {
           e.preventDefault()
           st.zoomIn()
@@ -220,7 +224,9 @@ function useAutosave() {
       autosave(useStore.getState().doc)
       // Any unsaved change prompts, whether or not a file handle exists. Going to a tool
       // page doesn't: the design is autosaved and the flag comes back with the studio.
-      if (useStore.getState().dirty && !leavingForTool()) {
+      // With an account, a design that has reached the cloud is safe to leave.
+      const inCloud = isAccountSpace() && !useSync.getState().pending && !getSession()?.needsSignIn
+      if (useStore.getState().dirty && !inCloud && !leavingForTool()) {
         e.preventDefault()
         e.returnValue = ''
       }

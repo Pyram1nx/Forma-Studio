@@ -9,7 +9,7 @@ import { offsetContours } from '../../geometry/offset'
 import { pointInContours } from '../../geometry/transform'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../../storage/space'
 import { importSVGFile } from '../../io/svgImport'
-import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconGlide, IconImportFile, IconMouse, IconRedo, IconReviewMode, IconShapes, IconSpeed, IconSwapDir, IconTrace, IconTrackpad, IconUnits, IconUndo, IconZoomPointer } from '../../ui/icons'
+import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconGlide, IconImportFile, IconMouse, IconPlanMode, IconRedo, IconReviewMode, IconShapes, IconSpeed, IconSwapDir, IconSystainer, IconTrackpad, IconUnits, IconUndo, IconZoomPointer } from '../../ui/icons'
 import { usePrefs, type SysNav } from '../../state/prefs'
 import { NumField } from '../../editor/Panels'
 import { inScrubContinuation } from '../../ui/scrub'
@@ -28,7 +28,9 @@ import { registerTraced, TRACE_TILE, tracedFromResult, type TracedShape } from '
 import { registerSvg, SVG_TILE, svgItemsFromImport, type SvgShape } from './svgItems'
 import type { TraceResult } from '../paper/TraceMode'
 import { hasModelMesh, isUploaded, MODEL_ACCEPT, readUploadedModel, registerModel, UPLOAD_TILE, type UploadedModel } from './uploaded'
-import { getModels, pruneModels, putModel } from './modelStore'
+import { getModels, pruneModels, putModel } from '../../storage/modelStore'
+import { subscribeDesigns } from '../../storage/designStore'
+import { onceSettled, syncSettled } from '../../storage/sync'
 import { listToolDesigns } from '../toolDesigns'
 import { useDarkFade } from '../../state/theme'
 import { artBytes, artFor, cleanLook, MAX_ART_BYTES, LID_FIELDS, LOOK_PARTS, partColor, withArt, withColor, type LidPlace, type LookPart, type SysLook } from './look'
@@ -72,16 +74,7 @@ const rung = (i: number) => ({ '--i': i }) as CSSProperties
 type Step = 'design' | 'plan' | 'review'
 const STEPS: { id: Step; label: string; icon: ReactNode }[] = [
   { id: 'design', label: 'Design', icon: <IconDesignMode /> },
-  {
-    id: 'plan',
-    label: 'Plan',
-    // Studio's Plan tab mark (editor/Chrome.tsx): a dashed cut path.
-    icon: (
-      <svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} strokeDasharray="2 3" strokeLinecap="round" aria-hidden>
-        <circle cx="10" cy="10" r="9" />
-      </svg>
-    ),
-  },
+  { id: 'plan', label: 'Plan', icon: <IconPlanMode /> },
   { id: 'review', label: 'Review', icon: <IconReviewMode /> },
 ]
 
@@ -314,6 +307,10 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   const [cat, setCat] = useState<CategoryId>('origin')
   /** The gear library (Studio's Make Shape popover, opened from the rail's Add Gear) is open. */
   const [libraryOpen, setLibraryOpen] = useState(false)
+  /** Phones: the settings sheet along the bottom shows its header alone until opened. */
+  const [sheetOpen, setSheetOpen] = useState(false)
+  /** Design's Systainer card (size and foam) shows only while the rail's Systainer tool is on. */
+  const [cardOpen, setCardOpen] = useState(false)
   /** Plan: the cuts selected on the sheet, by cut key. */
   const [planSel, setPlanSel] = useState<string[]>([])
   /** Plan: every cut's tool band and path shows, not only the selection's (Studio's Cut Path Display). */
@@ -402,22 +399,33 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
     const l = layoutRef.current
     const used = new Set(l.items.map((i) => i.item))
     const wanted = (l.models ?? []).filter((m) => used.has(m.id) && !hasModelMesh(m.id))
-    void (async () => {
-      try {
-        const stored = await getModels(wanted.map((m) => m.id))
-        for (const s of stored) {
-          const m = wanted.find((w) => w.id === s.id)
-          if (m) registerModel(m, s.positions)
-        }
-        if (live && stored.length) setModelsVersion((v) => v + 1)
-        await pruneModels(new Set([...used, ...addedModels.current, ...modelsInSavedDesigns()]))
-      } catch {
-        /* no IndexedDB: uploaded models only last the session */
+    const fetchModels = async () => {
+      const missing = wanted.filter((m) => !hasModelMesh(m.id))
+      const stored = await getModels(missing.map((m) => m.id))
+      for (const s of stored) {
+        const m = missing.find((w) => w.id === s.id)
+        if (m) registerModel(m, s.positions)
       }
-      if (live) setModelsLoaded(true)
-    })()
+      if (live && stored.length) setModelsVersion((v) => v + 1)
+    }
+    let off = () => {}
+    void fetchModels()
+      .catch(() => {
+        /* uploaded models only last the session */
+      })
+      .then(() => {
+        if (!live) return
+        setModelsLoaded(true)
+        // On a new device the design can be here before its models: take them as they land.
+        if (wanted.some((m) => !hasModelMesh(m.id)) && !syncSettled()) off = subscribeDesigns(() => void fetchModels().catch(() => {}))
+      })
+    const cancel = onceSettled(
+      () => void pruneModels('model:', new Set([...used, ...addedModels.current, ...modelsInSavedDesigns()]), true).catch(() => {}),
+    )
     return () => {
       live = false
+      off()
+      cancel()
     }
   }, [])
 
@@ -805,6 +813,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   /** Switch step. Review shows the cut file, so nothing stays selected; only Design turns the gear. */
   const goStep = useCallback((s: Step) => {
     setStep(s)
+    setSheetOpen(false)
     if (s !== 'design') setSettingsOpen(false)
     if (s === 'review') {
       setSelected([])
@@ -871,6 +880,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
       else if (k === 'escape' && customizing) leaveCustomize()
       else if (k === 'escape') {
         if (has) setSelected([])
+        else if (cardOpen && design) setCardOpen(false)
         else onClose()
       } else if (k === '1' || k === '2' || k === '3') goStep(k === '1' ? 'design' : k === '2' ? 'plan' : 'review')
       // Placing the gear is Design's; Plan only sets depths.
@@ -891,7 +901,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [selected, undo, redo, duplicate, removeItems, rotateBy, flip, moveItems, onClose, tracing, step, goStep, pendingCut, planSel.length, settingsOpen, libraryOpen, artPlace, customizing])
+  }, [selected, undo, redo, duplicate, removeItems, rotateBy, flip, moveItems, onClose, tracing, step, goStep, pendingCut, planSel.length, settingsOpen, libraryOpen, artPlace, customizing, cardOpen])
 
   // Escape that Trace leaves unhandled (it backs out of its own sub-modes and intro first) closes
   // it, as the studio's Escape closes Trace there. Bubble phase, so Trace's own handling runs first.
@@ -1060,6 +1070,9 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
   // The selection bar shows the same items as the card, so it too keeps the last selection's
   // tools while it ladders out after deselecting.
   const barVisible = anySel && step === 'design'
+  /** Design with nothing picked: the dock belongs to the rail's Systainer tool. */
+  const cardTool = step === 'design' && !customizing && !anySel
+  const cardShown = cardTool && cardOpen
   /** Flip, to the pose after the one shown: one item with more than one orientation. */
   const barFlip = shown && shownDef && shownDef.poses.length > 1 ? shownDef.poses[(shown.pose + 1) % shownDef.poses.length] ?? shownDef.poses[0] : undefined
   /** The depth slider for everything shown: its value, clamped to what it can reach, and its reading. */
@@ -1114,7 +1127,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
         <div className="ss-dialog__main sys-main">
           {/* The viewport: the 3D/2D stage (or the SVG preview), its overlay, and Studio's left rail
               with the gear library it opens. */}
-          <div className={'sys-view' + (step === 'plan' ? ' theme--plan is-plan' : '') + (barVisible ? ' has-bar' : '') + (customizing && step === 'design' ? ' is-customizing' : '')}>
+          <div className={'sys-view' + (step === 'plan' ? ' theme--plan is-plan' : '') + (barVisible ? ' has-bar' : '') + (step === 'design' ? ' is-design' : '') + (customizing && step === 'design' ? ' is-customizing' : '')}>
           <input
             ref={fileRef}
             type="file"
@@ -1189,8 +1202,8 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 <HoverButton label="Depth" labelSide="top" className="ui-round ui-round--dark" active={depthOn} pressed={depthOn} title={depthOn ? 'Hide the depth slider' : 'Show the depth slider'} onClick={() => setDepthOn(!depthOn)}>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M4 5h16" />
-                    <path d="12 5v14" />
-                    <path d="7.5 14.5 12 19l4.5-4.5" />
+                    <path d="M12 5v14" />
+                    <path d="M7.5 14.5 12 19l4.5-4.5" />
                   </svg>
                 </HoverButton>
                 {barDepth && (
@@ -1251,14 +1264,6 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 {lidOpen ? 'Close lid' : 'Open lid'}
               </button>
             )}
-            <div className="sys-undo">
-              <button type="button" className="sys-tb-btn" aria-label="Undo" title="Undo (⌘Z)" disabled={!hist.past} onClick={undo}>
-                <IconUndo size={18} />
-              </button>
-              <button type="button" className="sys-tb-btn" aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!hist.future} onClick={redo}>
-                <IconRedo size={18} />
-              </button>
-            </div>
             {customizing && step === 'design' && (
               <div className="sys-custom-bar">
                 <span className="sys-custom-bar__title">Customize</span>
@@ -1291,17 +1296,17 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
               )}
             </span>
             {view === '3d' && step === 'design' && !customizing && (
-              <button type="button" className="ss-btn sys-xray" aria-pressed={xray} onClick={() => setXray((x) => !x)} title="Ghost the walls: see the pockets from the side, and the gear through the shut lid">
+              <button type="button" className="ss-btn sys-xray" aria-label="X-ray" aria-pressed={xray} onClick={() => setXray((x) => !x)} title="Ghost the walls: see the pockets from the side, and the gear through the shut lid">
                 <IconEye size={16} />
-                X-ray
+                <span className="sys-btn-text">X-ray</span>
               </button>
             )}
             {/* The gear toggle and the steps hold the top right together, wrapping as one when the view is narrow. */}
             <div className="sys-overlay__end">
             {step === 'design' && !customizing && (
-              <button type="button" className="ss-btn sys-gear" aria-pressed={!showItems} onClick={() => setShowItems((s) => !s)} title="Hide the gear to see the cutouts alone">
+              <button type="button" className="ss-btn sys-gear" aria-label={showItems ? 'Hide gear' : 'Show gear'} aria-pressed={!showItems} onClick={() => setShowItems((s) => !s)} title="Hide the gear to see the cutouts alone">
                 <IconShapes size={16} />
-                {showItems ? 'Hide gear' : 'Show gear'}
+                <span className="sys-btn-text">{showItems ? 'Hide gear' : 'Show gear'}</span>
               </button>
             )}
             {/* Studio's mode switcher (editor/Chrome.tsx), same look: 1, 2, 3 switch too. The
@@ -1419,6 +1424,23 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
               While gear is selected it ladders off to the left, as Studio's does. A click takes its
               focus back off the tool: left there, the next key pressed (⇧ + scroll to pan, ⌘Z) turns
               it into a keyboard focus, which names the tool again (systainer.css, Left rail). */}
+          {/* Undo / redo as the studio draws them (editor/Chrome.tsx TopLeft): round, stacked under the
+              logo. Undo shows once there is something to undo, Redo once there is something to redo. */}
+          <div
+            className="undo-redo"
+            onClick={(e) => {
+              if (e.detail > 0) (e.target as HTMLElement).closest('button')?.blur()
+            }}
+          >
+            <HoverButton label="Undo" className={'ui-round' + (hist.past ? '' : ' is-empty')} onClick={undo}>
+              <IconUndo />
+            </HoverButton>
+            {!!hist.future && (
+              <HoverButton label="Redo" className="ui-round" onClick={redo}>
+                <IconRedo />
+              </HoverButton>
+            )}
+          </div>
           {step === 'design' && customizing && <PresetLibrary current={curPreset} onPick={(p) => void pickPreset(p)} />}
           {step === 'design' && !customizing && (
             <nav
@@ -1431,11 +1453,11 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 if (e.detail > 0) (e.target as HTMLElement).closest('button')?.blur()
               }}
             >
-              <HoverButton style={rung(0)} label="Add Gear" className="rail-btn" active={libraryOpen} onClick={() => setLibraryOpen((o) => !o)}>
+              <HoverButton style={rung(0)} label="Add Gear" className="rail-btn" active={libraryOpen} onClick={() => (setCardOpen(false), setLibraryOpen((o) => !o))}>
                 <IconShapes />
               </HoverButton>
-              <HoverButton style={rung(1)} label="Trace" className="rail-btn" onClick={() => (setLibraryOpen(false), openTrace(null))}>
-                <IconTrace />
+              <HoverButton style={rung(1)} label="Systainer" className="rail-btn" active={cardOpen} onClick={() => (setLibraryOpen(false), setCardOpen((o) => !o))}>
+                <IconSystainer />
               </HoverButton>
               <HoverButton style={rung(2)} label="Import SVG" className="rail-btn" onClick={() => (setLibraryOpen(false), openUpload(null, 'svg'))}>
                 <IconImportFile />
@@ -1457,15 +1479,21 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
           {layout.items.length === 0 && step === 'design' && !libraryOpen && !customizing && (
             <div className="sys-empty">
               <strong>Add gear to the Systainer</strong>
-              <span>Open Add Gear on the left and drag gear in. Flip it with the toolbar, turn it with the blue ring; the pockets follow.</span>
-              <span>Got something that isn’t listed? Trace a drawing of it, import an SVG, or bring in your own 3D model (or drop an STL, OBJ, GLB, GLTF or SVG file anywhere).</span>
+              <span>Open Add Gear and drag gear in. Flip it with the toolbar, turn it with the blue ring; the pockets follow.</span>
+              <span className="sys-empty__more">Got something that isn’t listed? Trace a drawing of it, import an SVG, or bring in your own 3D model (or drop an STL, OBJ, GLB, GLTF or SVG file anywhere).</span>
             </div>
           )}
 
           {/* Settings cards, as Studio's floating shape panel: one per step (Design: the Systainer and
               insert; Plan: how it is cut; Review: the checks and Add to design). Selecting an item
               slides that item's card in from the right, over it. */}
-          <div className="sys-panel-dock" onPointerDown={(e) => e.stopPropagation()}>
+          <div className={'sys-panel-dock' + (cardShown ? ' is-card' : '') + (sheetOpen && !cardTool ? ' is-expanded' : '') + (cardTool && !cardShown ? ' is-idle' : '')} onPointerDown={(e) => e.stopPropagation()}>
+              {/* The Systainer card opens whole from the rail; the chevron is for the other sheets. */}
+              {!(step === 'design' && customizing) && !cardTool && (
+                <button type="button" className="sys-sheet-toggle" aria-label={sheetOpen ? 'Hide the settings' : 'Show the settings'} aria-expanded={sheetOpen} onClick={() => setSheetOpen((o) => !o)}>
+                  <IconChevronDown size={18} />
+                </button>
+              )}
               {step === 'design' && customizing && (
                 <div className="ss-panel sys-panel sys-look" aria-label="Customize">
                   <div className="sys-panel__row sys-look__header">
@@ -1516,7 +1544,7 @@ export default function SystainerDialog({ units, onUnitsChange, onClose, onImpor
                 </div>
               )}
               {step === 'design' && !customizing && (
-                <div className="ss-panel sys-panel" aria-label="Insert settings" inert={anySel}>
+                <div className="ss-panel sys-panel" aria-label="Insert settings" inert={!cardShown}>
                   <div className="ss-panel__header">systainer</div>
                   <Field label="size">
                     <select

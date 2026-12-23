@@ -1,3 +1,4 @@
+import { isAccountSpace } from '../storage/space'
 import { newDoc, selectedShapes, useStore, type ReplaceAction } from '../state/store'
 import { autosave, downloadBlob, loadRecent, nextUntitledName, openDocFromComputer, saveDoc, supportsFileSystemAccess } from '../io/projectFile'
 import { exportSVG } from '../io/svgExport'
@@ -12,8 +13,11 @@ const isAbort = (e: unknown) => (e as Error)?.name === 'AbortError'
  * runs at once when the design has no unsaved changes, otherwise once the user goes ahead from
  * the Unsaved progress warning (UnsavedWarning): inside that click, as it may open a file picker.
  */
-export function replacingDesign(doing: ReplaceAction, replace: () => void) {
-  if (useStore.getState().dirty) useStore.getState().askUnsaved(doing, replace)
+export function replacingDesign(doing: ReplaceAction, replace: () => void, opts: { keepsThis?: boolean } = {}) {
+  // With an account the design left behind is autosaved to it, and reopens from Recents. A file
+  // from the computer still asks: it can be an older version of this very design.
+  if (opts.keepsThis && isAccountSpace()) replace()
+  else if (useStore.getState().dirty) useStore.getState().askUnsaved(doing, replace)
   else replace()
 }
 
@@ -55,7 +59,7 @@ export function openRecent(id: string) {
     }
     st.setDoc(doc, null)
     st.showToast(`Opened ${doc.name}`)
-  })
+  }, { keepsThis: true })
 }
 
 export function exportSvg(selectionOnly = false) {
@@ -70,7 +74,7 @@ export function exportSvg(selectionOnly = false) {
 }
 
 export function newDesign() {
-  replacingDesign('start a new design', () => useStore.getState().setDoc(newDoc(nextUntitledName())))
+  replacingDesign('start a new design', () => useStore.getState().setDoc(newDoc(nextUntitledName())), { keepsThis: true })
 }
 
 export function duplicateDesign() {
@@ -81,7 +85,7 @@ export function duplicateDesign() {
     // The copy only exists in memory/autosave until it's saved.
     useStore.setState({ dirty: true })
     st.showToast('Duplicated design')
-  })
+  }, { keepsThis: true })
 }
 
 export const saveLabel = () => (supportsFileSystemAccess() ? 'Save to Computer' : 'Download Design File')

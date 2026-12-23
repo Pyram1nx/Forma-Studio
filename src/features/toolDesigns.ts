@@ -2,16 +2,17 @@
 // designs, like the studio's, and opens on the last one used. A design's `data` is the tool's
 // own JSON (the Systainer layout, the Joinery drafts); this module never looks inside it.
 //
-// The list is kept per storage space (no account, or each account) in localStorage, on this
-// device. It is not an account-synced setting: settings sync as one blob where "this device
-// wins", which would drop a design made on another device.
+// Each design is an item in the shared store (storage/designStore.ts), like a studio design: kept
+// in this browser per storage space, and in the account when signed in.
 //
 // A design saved to the computer is a .forma file like a studio design, with `tool` set, so
 // each page can tell the other's files apart (see parseToolFile and projectFile.parseDoc).
 import { uid } from '../model/ids'
+import { deleteItem, listItems, saveItem } from '../storage/designStore'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../storage/space'
+import { toolDesignOf, toolItem } from './toolItem'
 
-export type DesignTool = 'systainer' | 'joinery'
+export type DesignTool = 'systainer' | 'joinery' | 'carve'
 
 export interface ToolDesign {
   id: string
@@ -22,11 +23,10 @@ export interface ToolDesign {
   data: string | null
 }
 
-export const TOOL_DESIGN_LABEL: Record<DesignTool, string> = { systainer: 'Systainer Insert', joinery: 'Joinery' }
-/** Base of the default names: Systainer-1, Joint-1. */
-const NAME_BASE: Record<DesignTool, string> = { systainer: 'Systainer', joinery: 'Joint' }
+export const TOOL_DESIGN_LABEL: Record<DesignTool, string> = { systainer: 'Systainer Insert', joinery: 'Joinery', carve: '3D Carve' }
+/** Base of the default names: Systainer-1, Joint-1, Carve-1. */
+const NAME_BASE: Record<DesignTool, string> = { systainer: 'Systainer', joinery: 'Joint', carve: 'Carve' }
 
-const listKey = (tool: DesignTool) => `formastudio:${tool}-designs`
 /** The design this device opens the tool on (not shared between devices). */
 const currentKey = (tool: DesignTool) => `formastudio:${tool}-design-current`
 /** Set by an account home page's New button: the next tool page starts a new design. */
@@ -34,46 +34,21 @@ const NEW_KEY = 'formastudio:tool-design-new'
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
-function valid(d: unknown): d is ToolDesign {
-  return (
-    isObj(d) &&
-    typeof d.id === 'string' &&
-    !!d.id &&
-    typeof d.name === 'string' &&
-    typeof d.createdAt === 'string' &&
-    typeof d.updatedAt === 'string' &&
-    (d.data === null || typeof d.data === 'string')
-  )
-}
-
 /** Every saved design of the tool, newest first. */
-export function listToolDesigns(tool: DesignTool): ToolDesign[] {
-  try {
-    const raw = JSON.parse(readScoped(listKey(tool)) ?? '[]') as unknown
-    return (Array.isArray(raw) ? raw.filter(valid) : []).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-  } catch {
-    return []
-  }
-}
+export const listToolDesigns = (tool: DesignTool): ToolDesign[] => listItems(tool).map(toolDesignOf).filter((d) => d !== null)
 
 export const getToolDesign = (tool: DesignTool, id: string) => listToolDesigns(tool).find((d) => d.id === id) ?? null
 
-/** Returns false when storage refused it (full or blocked). */
-function writeList(tool: DesignTool, list: ToolDesign[]): boolean {
-  return writeScoped(listKey(tool), JSON.stringify(list))
-}
-
-/** Add the design, or replace the saved one with its id. Returns false when storage refused it. */
-export function putToolDesign(tool: DesignTool, design: ToolDesign): boolean {
-  const list = listToolDesigns(tool).filter((d) => d.id !== design.id)
-  return writeList(tool, [design, ...list])
+/**
+ * Add the design, or replace the saved one with its id. A `draft` (a new design nothing has been
+ * done to yet) is kept on this device but not sent to the account.
+ */
+export function putToolDesign(tool: DesignTool, design: ToolDesign, opts: { draft?: boolean } = {}) {
+  void saveItem(tool, toolItem(design), opts)
 }
 
 export function removeToolDesign(tool: DesignTool, id: string) {
-  writeList(
-    tool,
-    listToolDesigns(tool).filter((d) => d.id !== id),
-  )
+  void deleteItem(tool, id)
 }
 
 export function currentToolDesignId(tool: DesignTool): string | null {
@@ -91,6 +66,9 @@ export function nextToolDesignName(tool: DesignTool): string {
   while (names.has(`${NAME_BASE[tool]}-${i}`)) i++
   return `${NAME_BASE[tool]}-${i}`
 }
+
+/** Whether a name is one nextToolDesignName gave, not one the user chose. */
+export const isDefaultToolName = (tool: DesignTool, name: string) => new RegExp(`^${NAME_BASE[tool]}-\\d+$`).test(name)
 
 /** A new, unsaved design (put it to keep it). */
 export function newToolDesign(tool: DesignTool, data: string | null = null, name = nextToolDesignName(tool)): ToolDesign {
@@ -133,7 +111,7 @@ export function openingToolDesign(tool: DesignTool, opts: { fresh?: boolean; leg
   }
   if (!design) {
     design = newToolDesign(tool, !opts.fresh && !list.length ? (opts.legacy?.() ?? null) : null)
-    putToolDesign(tool, design)
+    putToolDesign(tool, design, { draft: design.data === null })
   }
   setCurrentToolDesign(tool, design.id)
   return design
@@ -150,19 +128,12 @@ const LEGACY_JOINERY_KEY = 'formastudio:joinery-v2'
  */
 export function legacyToolState(tool: DesignTool): string | null {
   if (tool === 'systainer') return readScoped(SYNCED_SETTINGS.systainer)
+  if (tool === 'carve') return null
   try {
     return localStorage.getItem(LEGACY_JOINERY_KEY)
   } catch {
     return null
   }
-}
-
-/**
- * The open Systainer design is still written to the account-synced layout as well: the account
- * home's Systainers page shows it ("Your insert … opens where you left off").
- */
-export function mirrorLegacyToolState(tool: DesignTool, data: string) {
-  if (tool === 'systainer' && readScoped(SYNCED_SETTINGS.systainer) !== data) writeScoped(SYNCED_SETTINGS.systainer, data)
 }
 
 // ---------- Files ----------
@@ -182,7 +153,7 @@ export function serializeToolFile(tool: DesignTool, d: ToolDesign): string {
 
 /** The tools whose files projectFile.parseDoc should turn away, with where to open them. */
 export function toolOfFile(d: unknown): DesignTool | null {
-  return isObj(d) && (d.tool === 'systainer' || d.tool === 'joinery') ? d.tool : null
+  return isObj(d) && (d.tool === 'systainer' || d.tool === 'joinery' || d.tool === 'carve') ? d.tool : null
 }
 
 /** Read a .forma file for this tool. Throws a message to show when it is not one. */

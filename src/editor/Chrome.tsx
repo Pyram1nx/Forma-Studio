@@ -1,3 +1,5 @@
+import CloudStatus from '../account/CloudStatus'
+import { isAccountSpace } from '../storage/space'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { groupAction, selectionHasReference, useStore } from '../state/store'
 import * as Ic from '../ui/icons'
@@ -60,9 +62,11 @@ export function TopLeft() {
         ) : (
           <button className="app-launcher__name" onClick={() => setEditing(true)} title="Rename" aria-label={`Rename design, currently ${name}`}>
             <span className="app-launcher__text">{name}</span>
-            {dirty && <span className="app-launcher__dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes" />}
+            {/* With an account the cloud beside the name says it; without one, the dot: not saved to the computer. */}
+            {dirty && !isAccountSpace() && <span className="app-launcher__dirty" role="img" aria-label="Unsaved changes" title="Not saved to your computer" />}
           </button>
         )}
+        <CloudStatus />
       </div>
       <div className="undo-redo">
         <HoverButton label="Undo" onClick={() => useStore.getState().undo()} className={'ui-round' + (canUndo ? '' : ' is-empty')}>
@@ -186,7 +190,7 @@ const IconWrench = () => (
 // ---------- Mode switcher + settings popover ----------
 const MODES: { id: Mode; label: string; icon: ReactNode }[] = [
   { id: 'design', label: 'Design', icon: <Ic.IconDesignMode /> },
-  { id: 'plan', label: 'Plan', icon: <svg width={20} height={20} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} strokeDasharray="2 3" strokeLinecap="round" aria-hidden><circle cx="10" cy="10" r="9" /></svg> },
+  { id: 'plan', label: 'Plan', icon: <Ic.IconPlanMode /> },
   { id: 'review', label: 'Review', icon: <Ic.IconReviewMode /> },
 ]
 
@@ -501,7 +505,7 @@ export function ActionBar() {
   const hasRef = useStore((s) => selectionHasReference(s.doc, s.selection))
   const visible = mode === 'design' && selection.length > 0 && tool === 'select' && !anchorPicking && !hasRef
   // Alignment needs two things to line up: points in Edit Points, otherwise objects (a lone group is one).
-  const canAlign = useStore((s) => (s.penEditId ? pickedPoints(s).length : alignUnits(s.doc.shapes.filter((x) => s.selection.includes(x.id))).length) >= 2)
+  const canAlign = useStore((s) => (s.penEditId ? pickedPoints(s).length : alignUnits(s.doc.shapes.filter((x) => s.selection.includes(x.id)), s.enteredGroup).length) >= 2)
   const [alignSheet, setAlignSheet] = useState(false)
   const textShape = selection.length === 1 ? shapes.find((s) => s.id === selection[0]) : undefined
   // ShapeShifter applies to two or more shapes, or to a single result of an earlier merge (to re-edit it).

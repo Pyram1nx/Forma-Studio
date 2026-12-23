@@ -117,6 +117,12 @@ export function createNeonDb(url) {
       return r ? { ...toMeta(r), data: r.data } : null
     },
 
+    /** An item's size without reading its data (every autosave asks). */
+    async itemSize(userId, kind, id) {
+      const r = (await q(`SELECT size, deleted FROM forma_items WHERE user_id = $1 AND kind = $2 AND id = $3`, [userId, kind, id]))[0]
+      return r ? { size: Number(r.size), deleted: !!r.deleted } : null
+    },
+
     async usage(userId) {
       const r = (
         await q(`SELECT coalesce(sum(size), 0) AS bytes, count(*) FILTER (WHERE NOT deleted) AS items FROM forma_items WHERE user_id = $1`, [userId])
@@ -207,6 +213,10 @@ export function createMemoryDb() {
     async getItem(userId, kind, id) {
       const r = items.get(key(userId, kind, id))
       return r ? { ...meta(r), data: r.data } : null
+    },
+    async itemSize(userId, kind, id) {
+      const r = items.get(key(userId, kind, id))
+      return r ? { size: r.size, deleted: r.deleted } : null
     },
     async usage(userId) {
       let bytes = 0

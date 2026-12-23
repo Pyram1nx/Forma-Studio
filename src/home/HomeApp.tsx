@@ -3,6 +3,7 @@ import AccountPanel from '../account/AccountPanel'
 import { useSession } from '../account/useSession'
 import { accountsEnabled } from '../account/api'
 import SyncStatus from '../account/SyncStatus'
+import CloudStatus from '../account/CloudStatus'
 import { persistPendingNow, subscribeDesigns } from '../storage/designStore'
 import { copyLocalDesigns, countLocalDesignsToCopy } from '../storage/sync'
 import { autosave, listRecent, nextUntitledName, type RecentEntry } from '../io/projectFile'
@@ -15,6 +16,7 @@ import SettingsPage from './SettingsPage'
 const BitLibrary = lazy(() => import('../features/bitlibrary/BitLibrary'))
 const SystainersPage = lazy(() => import('./SystainersPage'))
 const JointsPage = lazy(() => import('./JointsPage'))
+const CarvesPage = lazy(() => import('./CarvesPage'))
 const TracesPage = lazy(() => import('./TracesPage'))
 const TapeGenerator = lazy(() => import('../features/tape/TapeGenerator'))
 import { openDesignInStudio } from '../desktop/windows'
@@ -24,7 +26,7 @@ import UpdatePrompt, { UpdateButton } from '../desktop/UpdatePrompt'
 import { onPrepareRestart } from '../desktop/updater'
 import '../styles/home.css'
 
-export type Page = 'designs' | 'systainers' | 'joints' | 'tape' | 'traces' | 'bits' | 'settings' | 'account'
+export type Page = 'designs' | 'systainers' | 'joints' | 'carves' | 'tape' | 'traces' | 'bits' | 'settings' | 'account'
 
 interface NavItem {
   page: Page
@@ -42,6 +44,7 @@ const NAV: { label: string; items: NavItem[] }[] = [
       { page: 'designs', label: 'Studio designs', short: 'Designs', icon: <Ic.IconFolderOpen size={18} /> },
       { page: 'systainers', label: 'Systainers', icon: <Ic.IconSystainer size={18} /> },
       { page: 'joints', label: 'Joints', icon: <Ic.IconDovetail size={18} /> },
+      { page: 'carves', label: '3D carves', short: 'Carves', icon: <Ic.IconCarve size={18} /> },
       { page: 'tape', label: 'Tape generator', short: 'Tape', icon: <Ic.IconTape size={18} /> },
     ],
   },
@@ -168,6 +171,7 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
             </div>
           ))}
         </nav>
+        <CloudStatus showLabel className="home__cloud" />
         <UpdateButton className="update-button--side" />
         <button className="home__account-chip" onClick={() => setPage('account')}>
           <span className="home__avatar" aria-hidden="true">
@@ -203,7 +207,7 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
             {session && toCopy > 0 && (
               <div className="home__notice">
                 <span>
-                  {toCopy} {toCopy === 1 ? 'design' : 'designs'} on this device {toCopy === 1 ? 'was' : 'were'} made without an account.
+                  {toCopy} saved {toCopy === 1 ? 'item' : 'items'} on this device {toCopy === 1 ? 'was' : 'were'} made without an account.
                 </span>
                 <button className="ss-btn ss-btn--sm" onClick={copyToAccount}>
                   Copy to account
@@ -230,9 +234,9 @@ export default function HomeApp({ initialPage = 'designs' }: { initialPage?: Pag
               </div>
             )}
           </>
-        ) : page === 'systainers' || page === 'joints' || page === 'tape' ? (
+        ) : page === 'systainers' || page === 'joints' || page === 'carves' || page === 'tape' ? (
           <Suspense fallback={<LoadingDomino />}>
-            {page === 'systainers' ? <SystainersPage units={units} /> : page === 'joints' ? <JointsPage units={units} /> : <TapeGenerator units={units} />}
+            {page === 'systainers' ? <SystainersPage units={units} /> : page === 'joints' ? <JointsPage units={units} /> : page === 'carves' ? <CarvesPage /> : <TapeGenerator units={units} />}
           </Suspense>
         ) : page === 'traces' ? (
           <Suspense fallback={<LoadingDomino />}>

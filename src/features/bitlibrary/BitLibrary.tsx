@@ -6,6 +6,7 @@
 // Layout: a calm photo grid (name + diameter only, a check to mark a bit as owned); everything
 // else — specs, quantity, notes, the suggester and the add/edit form — opens in a sheet that
 // slides in from the right (from the bottom on phones).
+import CloudStatus from '../../account/CloudStatus'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { fmtLen, fmtNum } from '../../model/factory'
@@ -805,6 +806,7 @@ export default function BitLibrary({
           </p>
         </div>
         <div className="bl-head__actions">
+          <CloudStatus />
           {onUnitsChange && (
             <div className="ss-seg ss-seg--units" role="group" aria-label="Units">
               {(['mm', 'in'] as Units[]).map((u) => (

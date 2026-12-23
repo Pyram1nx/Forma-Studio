@@ -58,10 +58,67 @@
 .pen-options__modes {
   flex: none;
 }
-/* When the bar wraps, the slider takes a row of its own and the two buttons stay together. */
+/* Phones only (shown in the media query below). */
+.pen-options__done {
+  display: none;
+  /* Out of the flow, so the switch stays centred: level with it, at the screen's right edge
+     (50% - 50vw reaches from the centred bar's edge to the screen's). */
+  position: absolute;
+  top: 5px;
+  right: calc(50% - 50vw + 20px);
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--blue-050);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+/* The slider comes and goes with the Pencil, and the switch must not move when it does. With room,
+   it hangs off the bar's right side, out of the flow. */
 .pen-options .smoothness {
-  flex: 1 1 260px;
-  padding: 0 10px;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 340px;
+  box-sizing: border-box;
+  padding: 0 14px 0 10px;
+  border-radius: 0 13px 13px 0;
+  background: var(--white);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  /* No shadow over the join with the bar. */
+  clip-path: inset(-20px -20px -20px 0);
+}
+.pen-options:has(.smoothness) {
+  border-radius: 13px 0 0 13px;
+}
+/* Too narrow for that: the slider takes a row under the switch. The bar is anchored at its bottom,
+   so it sits a row higher without the slider, which keeps the switch where it was. */
+@media (max-width: 1023px) {
+  .pen-options {
+    bottom: 53px;
+  }
+  .pen-options:has(.smoothness) {
+    bottom: 15px;
+    border-radius: 13px;
+  }
+  .pen-options .smoothness {
+    position: static;
+    flex: 1 1 100%;
+    width: auto;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 0;
+    box-shadow: none;
+    clip-path: none;
+  }
+  .cv-pen .cv-pen-hint {
+    transform: translateY(-38px);
+  }
 }
 
 /* ---------- Smoothness slider (shared): the Trace slider with Trace's label and value ---------- */
@@ -171,6 +228,12 @@
 @media (max-width: 700px) {
   .pen-options {
     bottom: 90px;
+  }
+  .pen-options:has(.smoothness) {
+    bottom: 52px;
+  }
+  .pen-options__done {
+    display: inline-flex;
   }
   /* The pen's one-line hint is wider than a phone and would sit under the bar. */
   .cv-pen .cv-pen-hint {

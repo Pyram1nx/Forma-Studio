@@ -25,6 +25,7 @@ export interface Db {
   deleteUser(id: string): Promise<void>
   listItems(userId: string, since: number, limit: number): Promise<ItemMeta[]>
   getItem(userId: string, kind: string, id: string): Promise<(ItemMeta & { data: string | null }) | null>
+  itemSize(userId: string, kind: string, id: string): Promise<{ size: number; deleted: boolean } | null>
   usage(userId: string): Promise<{ bytes: number; items: number }>
   putItem(
     userId: string,

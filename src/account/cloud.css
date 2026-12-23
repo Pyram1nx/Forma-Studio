@@ -1,0 +1,109 @@
+/* The cloud saving indicator (CloudStatus.tsx) and its row in the app menu. */
+.cloud-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 99px;
+  background: none;
+  color: var(--ui-text);
+  cursor: pointer;
+}
+.cloud-status:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+.cloud-status.has-label {
+  padding: 0 10px 0 6px;
+}
+.cloud-status__label {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.cloud-icon {
+  display: inline-flex;
+  animation: cloud-in 0.18s ease-out;
+}
+.cloud-icon--waiting {
+  opacity: 0.6;
+}
+.cloud-icon--saving {
+  animation: cloud-spin 1.1s linear infinite;
+}
+.cloud-icon--signin,
+.cloud-icon--error {
+  color: var(--warn-orange);
+}
+@keyframes cloud-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@keyframes cloud-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cloud-icon {
+    animation: none;
+  }
+  .cloud-icon--saving {
+    animation-duration: 4s;
+  }
+}
+
+/* Beside the logo. The logo and the design name sit 16px apart; the cloud tucks in closer. */
+.app-launcher .cloud-status {
+  margin-left: -8px;
+}
+/* A tool's view controls start after the logo: make room for the cloud too. */
+.c3d-dialog.has-launcher:has(.app-launcher .cloud-status) :is(.dt-overlay, .sys-overlay) {
+  left: 103px;
+}
+@media (max-width: 700px) {
+  /* No room beside it: the cloud becomes a badge on the logo. */
+  .app-launcher .cloud-status {
+    position: absolute;
+    left: 25px;
+    top: 25px;
+    margin: 0;
+    min-width: 0;
+    width: 20px;
+    height: 20px;
+    background: var(--white);
+    color: var(--gray-900);
+    box-shadow: 0 0 0 1px var(--gray-200);
+  }
+  .app-launcher .cloud-status .icon {
+    width: 14px;
+    height: 14px;
+  }
+  .c3d-dialog.has-launcher:has(.app-launcher .cloud-status) :is(.dt-overlay, .sys-overlay) {
+    left: 63px;
+  }
+}
+
+/* The app menu's cloud row, under Save to Computer. */
+.app-menu__item.app-menu__cloud {
+  height: auto;
+  min-height: 56px;
+  padding-block: 8px;
+}
+.app-menu__cloud .app-menu__label {
+  min-width: 0;
+}
+.app-menu__cloud-detail {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--gray-500);
+}

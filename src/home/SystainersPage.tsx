@@ -5,6 +5,7 @@
 // modules (catalog.ts, systainerModel.ts, layout.ts) all build meshes. The pictures are flat SVG
 // drawn from the outlines traced from ShaperHub inserts (hubProfiles.ts, plain data) and from the
 // sizes in catalog.ts. Keep the list below in step with ITEMS there; CategoryId is checked by type.
+import SavedToolDesigns, { useToolDesigns } from './SavedToolDesigns'
 import { useMemo, useState } from 'react'
 import { MM_PER_IN, type Pt, type Units } from '../model/types'
 import type { CategoryId } from '../features/systainer/catalog'
@@ -24,7 +25,6 @@ import {
 import { BITS, type Bit } from '../features/carve3d/bits'
 import { openToolFromAccount } from '../features/toolRoutes'
 import { requestNewToolDesign } from '../features/toolDesigns'
-import { readScoped, SYNCED_SETTINGS } from '../storage/space'
 import { defaultUnits } from '../state/store'
 import * as Ic from '../ui/icons'
 import './systainersPage.css'
@@ -501,21 +501,6 @@ function SizeElevation({ height, stretch }: { height: number; stretch: number })
   )
 }
 
-// ---------- The insert in progress ----------
-
-function savedInsert(): { size: string; items: number } | null {
-  try {
-    const raw = readScoped(SYNCED_SETTINGS.systainer)
-    if (!raw) return null
-    const l = JSON.parse(raw) as { size?: unknown; items?: unknown }
-    const spec = SYS_SIZES.find((s) => s.size === l.size)
-    if (!spec || !Array.isArray(l.items) || l.items.length === 0) return null
-    return { size: spec.name, items: l.items.length }
-  } catch {
-    return null
-  }
-}
-
 // ---------- Page ----------
 
 const open = () => openToolFromAccount('systainer', 'systainers')
@@ -529,7 +514,7 @@ const openNew = () => {
 export default function SystainersPage({ units: unitsProp }: { units?: Units } = {}) {
   const units = unitsProp ?? defaultUnits()
   const [cat, setCat] = useState<CategoryId | 'all'>('all')
-  const [saved] = useState(savedInsert)
+  const saved = useToolDesigns('systainer')
   const u = fmtFor(units)
   const sample = useMemo(() => sampleInsert(), [])
   const bits = useMemo(() => bitRow(), [])
@@ -552,16 +537,7 @@ export default function SystainersPage({ units: unitsProp }: { units?: Units } =
         </button>
       </header>
 
-      {saved && (
-        <div className="home__notice home-sys-resume">
-          <span>
-            Your insert for a {saved.size} has {saved.items} {saved.items === 1 ? 'item' : 'items'}. It opens where you left off.
-          </span>
-          <button className="ss-btn ss-btn--sm" onClick={open}>
-            Continue
-          </button>
-        </div>
-      )}
+      <SavedToolDesigns tool="systainer" page="systainers" heading="Your inserts" designs={saved} />
 
       <section className="home-sys-hero" aria-label="Systainer Insert">
         <button className="home-sys-hero__art" onClick={open} aria-label="Open Systainer Insert">

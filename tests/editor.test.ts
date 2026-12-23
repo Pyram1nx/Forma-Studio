@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useStore, newDoc } from '../src/state/store'
 import { createBasic } from '../src/editor/shapeFactory'
-import { nudgeSelection, offsetSelection, parseLength, resizeSelection, rotateSelection, selectionBBox } from '../src/editor/ops'
+import { nudgeSelection, offsetSelection, parseLength, resizeSelection, rotateSelection, selectionBBox, turnBox } from '../src/editor/ops'
 import { editableIds } from '../src/state/store'
 import { fmtLen, fmtNum, shapeFromWorld } from '../src/model/factory'
 import { rect } from '../src/geometry/primitives'
@@ -33,6 +33,7 @@ describe('store', () => {
     const r = createBasic('rect', 0, 0)
     useStore.getState().addShapes([r])
     rotateSelection([r.id], 45, 'mc', true)
+    turnBox([r.id], 0)
     const before = selectionBBox(useStore.getState().doc.shapes)!
     resizeSelection([r.id], (before.maxX - before.minX) * 2, null, 'mc')
     const s = useStore.getState().doc.shapes[0]
@@ -134,6 +135,7 @@ describe('rotation and mirror', () => {
     const r = createBasic('rect', 0, 0)
     useStore.getState().addShapes([r])
     rotateSelection([r.id], 30, 'mc', true)
+    turnBox([r.id], 0)
     resizeSelection([r.id], 40, null, 'mc')
     const s = useStore.getState().doc.shapes[0]
     expect(s.kind).toBe('path')

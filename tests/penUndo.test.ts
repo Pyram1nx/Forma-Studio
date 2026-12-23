@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { pencilShapeFrom } from '../src/editor/canvas/usePen'
 import { newDoc, useStore } from '../src/state/store'
 
 const draft = (canUndo: boolean, canRedo = false) => ({ canUndo, canRedo, undo: vi.fn(), redo: vi.fn() })
@@ -37,5 +38,43 @@ describe('undo while the pen is drawing', () => {
     useStore.setState({ draftHistory: draft(true) })
     useStore.getState().redo()
     expect(useStore.getState().doc.name).toBe('after')
+  })
+})
+
+describe('undo with the pencil', () => {
+  const st = () => useStore.getState()
+  const draw = (y: number) => st().addShapes([pencilShapeFrom([{ x: 0, y }, { x: 10, y: y + 4 }, { x: 20, y }], 50, false)!], false)
+
+  beforeEach(() => {
+    useStore.setState({ doc: { ...newDoc(), name: 'after' }, past: [{ ...newDoc(), name: 'before' }], future: [], tool: 'select', draftHistory: null })
+    st().setTool('pen')
+  })
+
+  it('takes back strokes one at a time, then steps back through the design and puts the pencil away', () => {
+    draw(0)
+    draw(30)
+    st().undo()
+    expect(st()).toMatchObject({ tool: 'pen', doc: { shapes: { length: 1 } } })
+    st().undo()
+    expect(st()).toMatchObject({ tool: 'pen', doc: { name: 'after', shapes: { length: 0 } } })
+    st().undo()
+    expect(st()).toMatchObject({ tool: 'select', doc: { name: 'before' } })
+  })
+
+  it('redoes strokes with the pencil out, and can undo them again', () => {
+    draw(0)
+    st().undo()
+    st().redo()
+    expect(st()).toMatchObject({ tool: 'pen', doc: { shapes: { length: 1 } } })
+    st().undo()
+    expect(st()).toMatchObject({ tool: 'pen', doc: { shapes: { length: 0 } } })
+  })
+
+  it('treats strokes from before the tool was put away as older design steps', () => {
+    draw(0)
+    st().setTool('select')
+    st().setTool('pen')
+    st().undo()
+    expect(st()).toMatchObject({ tool: 'select', doc: { shapes: { length: 0 } } })
   })
 })

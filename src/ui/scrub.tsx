@@ -18,12 +18,14 @@ export interface ScrubStep {
   perPx: number
   /** The value is rounded to multiples of this (and of a tenth of it while Shift is held). */
   quantum: number
+  /** Multiples the value jumps between while Ctrl / Cmd is held. */
+  snap?: number
 }
 
 /** Steps by what the field holds, in the units it shows. */
 export function scrubStep(unit: 'mm' | 'in' | 'angle' | 'count' | 'ratio' | ''): ScrubStep {
   if (unit === 'in') return { perPx: 0.01, quantum: 0.01 }
-  if (unit === 'angle') return { perPx: 1, quantum: 1 }
+  if (unit === 'angle') return { perPx: 1, quantum: 1, snap: 5 }
   if (unit === 'count') return { perPx: 0.1, quantum: 1 }
   if (unit === 'ratio') return { perPx: 0.02, quantum: 0.01 }
   return { perPx: 0.5, quantum: 0.5 }
@@ -35,10 +37,11 @@ export const scrubTravel = (dx: number, fine: boolean) => dx * (fine ? FINE_FACT
 /**
  * One frame of a drag. `raw` is the unrounded running value, so slow movements add up and Shift can be
  * pressed or released mid-drag without the value jumping. Whole-number fields have no finer quantum.
+ * `snap` (Ctrl / Cmd held) rounds to the step's own snap, where it has one.
  */
-export function scrubMove(raw: number, travel: number, fine: boolean, step: ScrubStep): { raw: number; value: number } {
+export function scrubMove(raw: number, travel: number, fine: boolean, step: ScrubStep, snap = false): { raw: number; value: number } {
   const next = raw + travel * step.perPx
-  const q = fine && step.quantum !== 1 ? step.quantum * FINE_FACTOR : step.quantum
+  const q = snap && step.snap ? step.snap : fine && step.quantum !== 1 ? step.quantum * FINE_FACTOR : step.quantum
   return { raw: next, value: +(Math.round(next / q) * q).toFixed(6) }
 }
 
@@ -134,6 +137,7 @@ export function ScrubAdorn({ children, disabled, ...opts }: ScrubOptions & { chi
     let restore: (() => void) | null = null
     let pending = 0
     let fine = e.shiftKey
+    let snap = false
     let active = false
     let frame = 0
     let raw = 0
@@ -182,7 +186,7 @@ export function ScrubAdorn({ children, disabled, ...opts }: ScrubOptions & { chi
       // dragging back off a limit responds at once.
       else if (Math.abs(value - sent) > step.perPx * 2) raw = value
       if (Math.abs(value - from) > 1e-9) changed = true
-      const next = scrubMove(raw, pending, fine, step)
+      const next = scrubMove(raw, pending, fine, step, snap)
       pending = 0
       raw = next.raw
       if (next.value === (sent ?? from)) return
@@ -206,6 +210,7 @@ export function ScrubAdorn({ children, disabled, ...opts }: ScrubOptions & { chi
       }
       // Shift counts for the travel made while it is held.
       fine = ev.shiftKey
+      snap = ev.ctrlKey || ev.metaKey
       let dx = ev.clientX - lastX
       if (locked()) {
         dx = settled ? lockedDx(ev.movementX, prev) : 0
@@ -273,7 +278,7 @@ export function ScrubAdorn({ children, disabled, ...opts }: ScrubOptions & { chi
   return (
     <span
       className={'ss-input__adorn ss-scrub' + (dragging ? ' is-active' : '')}
-      title="Drag to change. Hold Shift for fine steps, right-click to cancel."
+      title={`Drag to change. Hold Shift for fine steps${opts.step.snap ? `, Ctrl or ⌘ for ${opts.step.snap}° steps` : ''}, right-click to cancel.`}
       onPointerDown={start}
       // Inside a <label>, a click would otherwise focus the input (and open the number pad).
       onClick={(e) => e.preventDefault()}

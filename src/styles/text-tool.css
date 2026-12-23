@@ -144,15 +144,15 @@
 .font-field--input-focused svg {
   transform: rotate(0);
 }
-.font-field--input-focused svg path {
-  fill: var(--blue-050);
+.font-field--input-focused svg {
+  color: var(--blue-050);
 }
 .font-field--input:disabled {
   cursor: default;
   color: var(--gray-300);
 }
-.font-field--input:disabled svg path {
-  fill: var(--gray-200);
+.font-field--input:disabled svg {
+  color: var(--gray-200);
 }
 .font-field--style-input {
   margin-top: 4px;

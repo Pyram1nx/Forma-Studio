@@ -7,7 +7,8 @@ import type { Group, Pt, Shape, StudioDoc, Units } from '../model/types'
 import { uid } from '../model/ids'
 import { groupForSelection, useStore, withoutCheckpoint } from '../state/store'
 import { newShapeCut } from '../state/prefs'
-import { shapesBBox, toWorld } from '../geometry/transform'
+import { bboxFraction, toWorld } from '../geometry/transform'
+import { selectionFrame, toFrame } from './boxFrame'
 import { TEMPLATES, paramDefault } from '../geometry/templates'
 import {
   boxJointGuides,
@@ -81,7 +82,7 @@ export function boxJointGuideShapes(outline: Shape, groupId: string, reuse: Shap
   const letter = sideLetter(outline)
   const boxes = reuse.filter((s) => s.meta?.role === 'guide')
   const labels = reuse.filter((s) => s.meta?.role === 'guideLabel')
-  const base = { x: outline.x, y: outline.y, rotation: outline.rotation, sx: outline.sx, sy: outline.sy, groupId }
+  const base = { x: outline.x, y: outline.y, rotation: outline.rotation, sx: outline.sx, sy: outline.sy, groupId, ...(outline.boxAngle && { boxAngle: outline.boxAngle }) }
   const out: Shape[] = []
   for (const [i, g] of boxJointGuides(kind, jointParams(outline)).entries()) {
     for (const [role, pool, name, contours] of [
@@ -111,12 +112,8 @@ function pinGroupAnchor(outlineId: string) {
   const outline = st.doc.shapes.find((s) => s.id === outlineId)
   const gid = outline?.groupId
   if (!outline || !gid) return
-  const bb = shapesBBox(st.doc.shapes.filter((s) => s.groupId === gid))
-  const p = stockAnchorWorld(outline)
-  st.setGroupAnchor(gid, {
-    fx: (p.x - bb.minX) / Math.max(bb.maxX - bb.minX, 1e-9),
-    fy: (p.y - bb.minY) / Math.max(bb.maxY - bb.minY, 1e-9),
-  })
+  const box = selectionFrame(st.doc.shapes.filter((s) => s.groupId === gid))
+  if (box) st.setGroupAnchor(gid, bboxFraction(box.b, toFrame(stockAnchorWorld(outline), box.angle)))
 }
 
 /**

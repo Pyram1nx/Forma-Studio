@@ -969,3 +969,19 @@
   top: 50%;
   transform: translateY(-50%);
 }
+
+/* A saved carve asking for its model again (SetupWizard.tsx ResumeModel). */
+.c3d-resume__thumb {
+  width: 140px;
+  height: 140px;
+  object-fit: contain;
+}
+/* The Forma logo and cloud, level with the header's title. */
+.c3d-launcher {
+  top: 10px;
+}
+/* The header sizes its icons at 24px; the logo keeps its own. */
+.c3d-launcher .forma-logo {
+  width: 40px;
+  height: 40px;
+}

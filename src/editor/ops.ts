@@ -1,14 +1,15 @@
 // Editing operations shared by the panels and the canvas. Locked shapes are never
 // moved, resized, rotated, mirrored, deleted or boolean'd (offset may read them).
 import type { Contour, FreeOrigin, Pt, Shape } from '../model/types'
-import { editableIds, useStore } from '../state/store'
+import { activeOrigin, editableIds, unitKey, useStore } from '../state/store'
 import { newShapeCut } from '../state/prefs'
-import { bake, bboxValid, recenter, type BBox } from '../geometry/transform'
+import { bake, bboxFraction, bboxValid, recenter, type BBox } from '../geometry/transform'
 import { scaleModifiers } from '../geometry/modifiers'
 import { boolean, offsetContours, type JoinStyle } from '../geometry/offset'
 import { uid } from '../model/ids'
 import { hasOwnAnchor, normalizeParametric } from './shapeFactory'
 import { wbbox, world } from './geomCache'
+import { fromFrame, normAngle, selectionFrame, shapeFromFrame, shapeToFrame, toFrame, withBoxAngle, type BoxFrame } from './boxFrame'
 import { boxJointPartsOf, scaleBoxJoint, syncBoxJointGuides } from './boxJointGuides'
 
 export type Anchor = `${'t' | 'm' | 'b'}${'l' | 'c' | 'r'}`
@@ -32,13 +33,15 @@ export function selectionBBox(shapes: Shape[]): BBox | null {
 /**
  * The box anchors are measured against. A lone compass pivots on its star centre, not on its bounds (a star
  * with an odd number of points is lopsided), so its box is symmetric around the shape's origin.
+ * `b` is in the frame of a box at `angle` (editor/boxFrame).
  */
-export function anchorBBox(shapes: Shape[], b: BBox): BBox {
+export function anchorBBox(shapes: readonly Shape[], b: BBox, angle = 0): BBox {
   const s = shapes.length === 1 ? shapes[0] : undefined
   if (s?.kind !== 'template' || s.params?.template !== 'compass') return b
-  const hx = Math.max(s.x - b.minX, b.maxX - s.x)
-  const hy = Math.max(s.y - b.minY, b.maxY - s.y)
-  return { minX: s.x - hx, maxX: s.x + hx, minY: s.y - hy, maxY: s.y + hy }
+  const c = toFrame(s, angle)
+  const hx = Math.max(c.x - b.minX, b.maxX - c.x)
+  const hy = Math.max(c.y - b.minY, b.maxY - c.y)
+  return { minX: c.x - hx, maxX: c.x + hx, minY: c.y - hy, maxY: c.y + hy }
 }
 
 /**
@@ -60,18 +63,23 @@ export function anchorPoint(b: BBox, a: AnchorRef): Pt {
   return { x, y }
 }
 
+/** World position of the selection's anchor on its (possibly turned) box. */
+export function originWorld(shapes: readonly Shape[], a: AnchorRef, box: BoxFrame): Pt {
+  return ownAnchorPoint(shapes, a) ?? fromFrame(anchorPoint(anchorBBox(shapes, box.b, box.angle), a), box.angle)
+}
+
 /**
- * Resize the editable part of the selection to w×h mm keeping `anchor` fixed.
- * Rotated shapes are baked first, so the scaled bounding box is exact in world
- * space; a rotated parametric shape therefore becomes a plain path (its rotated
- * geometry is kept).
+ * Resize the editable part of the selection to w×h mm, along the axes of its box, keeping `anchor` fixed.
+ * Shapes rotated against their box are baked first, so the scaled box is exact; such a
+ * parametric shape therefore becomes a plain path (its rotated geometry is kept).
  */
 export function resizeSelection(ids: string[], w: number | null, h: number | null, anchor: AnchorRef) {
   const st = useStore.getState()
   const target = editableIds(ids, st.doc)
   const shapes = st.doc.shapes.filter((s) => target.includes(s.id))
-  const b = selectionBBox(shapes)
-  if (!b) return
+  const box = selectionFrame(shapes)
+  if (!box) return
+  const { b, angle } = box
   const bw = b.maxX - b.minX
   const bh = b.maxY - b.minY
   const fx = w != null && bw > 1e-9 ? w / bw : 1
@@ -80,38 +88,74 @@ export function resizeSelection(ids: string[], w: number | null, h: number | nul
   // Box joints take the scale into their params (never stretched); their guides are rebuilt after.
   const joints = boxJointPartsOf(st.doc, target)
   st.updateShapes(target, (s0) => {
-    if (joints.outlines.has(s0.id)) return scaleBoxJoint(s0, fx, fy, a, st.doc.units)
     if (joints.guides.has(s0.id)) return s0
-    const s = s0.rotation % 360 !== 0 ? bake(s0) : s0
-    return normalizeParametric({
-      ...s,
-      x: a.x + (s.x - a.x) * fx,
-      y: a.y + (s.y - a.y) * fy,
-      sx: s.sx * fx,
-      sy: s.sy * fy,
-      ...(s.modifiers && { modifiers: scaleModifiers(s.modifiers, fx, fy) }),
-    })
+    const f = shapeToFrame(s0, angle)
+    if (joints.outlines.has(s0.id)) return shapeFromFrame(scaleBoxJoint(f, fx, fy, a, st.doc.units), angle)
+    const s = f.rotation % 360 !== 0 ? bake(f) : f
+    return shapeFromFrame(
+      normalizeParametric({
+        ...s,
+        x: a.x + (s.x - a.x) * fx,
+        y: a.y + (s.y - a.y) * fy,
+        sx: s.sx * fx,
+        sy: s.sy * fy,
+        ...(s.modifiers && { modifiers: scaleModifiers(s.modifiers, fx, fy) }),
+      }),
+      angle,
+    )
   })
   for (const id of joints.outlines) syncBoxJointGuides(id)
 }
+
+/** A shape turned by `delta` degrees about `piv`, its box turning with it. */
+export function turnShape(s: Shape, piv: Pt, delta: number): Shape {
+  const r = (delta * Math.PI) / 180
+  const cos = Math.cos(r)
+  const sin = Math.sin(r)
+  const dx = s.x - piv.x
+  const dy = s.y - piv.y
+  return withBoxAngle(
+    { ...s, x: piv.x + dx * cos - dy * sin, y: piv.y + dx * sin + dy * cos, rotation: normAngle(s.rotation + delta) },
+    (s.boxAngle ?? 0) + delta,
+  )
+}
+
+/**
+ * Anchors picked freely (and group anchors) are kept as fractions of the box. After the box changed
+ * under them, this puts the selection's one back on world point `p`.
+ */
+export function holdOrigin(p: Pt) {
+  const st = useStore.getState()
+  const o = activeOrigin(st.doc, st.selection)
+  if (typeof o !== 'object') return
+  const shapes = st.doc.shapes.filter((s) => st.selection.includes(s.id) && !s.hidden)
+  const box = selectionFrame(shapes)
+  if (!box) return
+  const f = bboxFraction(anchorBBox(shapes, box.b, box.angle), toFrame(p, box.angle))
+  if (Math.abs(f.fx - o.fx) > 1e-9 || Math.abs(f.fy - o.fy) > 1e-9) st.setOriginPoint(f)
+}
+
+/** Turn the box around the selection to `angle` (degrees, world); the shapes stay as they are. */
+export function turnBox(ids: string[], angle: number) {
+  const st = useStore.getState()
+  st.updateShapes(editableIds(ids, st.doc), (s) => withBoxAngle(s, angle))
+}
+
+/** Rounds a dragged angle: to 5° steps while snapping, else to a tenth of a degree. */
+export const ANGLE_SNAP = 5
+export const roundAngle = (deg: number, snap: boolean) => (snap ? Math.round(deg / ANGLE_SNAP) * ANGLE_SNAP : Math.round(deg * 10) / 10)
 
 /** Set absolute rotation (single) or rotate by delta around the anchor (multi). */
 export function rotateSelection(ids: string[], deg: number, anchor: AnchorRef, absolute: boolean) {
   const st = useStore.getState()
   const target = editableIds(ids, st.doc)
   const shapes = st.doc.shapes.filter((s) => target.includes(s.id))
-  const b = selectionBBox(shapes)
-  if (!b) return
+  const box = selectionFrame(shapes)
+  if (!box) return
   const delta = absolute && shapes.length === 1 ? deg - shapes[0].rotation : deg
-  const piv = ownAnchorPoint(shapes, anchor) ?? anchorPoint(anchorBBox(shapes, b), anchor)
-  const r = (delta * Math.PI) / 180
-  const cos = Math.cos(r)
-  const sin = Math.sin(r)
-  st.updateShapes(target, (s) => {
-    const dx = s.x - piv.x
-    const dy = s.y - piv.y
-    return { ...s, x: piv.x + dx * cos - dy * sin, y: piv.y + dx * sin + dy * cos, rotation: (((s.rotation + delta) % 360) + 360) % 360 }
-  })
+  const piv = originWorld(shapes, anchor, box)
+  st.updateShapes(target, (s) => turnShape(s, piv, delta))
+  holdOrigin(piv)
 }
 
 /**
@@ -132,13 +176,13 @@ export type AlignTo = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
 
 /**
  * The objects an alignment moves: each group is one object (its members keep their places within it),
- * every other shape is its own. Locked shapes are never moved, so they take no part.
+ * every other shape is its own, and so is each member of the open group. Locked shapes are never moved, so they take no part.
  */
-export function alignUnits(shapes: readonly Shape[]): Shape[][] {
+export function alignUnits(shapes: readonly Shape[], enteredGroup: string | null = null): Shape[][] {
   const units = new Map<string, Shape[]>()
   for (const s of shapes) {
     if (s.locked) continue
-    const key = s.groupId ?? s.id
+    const key = unitKey(s, enteredGroup)
     const unit = units.get(key)
     if (unit) unit.push(s)
     else units.set(key, [s])
@@ -172,7 +216,7 @@ export function alignOffsets(boxes: readonly BBox[], to: AlignTo): Pt[] {
 export function alignSelection(to: AlignTo) {
   const st = useStore.getState()
   const sel = new Set(st.selection)
-  const units = alignUnits(st.doc.shapes.filter((s) => sel.has(s.id)))
+  const units = alignUnits(st.doc.shapes.filter((s) => sel.has(s.id)), st.enteredGroup)
     .map((shapes) => ({ shapes, box: selectionBBox(shapes) }))
     .filter((u): u is { shapes: Shape[]; box: BBox } => !!u.box)
   if (units.length < 2) return

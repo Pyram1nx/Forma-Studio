@@ -8,7 +8,8 @@
 // Pencil (the pen's other mode, switched in the bar under the canvas): press and drag draws one
 // continuous stroke; on release it is smoothed into a few Bézier nodes by the Smoothness setting.
 // A stroke that ends on its start closes. The pencil stays out for the next stroke, and moving the
-// Smoothness slider re-smooths the stroke just drawn until it is moved or edited.
+// Smoothness slider re-smooths the stroke just drawn until it is moved or edited. Undo takes back the
+// strokes one at a time with the pencil still out; with none left, it puts the pencil away as above.
 //
 // Editing (a just-finished path opens in it; later visits: double-click a pen path or Edit Points
 // in the panel): drag anchors and handles, click a segment to add a node, Alt-click or double-click
@@ -195,6 +196,9 @@ const sameNode = (a: NodeRef) => (b: NodeRef) => a.c === b.c && a.i === b.i
 /** The picked nodes that still exist (undo can take some away). */
 const alive = (pens: PenContour[], refs: NodeRef[]) => refs.filter((r) => pens[r.c]?.nodes[r.i])
 
+/** Window event that asks the pen tool to finish up and put itself away. */
+export const PEN_DONE = 'ss:pen-done'
+
 export function usePen({ toWorld, snap, clearGuides }: Opts) {
   const tool = useStore((s) => s.tool)
   const mode = useStore((s) => s.mode)
@@ -323,6 +327,22 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       st.setTool('select')
     }
   }
+
+  /** Put the tool away (Enter, Escape, the mobile checkmark), keeping a path that has enough points. */
+  const leave = () => {
+    if (draftRef.current.length >= 2) finish(false)
+    else {
+      setDraft([])
+      useStore.getState().setTool('select')
+    }
+  }
+  const leaveRef = useRef(leave)
+  leaveRef.current = leave
+  useEffect(() => {
+    const done = () => leaveRef.current()
+    window.addEventListener(PEN_DONE, done)
+    return () => window.removeEventListener(PEN_DONE, done)
+  }, [])
 
   const snapDraft = (p: Pt, e: PtrEvent) => snap(p, e, draftRef.current.length ? [{ nodes: draftRef.current, closed: false }] : [])
 
@@ -637,16 +657,9 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
     if (st.mode !== 'design' || st.dialog || st.menuOpen || st.popover || e.metaKey || e.ctrlKey) return
     if (st.tool === 'pen') {
       const nodes = draftRef.current
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.key === 'Enter') {
         e.preventDefault()
-        if (nodes.length >= 2) finish(false)
-        else {
-          setDraft([])
-          st.setTool('select')
-        }
-      } else if (e.key === 'Enter' && nodes.length >= 2) {
-        e.preventDefault()
-        finish(false)
+        leave()
       } else if ((e.key === 'Backspace' || e.key === 'Delete') && nodes.length) {
         e.preventDefault()
         record()
@@ -727,7 +740,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       const nearStart = pts.length > 3 && endsAtStart(pts, (HIT_MOUSE * 1.5) / z)
       return (
         <g className="cv-draft cv-pen cv-pencil">
-          {!stroke && hint('Press and drag to draw · release to smooth it · end on the start to close · Esc to finish')}
+          {!stroke && hint('Press and drag to draw · release to smooth it · end on the start to close · Enter or Esc to finish')}
           {pts.length > 1 && <polyline points={pts.map((p) => `${sx(p.x)},${sy(p.y)}`).join(' ')} className="cv-pencil-stroke" />}
           {pts.length > 3 && <circle cx={sx(pts[0].x)} cy={sy(pts[0].y)} r={5} className={'cv-pencil-start' + (nearStart ? ' is-close' : '')} />}
           {cursor && !stroke && <circle cx={sx(cursor.x)} cy={sy(cursor.y)} r={3} className="cv-pencil-cursor" />}
@@ -755,7 +768,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       }
       return (
         <g className="cv-draft cv-pen">
-          {hint('Click for a corner, drag for a curve (⌥ breaks handles) · click the first point to close · Enter to finish')}
+          {hint('Click for a corner, drag for a curve (⌥ breaks handles) · click the first point to close · Enter or Esc to finish')}
           {draft.length > 1 && <path d={penToD([{ nodes: draft, closed: false }], scr)} />}
           {rubber && <path d={rubber} className="cv-pen-rubber" />}
           {last && handleEls(last, 'last')}
@@ -770,7 +783,7 @@ export function usePen({ toWorld, snap, clearGuides }: Opts) {
       const pens = worldPen(editShape)
       return (
         <g className="cv-draft cv-pen cv-pen-edit">
-          {hint('Drag points and handles · drag a box or ⇧ click to select several · click the path to add · ⌥ click for smooth / corner · Esc to finish')}
+          {hint('Drag points and handles · drag a box or ⇧ click to select several · click the path to add · ⌥ click for smooth / corner · Enter or Esc to finish')}
           {visibleHandles(pens, picked).map((h) => handleEls(pens[h.c].nodes[h.i], `${h.c}-${h.i}`, [h.side]))}
           {pens.map((pc, c) =>
             pc.nodes.map((n, i) => square(n, `${c}-${i}`, picked.some(sameNode({ c, i })) ? 'is-picked' : n.in || n.out ? 'is-smooth' : '')),

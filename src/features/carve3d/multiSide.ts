@@ -19,8 +19,8 @@
 // far side. The bridges are reserved before any setup is planned and are keep-out material for
 // every setup, so no later pass (or earlier one, on the opposite face) cuts them.
 import type { Contour, Shape, Units } from '../../model/types'
-import { fmtLen } from '../../model/factory'
-import { boolean, offsetContours, signedArea } from '../../geometry/offset'
+import { fmtLen, shapeFromWorld } from '../../model/factory'
+import { boolean, offsetContours, signedArea, strokeOutline } from '../../geometry/offset'
 import { coneHeight, reachDepth, BITS, ORIGIN_MAX_DEPTH, type Bit } from './bits'
 import {
   buildCarvePlan,
@@ -28,6 +28,7 @@ import {
   depthGrid,
   samplesPerLayer,
   bridgeSplit,
+  releaseCuts,
   type CarvePlan,
   type KeepOut,
   type PlanContext,
@@ -150,7 +151,10 @@ export interface SideStage {
   bit: Bit
   /** 1-based moment this stage carries out (0 for the cut-out). */
   moment: number
-  /** Depth range from the model's own face in this side's frame, mm (0 = the face itself). */
+  /**
+   * Depth range from the model's own face in this side's frame, mm (0 = the face itself, negative
+   * = above it: the extra stock under the model that the bottom face clears).
+   */
   depthFrom: number
   depthTo: number
   stepDown: number
@@ -159,7 +163,7 @@ export interface SideStage {
 }
 
 /** A stage shallower than this is not worth switching bits for (mm). */
-const MIN_STAGE = 0.2
+export const MIN_STAGE = 0.2
 
 /**
  * Split a face's carve depth [0, faceDepth] into one stage per moment. Straight (flat / ball)
@@ -260,6 +264,12 @@ export interface MultiSideSettings {
   stepDown: number
   margin: number
   stockThickness: number
+  /**
+   * x/y extent the block is built around, model frame (mm), when that is more than this model: a
+   * board of a layered job is as wide as the whole model, whatever piece of it the board holds.
+   * Default: the model's own extent.
+   */
+  board?: { min: { x: number; y: number }; max: { x: number; y: number } }
   /** Bit length lost to the collet and spindle, mm (see bits.HOLDER_ALLOWANCE). */
   holderAllowance?: number
   /** Bridges that hold the part in the block after the cut-out. */
@@ -411,7 +421,11 @@ interface SideSetup {
   top: number
   /** Stock extent along this side's axis, from the stock face to the opposite face (mm). */
   blockDepth: number
+  /** What the block's margin goes around, seen from this side (mm, y up). See MultiSideSettings.board. */
+  board: { min: { x: number; y: number }; max: { x: number; y: number } }
   stages: SideStage[]
+  /** This face has something to carve: the model's own waste, or extra stock under the model. */
+  work: boolean
   /** Deepest model-face depth the stages reach after the reach limits, mm. */
   reached: number
   /** Stages left out because their bit cannot reach the depth they work at. */
@@ -438,20 +452,32 @@ function setupSide(placed: PlacedModel, side: SideId, a: SideAnalysis, st: Multi
   const vertical = side === 'top' || side === 'bottom'
   // The top stock face sits on the model top; stock thicker than the model hangs below it, so
   // the bottom face starts that much below the model bottom. The four side faces keep the
-  // block margin above the model face.
-  const faceOffset = side === 'top' ? 0 : side === 'bottom' ? Math.max(0, blockZ - placed.size.z) : st.margin
-  const built = a.needed
-    ? buildStages(a.cutDepth, st.bits, {
-        finishAllowance: st.finishAllowance,
-        engraveDepth: st.engraveDepth,
-        stepDown: st.stepDown,
-      })
-    : []
+  // block margin above the model face, plus whatever a board stands out past its piece.
+  const b = st.board ?? placed.bbox
+  const { toSide } = sideFrame(side, placed)
+  const p0 = toSide(b.min.x, b.min.y, 0)
+  const p1 = toSide(b.max.x, b.max.y, placed.size.z)
+  const lo = p0.map((v, k) => Math.min(v, p1[k]))
+  const hi = p0.map((v, k) => Math.max(v, p1[k]))
+  const faceOffset = side === 'top' ? 0 : side === 'bottom' ? Math.max(0, blockZ - placed.size.z) : st.margin + Math.max(0, hi[2] - S.size.z)
+  // Stock thicker than the model: the bottom face takes the extra off the model's underside, so
+  // its work starts at the stock face. With nothing else to do there one bit is enough.
+  const extra = side === 'bottom' && faceOffset > MIN_STAGE ? faceOffset : 0
+  const moments = toMoments(st.bits)
+  const facing = moments.filter((m) => !isV(m.bit)).slice(0, 1)
+  const built =
+    a.needed || extra
+      ? buildStages((a.needed ? a.cutDepth : 0) + extra, a.needed ? moments : facing, {
+          finishAllowance: st.finishAllowance,
+          engraveDepth: st.engraveDepth,
+          stepDown: st.stepDown,
+        }).map((s) => ({ ...s, depthFrom: s.depthFrom - extra, depthTo: s.depthTo - extra }))
+      : []
   // No stage goes past its bit's reach (Shaper's max depth, Origin's Z travel), counted from the
   // stock face. A stage cut short still does what it can; one with nothing left is dropped.
   const stages: SideStage[] = []
   const dropped: SideStage[] = []
-  let reached = 0
+  let reached = -extra
   for (const stage of built) {
     const limit = reachDepth(stage.bit, st.holderAllowance) - faceOffset
     const to = Math.min(stage.depthTo, limit)
@@ -462,14 +488,17 @@ function setupSide(placed: PlacedModel, side: SideId, a: SideAnalysis, st: Multi
     stages.push({ ...stage, depthTo: to })
     reached = Math.max(reached, to)
   }
+  const work = a.needed || extra > 0
   return {
     side,
     placed: S,
     analysis: a,
     faceOffset,
     top: S.size.z + faceOffset,
-    blockDepth: vertical ? blockZ : S.size.z + 2 * st.margin,
+    blockDepth: vertical ? blockZ : hi[2] - lo[2] + 2 * st.margin,
+    board: { min: { x: lo[0], y: lo[1] }, max: { x: hi[0], y: hi[1] } },
     stages,
+    work,
     reached,
     dropped,
   }
@@ -527,9 +556,10 @@ function distToContours(px: number, py: number, cs: Contour[]): number {
  * the block would hold a column of waste above (or below) a thinner part there, and that column
  * — the faces have to stay clear of the bridge — would be left on the part as chips. Where the
  * part's edge is a straight wall over a height range, the bridge sits at the far end of it (the
- * last the cut-out reaches); on a rounded edge it is centred on the widest section.
+ * last the cut-out reaches); on a rounded edge it is centred on the widest section. Where the
+ * wall allows it the bridge stays above `zReach`, the deepest the cut-out's bit gets.
  */
-function bridgeBands(levels: { z: number; cs: Contour[] }[], tabs: Contour[], height: number, zMin: number, zMax: number): [number, number][] {
+function bridgeBands(levels: { z: number; cs: Contour[] }[], tabs: Contour[], height: number, zMin: number, zMax: number, zReach: number): [number, number][] {
   return tabs.map((t) => {
     const mid = t.pts[Math.floor(t.pts.length / 2)] ?? t.pts[0]
     if (!mid) return [zMin, Math.min(zMax, zMin + height)]
@@ -538,8 +568,9 @@ function bridgeBands(levels: { z: number; cs: Contour[] }[], tabs: Contour[], he
     if (!Number.isFinite(best)) return [zMin, Math.min(zMax, zMin + height)]
     // Sections within a hair of the closest one all touch the outline here.
     const near = levels.filter((_, k) => d[k] <= best + 0.2).map((l) => l.z)
-    const lo = Math.min(...near)
     const hi = Math.max(...near)
+    const low = Math.min(...near)
+    const lo = hi >= zReach + height ? Math.max(low, zReach) : low
     let a = hi - lo >= height ? lo : (lo + hi) / 2 - height / 2
     a = Math.max(zMin, Math.min(zMax - height, a))
     return [a, Math.min(zMax, a + height)]
@@ -627,7 +658,7 @@ function buildFrame(
   blockZ: number,
   toModel: (x: number, y: number, z: number) => [number, number, number],
 ): Bridge | null {
-  const fp = setup.placed.bbox
+  const fp = setup.board
   const m = margin + 100
   const outer: Contour = {
     closed: true,
@@ -662,7 +693,7 @@ function buildCage(
   blockZ: number,
   toModel: (x: number, y: number, z: number) => [number, number, number],
 ): Bridge[] {
-  const fp = setup.placed.bbox
+  const fp = setup.board
   // The block in the cut-out face's design space (y down).
   const x0 = fp.min.x - margin
   const x1 = fp.max.x + margin
@@ -809,17 +840,18 @@ export async function buildMultiSidePlan(
       warnings.push(
         `${SIDE_LABEL[side]}: moment ${x.moment} (${x.bit.name}) is left out — it works ${fmtLen(s.faceOffset + x.depthFrom, st.units)} down, deeper than it reaches (${fmtLen(reachDepth(x.bit, st.holderAllowance), st.units)}).`,
       )
-    if (!s.analysis.needed) continue
+    if (!s.work) continue
     if (!toMoments(st.bits).length) {
       warnings.push(`${SIDE_LABEL[side]} face has work but no stage bit is chosen — pick a bit for it`)
       continue
     }
-    const short = s.analysis.cutDepth - s.reached
+    const depth = s.analysis.needed ? s.analysis.cutDepth : 0
+    const short = depth - s.reached
     if (short <= 0.05) continue
     shortBy.set(s, short)
     const vert = s.side === 'top' || s.side === 'bottom'
     if (vert) verticalShort = Math.max(verticalShort, short)
-    const need = fmtLen(s.faceOffset + s.analysis.cutDepth, st.units)
+    const need = fmtLen(s.faceOffset + depth, st.units)
     const got = fmtLen(s.faceOffset + s.reached, st.units)
     warnings.push(
       vert
@@ -827,6 +859,11 @@ export async function buildMultiSidePlan(
         : `${SIDE_LABEL[s.side]} needs ${need} from the stock face, but your bits reach ${got}. Layers split the block top to bottom, so they don't shorten a side face — use a smaller margin or a bit that reaches deeper.`,
     )
   }
+
+  if (blockZ - H > MIN_STAGE && !st.sides.includes('bottom'))
+    warnings.push(
+      `The stock is ${fmtLen(blockZ - H, st.units)} thicker than the model and the Bottom face is off: the extra stays on the part's underside. Turn on Bottom to clear it.`,
+    )
 
   // ---- the cut-out: last vertical face with work, else the first enabled one ----------------
   // With the cut-out left out, the face is still where the bridges and the frame are reserved
@@ -837,7 +874,7 @@ export async function buildMultiSidePlan(
   // Vertical faces without work only stay as the cut-out face.
   for (let i = setups.length - 1; i >= 0; i--) if (!setups[i].stages.length && (setups[i] !== cutSetup || !doCutout)) setups.splice(i, 1)
   for (const side of SIDE_ORDER)
-    if (st.sides.includes(side) && !analysis[side].needed && (side !== cutSetup?.side || !doCutout)) skipped.push(SIDE_LABEL[side])
+    if (st.sides.includes(side) && !analysis[side].needed && !setups.some((s) => s.side === side && s.work) && (side !== cutSetup?.side || !doCutout)) skipped.push(SIDE_LABEL[side])
   const cut = cutoutBit(st.bits, blockZ, st.holderAllowance)
   if (!doCutout) {
     if (cutSetup) warnings.push('Cut-out left out: the part stays in its block, held by the frame and the bridges — cut it free yourself.')
@@ -920,6 +957,10 @@ export async function buildMultiSidePlan(
   // the outline again on every layer. Without a cut-out the faces still clear the channel.
   const cutsOut = !!cutBit && doCutout
   const frameGap = cutsOut ? cutBit!.diameter - FRAME_OVERLAP : channel
+  /** What the cut-out's channel sweeps (cut-out face frame): the faces needn't cut it as well. */
+  let swept: Contour[] = []
+  /** Bands of the bridges over the cut-out face's z, one per tab. */
+  let bands: [number, number][] = []
   /** Through-openings the cut-out cuts as inside loops (cut-out face frame); their plugs drop out. */
   let openings: Contour[] = []
   if (cutSetup && cutBit) {
@@ -936,8 +977,15 @@ export async function buildMultiSidePlan(
       throughSplit = bridgeSplit(outline, cutBit.diameter / 2, bridges)
       const tabs = throughSplit.tabs
       // Each bridge at the part's own edge, inside the block (cut-out face frame).
-      const bands = bridgeBands(sil.levels, tabs, Math.min(bridges.height, blockZ), cutSetup.top - blockZ, cutSetup.top)
-      bridgeDepths = bands.map(([, hi]) => Math.max(0, cutSetup.top - hi))
+      const zReach = cutSetup.top - cutThrough
+      bands = bridgeBands(sil.levels, tabs, Math.min(bridges.height, blockZ), cutSetup.top - blockZ, cutSetup.top, zReach)
+      // The bit stops at its reach over a bridge that lies deeper: that one just stays thicker.
+      bridgeDepths = bands.map(([, hi]) => Math.min(cutThrough, Math.max(0, cutSetup.top - hi)))
+      const deep = bands.filter(([lo]) => lo < zReach - 1e-6).length
+      if (cutsOut && deep)
+        warnings.push(
+          `${deep} bridge${deep > 1 ? 's sit' : ' sits'} deeper than the cut-out bit reaches (${fmtLen(cutThrough, st.units)}): the bridge release can't cut ${deep > 1 ? 'them' : 'it'} through — saw ${deep > 1 ? 'them' : 'it'} off by hand.`,
+        )
       bridgeUnder = bands.map(([lo]) => Math.max(0, cutSetup.top - lo))
       const { fromSide } = sideFrame(cutSetup.side, placed)
       boxes = buildBridges(outline, tabs, cutBit.diameter / 2, bands, fromSide)
@@ -949,10 +997,12 @@ export async function buildMultiSidePlan(
     frame = buildFrame(cutSetup, outline, frameGap, st.margin, blockZ, sideFrame(cutSetup.side, placed).fromSide)
     if (setups.some((s) => s.side !== 'top' && s.side !== 'bottom')) {
       const tabs = throughSplit?.tabs ?? []
-      const bands = tabs.length ? bridgeBands(sil.levels, tabs, Math.min(bridges.height, blockZ), cutSetup.top - blockZ, cutSetup.top) : []
       cage = buildCage(cutSetup, outline, tabs, bands, bridges.width, st.margin, blockZ, sideFrame(cutSetup.side, placed).fromSide)
     }
-    if (cutsOut) openings = dropOutOpenings(outline, cutBit.diameter / 2)
+    if (cutsOut) {
+      openings = dropOutOpenings(outline, cutBit.diameter / 2)
+      swept = strokeOutline(offsetContours(outline, cutBit.diameter / 2), cutBit.diameter)
+    }
   }
   /** The openings as a model-frame footprint, to map them into the other vertical face. */
   const openingsFp = openings.length && cutSetup ? toFootprint(openings, 0, 0, sideFrame(cutSetup.side, placed).fromSide) : null
@@ -964,22 +1014,25 @@ export async function buildMultiSidePlan(
   // the cut-out's bit falls short of the block.
   const opposite = cutsOut && cutSetup ? vertical.find((v) => v !== cutSetup && setups.includes(v)) ?? null : null
   let counter: { outline: Contour[]; split: { through: Contour[]; tabs: Contour[] }; depth: number; bridges: number[] } | null = null
+  /** Cut-out face frame → the opposite face's. */
+  const flip = (cs: Contour[]): Contour[] => {
+    if (!opposite || !cutSetup) return cs
+    const { fromSide } = sideFrame(cutSetup.side, placed)
+    const { toSide } = sideFrame(opposite.side, placed)
+    return cs.map((c) => ({
+      closed: c.closed,
+      pts: c.pts.map((p) => {
+        const m = fromSide(p.x, -p.y, 0)
+        const q = toSide(m[0], m[1], m[2])
+        return { x: q[0], y: -q[1] }
+      }),
+    }))
+  }
   if (opposite && cutSetup && cutBit) {
     const reach = reachDepth(cutBit, st.holderAllowance)
     const depth = cutThrough < blockZ - 1e-6 ? Math.min(reach, blockZ - cutThrough + CHANNEL_MEET) : 0
     const under = (bridgeUnder ?? []).map((u) => Math.min(reach, Math.max(0, blockZ - u)))
     if (depth > 0.01 || under.some((u) => u > 0.01)) {
-      const { fromSide } = sideFrame(cutSetup.side, placed)
-      const { toSide } = sideFrame(opposite.side, placed)
-      const flip = (cs: Contour[]): Contour[] =>
-        cs.map((c) => ({
-          closed: c.closed,
-          pts: c.pts.map((p) => {
-            const m = fromSide(p.x, -p.y, 0)
-            const q = toSide(m[0], m[1], m[2])
-            return { x: q[0], y: -q[1] }
-          }),
-        }))
       const split = throughSplit ?? { through: offsetContours(outline, cutBit.diameter / 2), tabs: [] }
       counter = { outline: flip(outline), split: { through: flip(split.through), tabs: flip(split.tabs) }, depth, bridges: under }
       opposite.stages.push({ role: 'channel', bit: cutBit, moment: 0, depthFrom: 0, depthTo: Math.max(depth, ...under), stepDown: st.stepDown, leave: 0 })
@@ -1026,10 +1079,13 @@ export async function buildMultiSidePlan(
       const stage = setup.stages[k]
       const cutout = isChannelCut(stage.role)
       const fromOpposite = stage.role === 'channel' && counter
-      // The face's finest straight moment checks what nothing reached (slots, holes, corners).
-      const lastStraight = setup.stages.reduce((j, x, idx) => (x.role !== 'engrave' && !isChannelCut(x.role) ? idx : j), -1)
-      // Rest machining: a finer straight moment only pockets what the coarser ones left.
-      const rest = cutout || stage.role === 'engrave' ? [] : plans.filter((_, j) => setup.stages[j].role !== 'engrave' && !isChannelCut(setup.stages[j].role))
+      const straight = !cutout && stage.role !== 'engrave'
+      // How deep the finer straight moments after this one get. Down to there they take off the
+      // allowance this one leaves and check what nothing reached (slots, holes, corners); below it
+      // this moment is the last one, so it does both itself.
+      const finerTo = setup.stages.slice(k + 1).reduce((m, x) => (x.role !== 'engrave' && !isChannelCut(x.role) ? Math.max(m, x.depthTo) : m), -Infinity)
+      // Rest machining: a finer moment only pockets what the coarser ones left.
+      const rest = cutout ? [] : plans.filter((_, j) => setup.stages[j].role !== 'engrave' && !isChannelCut(setup.stages[j].role))
       // Depths run from the stock face: the model face sits `faceOffset` below it. The cut-out
       // has no layers (it starts at the bottom of the block) — only the through-cut.
       const plan = await buildCarvePlan(
@@ -1043,6 +1099,10 @@ export async function buildMultiSidePlan(
           blockDepth: setup.blockDepth,
           margin: st.margin,
           leave: stage.leave,
+          leaveTo: setup.faceOffset + finerTo,
+          // Nothing has cut the margin over a side face yet: its passes start at the stock face.
+          passFrom: straight && !vertical ? 0 : undefined,
+          channel: cutout || !vertical ? undefined : setup === cutSetup ? swept : flip(swept),
           keepOut: cutout ? undefined : keepOut,
           throughCut: cutout,
           throughOutline: fromOpposite ? counter!.outline : cutout ? outline : undefined,
@@ -1056,7 +1116,8 @@ export async function buildMultiSidePlan(
           multiSide: true,
           rings: st.outputs.pocket,
           rest,
-          reachCheck: k === lastStraight,
+          reachCheck: straight && stage.depthTo > finerTo + 1e-6,
+          reachFrom: setup.faceOffset + finerTo,
           dropOut: cutout ? undefined : dropOut,
           passStep: st.passStep,
           labelPrefix: `${label} · ${STAGE_LABEL[stage.role]}`,
@@ -1126,6 +1187,35 @@ export async function buildMultiSidePlan(
     for (const p of plans) for (const s of p.shapes) shapes.push({ ...s, x: s.x + xoff })
     sheet++
   }
+
+  // The bridge release, on a sheet of its own after every setup: it is cut last of all. The block
+  // outline goes with it as a guide, to line it up with the block again.
+  for (const s of sides)
+    for (const p of s.plans) {
+      const cuts = releaseCuts(p, s.label, st.units, st.passStep)
+      if (!cuts.length) continue
+      const guide: Contour[] = [
+        {
+          closed: true,
+          pts: [
+            { x: s.placed.bbox.min.x - st.margin, y: -s.placed.bbox.max.y - st.margin },
+            { x: s.placed.bbox.max.x + st.margin, y: -s.placed.bbox.max.y - st.margin },
+            { x: s.placed.bbox.max.x + st.margin, y: -s.placed.bbox.min.y + st.margin },
+            { x: s.placed.bbox.min.x - st.margin, y: -s.placed.bbox.min.y + st.margin },
+          ],
+        },
+      ]
+      const half = s.placed.size.x / 2 + st.margin
+      const xoff = cursor + SHEET_GAP + half
+      cursor = xoff + half
+      const meta = { source: '3d' as const, role: 'outline' as const, bitId: p.bit.id }
+      const add = (name: string, cs: Contour[], type: 'online' | 'guide', depth: number | null, note: string) => {
+        const x = shapeFromWorld('slice', name, cs, { cut: { type, depth, offset: 0, bitDia: p.bit.diameter }, meta: { ...meta, note } })
+        shapes.push({ ...x, x: x.x + xoff })
+      }
+      for (const c of cuts) add(c.name, p.tabs!.release, 'online', c.depth, 'cut last of all: takes the bridges away')
+      add(`${s.label} · Bridge release · block outline`, guide, 'guide', null, 'line this up with the block')
+    }
 
   warnings.push(...sides.flatMap((s) => s.warnings))
   if (skipped.length) warnings.push(`Faces with nothing to carve: ${skipped.join(', ')}`)

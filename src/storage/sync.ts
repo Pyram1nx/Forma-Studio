@@ -4,10 +4,15 @@
 //
 // Rules:
 // - Each item carries the server rev it is based on. A push with a stale rev is refused (409).
-// - Design changed on both sides: nothing is lost. The other device's version is saved as a
+// - Everything saved by name (designs, Systainers, joints, traces, tape presets, 3D carves) is an
+//   item of its own, so work on two devices never overwrites a whole list.
+// - Item changed on both sides: nothing is lost. The other device's version is saved as a
 //   separate design, "<name> (from another device)", and this device's edits keep the design.
-// - Settings changed on both sides: this device wins (it is the one being used right now),
+// - The bit kit changed on both sides: merged bit by bit (mergeBits.ts).
+// - Other settings changed on both sides: this device wins (it is the one being used right now),
 //   except on a device that has never synced the account, where the account wins.
+// - Autosave: a few seconds after the last change, and at least every AUTOSAVE_MAX_MS while
+//   changes keep coming.
 // - One tab syncs at a time (Web Locks), and re-reads storage first, so tabs never race.
 import { create } from 'zustand'
 import { accountsEnabled, api, ApiError, forgetSession, getSession, refreshSession, selectSession, type Session } from '../account/api'
@@ -20,14 +25,20 @@ import {
   dropRemoteDeleted,
   flushDesigns,
   getDesignRecord,
+  isDraft,
+  itemKey,
   markDesignSynced,
   readSpace,
   rebaseDesign,
   reloadFromBackend,
   saveDesign,
+  splitKey,
   subscribeDesigns,
   type DesignRecord,
+  type ItemKind,
 } from './designStore'
+import { mergeBits } from './mergeBits'
+import { clearModels } from './modelStore'
 import {
   applyRemoteSetting,
   clearScopedSettings,
@@ -63,10 +74,27 @@ interface RemoteMeta {
   rev: number
 }
 
+interface SettingMeta {
+  rev: number
+  hash: string
+  /** The value last synced, for settings that merge (MERGE). */
+  base?: string
+}
+
+/** Settings combined, rather than one side winning, when both sides changed. */
+const MERGE: Partial<Record<SettingKind, (base: string | null, mine: string, theirs: string) => string>> = { bits: mergeBits }
+const settingMeta = (kind: SettingKind, rev: number, raw: string | null): SettingMeta => ({
+  rev,
+  hash: raw === null ? '' : fingerprint(raw),
+  ...(MERGE[kind] && raw !== null ? { base: raw } : {}),
+})
+
+const ITEM_KINDS: ReadonlySet<string> = new Set<ItemKind>(['design', 'systainer', 'joinery', 'trace', 'tape', 'carve', 'model'])
+
 interface Meta {
   /** Highest server rev pulled. */
   cursor: number
-  settings: Partial<Record<SettingKind, { rev: number; hash: string }>>
+  settings: Partial<Record<SettingKind, SettingMeta>>
   lastSyncedAt?: string
 }
 
@@ -121,8 +149,15 @@ function renamedCopy(data: string, id: string, name: string): string {
   }
 }
 
-async function fetchItem(kind: 'design' | 'setting', id: string) {
-  return api<RemoteMeta & { data: string | null }>('GET', `/item?kind=${kind}&id=${encodeURIComponent(id)}`, { auth: true })
+const itemPath = (kind: string, id: string) => `/item?kind=${kind}&id=${encodeURIComponent(id)}`
+const recPath = (key: string) => itemPath(splitKey(key).kind, splitKey(key).id)
+
+const fetchSetting = (kind: SettingKind) => api<RemoteMeta & { data: string | null }>('GET', itemPath('setting', kind), { auth: true })
+
+/** One item with its data, by store key; the reply's id is the store key too. */
+async function fetchItem(key: string) {
+  const remote = await api<RemoteMeta & { data: string | null }>('GET', recPath(key), { auth: true })
+  return { ...remote, id: key }
 }
 
 /**
@@ -130,11 +165,16 @@ async function fetchItem(kind: 'design' | 'setting', id: string) {
  * device's copy onto the account's rev, so the next push replaces it.
  */
 async function keepBoth(local: DesignRecord, remoteRev: number) {
-  const remote = await fetchItem('design', local.id)
+  const remote = await fetchItem(local.id)
+  // The same content on both sides (a push whose reply was lost, say) is not a second version.
+  if (!remote.deleted && remote.data === local.data) {
+    await markDesignSynced(local.id, remote.rev, local.data, false)
+    return
+  }
   if (!remote.deleted && remote.data) {
     const id = uid()
     const name = `${remote.name} (from another device)`
-    await saveDesign({ id, name, updatedAt: remote.updatedAt, shapes: remote.shapes, data: renamedCopy(remote.data, id, name) })
+    await saveDesign({ id: itemKey(splitKey(local.id).kind, id), name, updatedAt: remote.updatedAt, shapes: remote.shapes, data: renamedCopy(remote.data, id, name) })
   }
   await rebaseDesign(local.id, remote.rev || remoteRev)
 }
@@ -145,7 +185,7 @@ async function pull(meta: Meta, since: number, seen: Set<string>) {
     const page = await api<{ items: RemoteMeta[]; cursor: number; more: boolean }>('GET', `/items?since=${cursor}`, { auth: true })
     for (const item of page.items) {
       seen.add(`${item.kind}:${item.id}`)
-      if (item.kind === 'design') await pullDesign(item)
+      if (ITEM_KINDS.has(item.kind)) await pullDesign({ ...item, id: itemKey(item.kind as ItemKind, item.id) })
       else if (item.kind === 'setting' && item.id in SYNCED_SETTINGS) await pullSetting(meta, item)
     }
     cursor = Math.max(cursor, page.cursor)
@@ -164,7 +204,7 @@ async function pullDesign(item: RemoteMeta) {
   if (local?.dirty) {
     if (local.deleted) {
       // Deleted here, edited elsewhere: the edits win, nothing is lost.
-      const remote = await fetchItem('design', item.id)
+      const remote = await fetchItem(item.id)
       if (remote.data) {
         await markDesignSynced(item.id, remote.rev, local.data, true)
         await applyRemoteDesign(remote, remote.data)
@@ -174,7 +214,7 @@ async function pullDesign(item: RemoteMeta) {
     await keepBoth(local, item.rev)
     return
   }
-  const remote = await fetchItem('design', item.id)
+  const remote = await fetchItem(item.id)
   if (remote.data) await applyRemoteDesign(remote, remote.data)
 }
 
@@ -184,16 +224,24 @@ async function pullSetting(meta: Meta, item: RemoteMeta) {
   const m = meta.settings[kind]
   if (m && item.rev <= m.rev) return
   const raw = readScoped(base)
+  const merge = MERGE[kind]
+  if (merge && raw !== null && !item.deleted && m?.hash !== fingerprint(raw)) {
+    const remote = await fetchSetting(kind)
+    // Settled on the account's copy; the merged kit then differs from it and is pushed below.
+    if (remote.data !== null) applyRemoteSetting(base, merge(m?.base ?? null, readScoped(base) ?? raw, remote.data))
+    meta.settings[kind] = settingMeta(kind, remote.rev, remote.data)
+    return
+  }
   const changedHere = raw !== null && !!m && m.hash !== fingerprint(raw)
   if (changedHere) {
     // This device wins; the push below overwrites the account's copy.
     meta.settings[kind] = { rev: item.rev, hash: m.hash }
     return
   }
-  const remote = item.deleted ? null : await fetchItem('setting', kind)
+  const remote = item.deleted ? null : await fetchSetting(kind)
   const data = remote?.data ?? null
   applyRemoteSetting(base, data)
-  meta.settings[kind] = { rev: remote?.rev ?? item.rev, hash: data === null ? '' : fingerprint(data) }
+  meta.settings[kind] = settingMeta(kind, remote?.rev ?? item.rev, data)
 }
 
 async function pushDesigns() {
@@ -215,17 +263,17 @@ async function pushDesign(rec: DesignRecord, retry = true): Promise<void> {
         await markDesignSynced(rec.id, 0, rec.data, true)
         return
       }
-      const out = await api<{ rev: number }>('DELETE', `/item?kind=design&id=${encodeURIComponent(rec.id)}&baseRev=${rec.rev}`, { auth: true })
+      const out = await api<{ rev: number }>('DELETE', `${recPath(rec.id)}&baseRev=${rec.rev}`, { auth: true })
       await markDesignSynced(rec.id, out.rev, rec.data, true)
       return
     }
-    const out = await api<{ rev: number }>('PUT', `/item?kind=design&id=${encodeURIComponent(rec.id)}`, { body: designBody(rec), auth: true })
+    const out = await api<{ rev: number }>('PUT', recPath(rec.id), { body: designBody(rec), auth: true })
     await markDesignSynced(rec.id, out.rev, rec.data, false)
   } catch (e) {
     if (!(e instanceof ApiError) || e.status !== 409 || !retry) throw e
     // Someone pushed between our pull and this push.
     if (rec.deleted) {
-      const remote = await fetchItem('design', rec.id)
+      const remote = await fetchItem(rec.id)
       await markDesignSynced(rec.id, remote.rev, rec.data, true)
       if (remote.data) await applyRemoteDesign(remote, remote.data)
       return
@@ -238,27 +286,36 @@ async function pushDesign(rec: DesignRecord, retry = true): Promise<void> {
 
 async function pushSettings(meta: Meta) {
   for (const kind of Object.keys(SYNCED_SETTINGS) as SettingKind[]) {
-    const raw = readScoped(SYNCED_SETTINGS[kind])
-    if (raw === null) continue
-    const hash = fingerprint(raw)
+    const base = SYNCED_SETTINGS[kind]
+    const put = async (raw: string, baseRev: number) => {
+      const body = { name: kind, shapes: 0, updatedAt: new Date().toISOString(), data: raw, baseRev }
+      const out = await api<{ rev: number }>('PUT', itemPath('setting', kind), { body, auth: true })
+      meta.settings[kind] = settingMeta(kind, out.rev, raw)
+    }
+    const raw = readScoped(base)
     const m = meta.settings[kind]
-    if (m?.hash === hash) continue
-    const body = { name: kind, shapes: 0, updatedAt: new Date().toISOString(), data: raw, baseRev: m?.rev ?? 0 }
-    let out: { rev: number }
+    if (raw === null || m?.hash === fingerprint(raw)) continue
     try {
-      out = await api('PUT', `/item?kind=setting&id=${kind}`, { body, auth: true })
+      await put(raw, m?.rev ?? 0)
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 409) throw e
-      out = await api('PUT', `/item?kind=setting&id=${kind}`, { body: { ...body, baseRev: Number(e.body.rev) || 0 }, auth: true })
+      // Another device got in first.
+      const merge = MERGE[kind]
+      if (!merge) {
+        await put(raw, Number(e.body.rev) || 0)
+        continue
+      }
+      const remote = await fetchSetting(kind)
+      const merged = remote.data === null ? raw : merge(m?.base ?? null, raw, remote.data)
+      applyRemoteSetting(base, merged)
+      await put(merged, remote.rev)
     }
-    meta.settings[kind] = { rev: out.rev, hash }
   }
 }
 
 /**
- * First sync of this account on this device: settings the account does not have yet start
- * from this device's no-account settings (a new account keeps the kit and presets set up
- * before signing up). Designs are never copied automatically; see copyLocalDesigns.
+ * When this page first syncs: settings the account does not have yet start from this device's no-account settings (a new account keeps the kit and presets set up
+ * before signing up; a setting that newly became synced comes along too). Designs are never copied automatically; see copyLocalDesigns.
  */
 function seedSettings(seen: Set<string>) {
   for (const kind of Object.keys(SYNCED_SETTINGS) as SettingKind[]) {
@@ -272,6 +329,23 @@ function seedSettings(seen: Set<string>) {
 const withLock = <T>(fn: () => Promise<T>): Promise<T> => {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
   return locks ? (locks.request('forma-sync:' + currentSpace(), fn) as Promise<T>) : fn()
+}
+
+/** This page has everything the account holds (or there is no account). */
+export const syncSettled = () => !isAccountSpace() || (!firstCycle && useSync.getState().status === 'idle')
+
+/** Run once this page has synced (at once without an account). Returns how to call it off. */
+export function onceSettled(fn: () => void): () => void {
+  if (syncSettled()) {
+    fn()
+    return () => {}
+  }
+  const off = useSync.subscribe(() => {
+    if (!syncSettled()) return
+    off()
+    fn()
+  })
+  return off
 }
 
 let running: Promise<void> | null = null
@@ -289,13 +363,12 @@ async function cycle() {
     await withLock(async () => {
       await reloadFromBackend()
       const meta = loadMeta()
-      const neverSynced = meta.cursor === 0
       const seen = new Set<string>()
       // Each page start re-reads the full list (metadata only), which also catches any
       // write that committed out of rev order; later cycles only ask for what is new.
       await pull(meta, firstCycle ? 0 : meta.cursor, seen)
+      if (firstCycle) seedSettings(seen)
       firstCycle = false
-      if (neverSynced) seedSettings(seen)
       await pushDesigns()
       await pushSettings(meta)
       meta.lastSyncedAt = new Date().toISOString()
@@ -327,10 +400,39 @@ export function syncNow(): Promise<void> {
   return running
 }
 
+/** Autosave to the account this long after the last change... */
+export const AUTOSAVE_IDLE_MS = 3_000
+/** ...and at least this often while changes keep coming. */
+export const AUTOSAVE_MAX_MS = 20_000
+/** Changes that could not be saved are retried this often. */
+const RETRY_MS = 60_000
+/** With nothing to save, how often an open page looks for other devices' changes (so does coming
+ * back to the page). Rare on purpose: a free database goes to sleep between requests. */
+const PULL_MS = 10 * 60_000
+
 let timer: ReturnType<typeof setTimeout> | undefined
+/** When the oldest change still waiting for its autosave was made. */
+let waitingSince: number | null = null
+
 function schedule(ms: number) {
   clearTimeout(timer)
-  timer = setTimeout(() => void syncNow(), ms)
+  timer = setTimeout(() => {
+    waitingSince = null
+    void syncNow()
+  }, ms)
+}
+
+/** How long a change made now waits, given when the oldest unsaved one was made. */
+export const autosaveDelay = (now: number, since: number) => Math.max(0, Math.min(AUTOSAVE_IDLE_MS, since + AUTOSAVE_MAX_MS - now))
+
+/** Something changed: count it, and autosave soon. */
+function changed() {
+  const pending = dirtyCount()
+  useSync.setState({ pending })
+  if (!pending) return
+  const now = Date.now()
+  waitingSince ??= now
+  schedule(autosaveDelay(now, waitingSince))
 }
 
 let started = false
@@ -343,20 +445,21 @@ export function startSync() {
   void refreshSession()
     .catch(() => {})
     .finally(() => schedule(0))
-  subscribeDesigns(() => {
-    useSync.setState({ pending: dirtyCount() })
-    schedule(2000)
-  })
-  onLocalSettingChange(() => schedule(2000))
+  subscribeDesigns(changed)
+  onLocalSettingChange(changed)
   window.addEventListener('online', () => schedule(0))
   window.addEventListener('focus', () => schedule(500))
   document.addEventListener('visibilitychange', () => {
     // Leaving the page: push what is pending while the page can still run.
     if (document.visibilityState === 'hidden' && dirtyCount()) void syncNow()
   })
+  let lastPoll = Date.now()
   setInterval(() => {
-    if (document.visibilityState === 'visible') void syncNow()
-  }, 60_000)
+    if (document.visibilityState !== 'visible') return
+    if (!useSync.getState().pending && Date.now() - lastPoll < PULL_MS) return
+    lastPoll = Date.now()
+    void syncNow()
+  }, RETRY_MS)
 }
 
 // ---------- switching accounts ----------
@@ -387,6 +490,7 @@ export async function finishPendingClears() {
     if (space === currentSpace() || space === LOCAL_SPACE) continue
     try {
       await clearDesignSpace(space)
+      await clearModels(space).catch(() => {})
       clearScopedSettings(space)
     } catch {
       rest.push(space)
@@ -430,16 +534,20 @@ export async function leaveAccount({ keepUnsynced }: { keepUnsynced: boolean }) 
     // writes to this space while the page unloads, or the browser closes first.
     markForClearing(space)
     await clearDesignSpace(space)
+    await clearModels(space).catch(() => {})
     clearScopedSettings(space)
   }
   forgetSession()
   window.location.reload()
 }
 
-/** How many no-account designs on this device are not in the signed-in account yet. */
+/** No-account items on this device that are not in the signed-in account yet. */
+const localToCopy = async () => (await readSpace(LOCAL_SPACE)).filter((r) => !isDraft(r) && !getDesignRecord(r.id))
+
+/** How many there are, uploaded models aside: they come with the Systainer that uses them. */
 export async function countLocalDesignsToCopy(): Promise<number> {
   if (!isAccountSpace()) return 0
-  return (await readSpace(LOCAL_SPACE)).filter((r) => !getDesignRecord(r.id)).length
+  return (await localToCopy()).filter((r) => splitKey(r.id).kind !== 'model').length
 }
 
 /**
@@ -449,10 +557,9 @@ export async function countLocalDesignsToCopy(): Promise<number> {
 export async function copyLocalDesigns(): Promise<number> {
   if (!isAccountSpace()) return 0
   let n = 0
-  for (const r of await readSpace(LOCAL_SPACE)) {
-    if (getDesignRecord(r.id)) continue
+  for (const r of await localToCopy()) {
     await saveDesign({ id: r.id, name: r.name, updatedAt: r.updatedAt, shapes: r.shapes, data: r.data })
-    n++
+    if (splitKey(r.id).kind !== 'model') n++
   }
   void syncNow()
   return n

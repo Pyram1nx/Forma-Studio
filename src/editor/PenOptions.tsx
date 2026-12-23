@@ -1,9 +1,10 @@
 // The bar under the canvas while the pen tool is out: Pen or Pencil, and with the Pencil, how much
 // a stroke is smoothed when it is released. Moving the slider also re-smooths the stroke just drawn.
+// On a phone, which has no Escape key, a checkmark beside the switch puts the tool away.
 import { useStore } from '../state/store'
 import { usePrefs } from '../state/prefs'
 import * as Ic from '../ui/icons'
-import { resmoothLastStroke } from './canvas/usePen'
+import { PEN_DONE, resmoothLastStroke } from './canvas/usePen'
 import { TraceSlider } from '../ui/TraceSlider'
 
 /** Smoothness slider with its value, in Trace's style; shared by the pencil bar and the Scribble pad. */
@@ -34,6 +35,9 @@ export default function PenOptions() {
           <Ic.IconPencil size={20} /> Pencil
         </button>
       </div>
+      <button className="pen-options__done" onClick={() => window.dispatchEvent(new Event(PEN_DONE))} aria-label="Done drawing" title="Done drawing">
+        <Ic.IconCheck size={20} />
+      </button>
       {penMode === 'pencil' && (
         <SmoothnessSlider
           value={smoothness}

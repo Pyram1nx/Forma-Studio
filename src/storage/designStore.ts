@@ -3,13 +3,30 @@
 // back to localStorage where IndexedDB is unavailable. The current space's designs are held
 // in memory as well, so the editor can read them synchronously.
 //
+// The same store holds everything else a person makes and keeps by name: Systainer and Joinery
+// designs, traces, tape presets, 3D carves and small uploaded models. Those records carry their
+// kind in the key ("trace/abc"; a studio design's key is its plain id), so autosave, account
+// sync, copying into an account and clearing on sign-out treat every kind alike.
+//
 // Several tabs (or the desktop app's home and studio windows) share the database. Every write
 // is a read-modify-write in one transaction, and each committed write is announced through a
 // localStorage key so the other pages refresh that design.
 import { currentSpace, LOCAL_SPACE, storageFrozen, type SpaceId } from './space'
 
+/** What a saved item is; the same names are the server's item kinds (server/app.js). */
+export type ItemKind = 'design' | 'systainer' | 'joinery' | 'trace' | 'tape' | 'carve' | 'model'
+
+/** The store key of an item: a design's own id, or "<kind>/<id>". */
+export const itemKey = (kind: ItemKind, id: string) => (kind === 'design' ? id : `${kind}/${id}`)
+
+export function splitKey(key: string): { kind: ItemKind; id: string } {
+  const i = key.indexOf('/')
+  return i < 0 ? { kind: 'design', id: key } : { kind: key.slice(0, i) as ItemKind, id: key.slice(i + 1) }
+}
+
 export interface DesignRecord {
   space: SpaceId
+  /** The store key (itemKey). */
   id: string
   name: string
   updatedAt: string
@@ -18,7 +35,8 @@ export interface DesignRecord {
   data: string
   /** Server revision this copy is based on; 0 = never synced. Only used in account spaces. */
   rev: number
-  /** Changed here since it was last synced. */
+  /** Changed here since it was last synced. A record with rev 0 that is not dirty is a draft: an
+   * untouched new item, kept on this device only. */
   dirty: boolean
   /** Deleted here, waiting for the delete to reach the account. */
   deleted?: boolean
@@ -290,13 +308,32 @@ async function migrateLegacy() {
   localStorage.removeItem(LEGACY_RECENT)
 }
 
+/** Items to bring in from an older place, per space, and what to do once they are safely stored. */
+export interface ItemMigration {
+  space: SpaceId
+  kind: ItemKind
+  items: { id: string; name: string; updatedAt: string; data: string }[]
+  done?: () => void | Promise<void>
+}
+
+/** Store older items that are not here yet. A failure leaves the old copy alone for next time. */
+async function runMigrations(list: ItemMigration[]) {
+  for (const m of list) {
+    for (const it of m.items) {
+      const id = itemKey(m.kind, it.id)
+      await backend.update(m.space, id, (cur) => (cur ? undefined : { space: m.space, shapes: 0, rev: 0, dirty: true, ...it, id }))
+    }
+    await m.done?.()
+  }
+}
+
 let initialized: Promise<void> | null = null
 
 /**
  * Open storage and load the current space. Call once before rendering (main.tsx).
  * Tests pass a memory backend and a space.
  */
-export function initDesignStore(opts: { backend?: DesignBackend; space?: SpaceId } = {}): Promise<void> {
+export function initDesignStore(opts: { backend?: DesignBackend; space?: SpaceId; migrations?: () => Promise<ItemMigration[]> } = {}): Promise<void> {
   if (initialized && !opts.backend) return initialized
   initialized = (async () => {
     space = opts.space ?? currentSpace()
@@ -315,6 +352,7 @@ export function initDesignStore(opts: { backend?: DesignBackend; space?: SpaceId
       try {
         await replayJournal()
         await migrateLegacy()
+        if (opts.migrations) await runMigrations(await opts.migrations())
       } catch (err) {
         console.warn('Could not finish moving saved designs', err)
       }
@@ -410,12 +448,17 @@ export function onRemoteDesignChange(fn: (id: string) => void) {
   return () => void remoteListeners.delete(fn)
 }
 
-/** Designs in this space, newest first. */
-export function listDesigns(): DesignSummary[] {
+/** This space's items of a kind, newest first. `id` is the item's own id, not the store key. */
+export function listItems(kind: ItemKind): DesignRecord[] {
   return [...mem.values()]
-    .filter((r) => !r.deleted)
+    .filter((r) => !r.deleted && splitKey(r.id).kind === kind)
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
-    .map(({ id, name, updatedAt, shapes }) => ({ id, name, updatedAt, shapes }))
+    .map((r) => ({ ...r, id: splitKey(r.id).id }))
+}
+
+/** Studio designs in this space, newest first. */
+export function listDesigns(): DesignSummary[] {
+  return listItems('design').map(({ id, name, updatedAt, shapes }) => ({ id, name, updatedAt, shapes }))
 }
 
 export function getDesignData(id: string): string | null {
@@ -428,11 +471,32 @@ export const getDesignRecord = (id: string) => mem.get(id)
 /** Every record in this space, tombstones included (for sync). */
 export const allDesignRecords = () => [...mem.values()]
 
+export interface ItemInput {
+  id: string
+  name: string
+  updatedAt: string
+  /** A JSON object; `id` and `name` in it are kept in step when a copy is made. */
+  data: string
+  shapes?: number
+}
+
+/**
+ * Save an item of any kind. A `draft` (an untouched new item) stays on this device and is not
+ * synced until it is saved again without the flag.
+ */
+export function saveItem(kind: ItemKind, it: ItemInput, opts: { draft?: boolean } = {}): Promise<unknown> {
+  return saveDesign({ shapes: 0, ...it, id: itemKey(kind, it.id) }, opts)
+}
+
+export const deleteItem = (kind: ItemKind, id: string) => deleteDesign(itemKey(kind, id))
+
 /** Save a design. Synchronous for the caller; the disk write follows. */
-export function saveDesign(d: { id: string; name: string; updatedAt: string; shapes: number; data: string }): Promise<unknown> {
+export function saveDesign(d: { id: string; name: string; updatedAt: string; shapes: number; data: string }, opts: { draft?: boolean } = {}): Promise<unknown> {
   const before = mem.get(d.id)
-  if (before && !before.deleted && before.data === d.data && before.name === d.name) return Promise.resolve()
-  const rec: DesignRecord = { space, ...d, rev: before?.rev ?? 0, dirty: true }
+  // Only a record that never reached the account can be a draft.
+  const draft = !!opts.draft && (!before || (!before.dirty && before.rev === 0))
+  if (before && !before.deleted && before.data === d.data && before.name === d.name && (draft || before.dirty || before.rev > 0)) return Promise.resolve()
+  const rec: DesignRecord = { space, ...d, rev: before?.rev ?? 0, dirty: !draft }
   mem.set(d.id, rec)
   notify()
   if (firstSaveHook) {
@@ -510,6 +574,9 @@ export function dropRemoteDeleted(id: string) {
   return write(id, (cur) => (cur?.dirty ? undefined : null), null)
 }
 
+/** An untouched new item: never copied or synced. */
+export const isDraft = (r: DesignRecord) => !r.dirty && r.rev === 0
+
 /** Remove a whole space from this device (after signing out of an account). */
 export async function clearDesignSpace(s: SpaceId) {
   await flushDesigns()
@@ -530,16 +597,18 @@ export async function readSpace(s: SpaceId): Promise<DesignRecord[]> {
 export async function copyToSpace(target: SpaceId, recs: DesignRecord[], copyId: () => string) {
   await flushDesigns()
   for (const r of recs) {
-    if (r.deleted) continue
+    if (r.deleted || isDraft(r)) continue
     const existing = await backend.get(target, r.id)
     if (existing && existing.data === r.data) continue
-    const id = existing ? copyId() : r.id
+    const kind = splitKey(r.id).kind
+    const newId = copyId()
+    const id = existing ? itemKey(kind, newId) : r.id
     let data = r.data
     let name = r.name
     if (existing) {
       name = `${r.name} (from account)`
       try {
-        data = JSON.stringify({ ...JSON.parse(r.data), id, name })
+        data = JSON.stringify({ ...JSON.parse(r.data), id: newId, name })
       } catch {
         continue
       }

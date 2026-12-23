@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { groupAction, groupOutlineFor, newDoc, selectedGroup, useStore } from '../src/state/store'
+import { alignUnits } from '../src/editor/ops'
 import { createBasic } from '../src/editor/shapeFactory'
 import { parseDoc, serialize } from '../src/io/projectFile'
 import type { Group, Shape } from '../src/model/types'
@@ -188,5 +189,56 @@ describe('group / ungroup', () => {
     const g = back.groups[0]
     expect(g).toMatchObject({ name: 'Group', source: 'user' })
     expect(back.shapes.filter((s) => s.groupId === g.id).map((s) => s.id).sort()).toEqual([a.id, b.id].sort())
+  })
+})
+
+describe('an open group', () => {
+  const open = () => {
+    const [a, b, c] = addRects(3)
+    st().select([a.id, b.id])
+    st().groupSelected()
+    const gid = shape(a.id).groupId!
+    st().enterGroup(gid, [a.id])
+    return { a, b, c, gid }
+  }
+
+  it('stays open while its members are edited, and copies of them join it', () => {
+    const { a, gid } = open()
+    st().updateShapes([a.id], (s) => ({ ...s, x: 99 }))
+    st().duplicateSelected()
+    expect(st().enteredGroup).toBe(gid)
+    expect(st().doc.groups).toHaveLength(1)
+    expect(st().doc.shapes.filter((s) => s.groupId === gid)).toHaveLength(3)
+    st().deleteSelected()
+    expect(st().enteredGroup).toBe(gid)
+  })
+
+  it('is left when something outside it is selected, or it is gone', () => {
+    const { a, b, c, gid } = open()
+    st().select([c.id])
+    expect(st().enteredGroup).toBeNull()
+    st().enterGroup(gid, [a.id, b.id])
+    st().deleteSelected()
+    expect(st().enteredGroup).toBeNull()
+  })
+
+  it('is left for the pen, other modes and the group as a whole', () => {
+    const { a, b, gid } = open()
+    st().selectGroup(gid)
+    expect(st()).toMatchObject({ enteredGroup: null, selection: [a.id, b.id] })
+    st().enterGroup(gid, [a.id])
+    st().setTool('pen')
+    expect(st().enteredGroup).toBeNull()
+    st().setTool('select')
+    st().enterGroup(gid, [a.id])
+    st().setMode('plan')
+    expect(st().enteredGroup).toBeNull()
+  })
+
+  it('aligns its members with each other instead of as one object', () => {
+    const { a, b, gid } = open()
+    const pair = [shape(a.id), shape(b.id)]
+    expect(alignUnits(pair)).toHaveLength(1)
+    expect(alignUnits(pair, gid)).toHaveLength(2)
   })
 })

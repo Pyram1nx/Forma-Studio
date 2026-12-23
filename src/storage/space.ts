@@ -39,7 +39,9 @@ export const SYNCED_SETTINGS = {
   prefs: 'forma.prefs.v1',
   bits: 'forma.bitLibrary.v1',
   units: 'formastudio:units',
+  /** The one Systainer layout kept before saved designs existed; still read, no longer written. */
   systainer: 'formastudio:systainer-layout',
+  tape: 'formastudio:tape',
 } as const
 export type SettingKind = keyof typeof SYNCED_SETTINGS
 
@@ -105,6 +107,18 @@ export function applyRemoteSetting(base: string, raw: string | null) {
     /* storage full: the next sync tries again */
   }
   for (const fn of remoteListeners.get(base) ?? []) fn(raw)
+}
+
+/**
+ * Another tab wrote a setting: hand it to this tab's live store. Without this, two open tabs (the
+ * home and the studio) would each keep their own copy, and the next change in one would undo the
+ * other's, a custom bit included.
+ */
+export function followOtherTabs() {
+  window.addEventListener('storage', (e) => {
+    if (!e.key || frozen) return
+    for (const [base, fns] of remoteListeners) if (scopedKey(base) === e.key) for (const fn of fns) fn(e.newValue)
+  })
 }
 
 /** Remove every per-space localStorage key of an account space (used after signing out). */

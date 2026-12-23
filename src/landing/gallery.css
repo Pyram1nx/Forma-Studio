@@ -42,7 +42,12 @@
 /* Studio drawing: one 9s loop shared by every part, so the percentages below are a single timeline.
    0-15 shapes pop in, 21-34 circle dragged to the corner, 42 and 51 shapes clicked, 53 button
    appears, 65 button clicked, 66-74 offcuts shrink away, 94-98 result fades. */
-.shift [class^="shift-"] { animation: 9s ease-in-out infinite; }
+/* Longhands on purpose: the build's CSS minifier turns a shorthand with no name into `animation: none`. */
+.shift [class^="shift-"] {
+  animation-duration: 9s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
 .gallery-rows[data-paused="true"] .shift [class^="shift-"] { animation-play-state: paused; }
 .shift .shift-square { transform-origin: 190px 190px; animation-name: shift-square; }
 .shift .shift-circle { transform-origin: 250px 130px; animation-name: shift-circle; }

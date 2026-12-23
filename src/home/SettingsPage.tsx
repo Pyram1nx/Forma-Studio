@@ -1,5 +1,6 @@
 // The account's Settings tab: presets every new design and new shape start with, so the user
 // does not set units, grid, snapping and cut settings again each time. Stored by state/prefs.
+import { savedWhere } from './SavedToolDesigns'
 import type { ReactNode } from 'react'
 import { BIT_PRESETS, CUT_TYPES, NumField } from '../editor/Panels'
 import { allBits, useBitLibrary } from '../features/bitlibrary/library'
@@ -107,7 +108,7 @@ export default function SettingsPage() {
       <header className="home__head">
         <div>
           <h1>Settings</h1>
-          <p className="ss-muted">Presets every new design starts with. Saved on this device.</p>
+          <p className="ss-muted">Presets every new design starts with. Saved {savedWhere()}.</p>
         </div>
         <button type="button" className="ss-btn" disabled={isDefault} onClick={() => usePrefs.getState().reset()}>
           Reset to defaults
@@ -122,7 +123,7 @@ export default function SettingsPage() {
         )}
 
         <Card title="Appearance" sub="Light or dark, for the studio and this window. Saved on this device.">
-          <Row icon={<Ic.IconMoon size={20} />} label="Theme" hint={theme.pref === 'system' ? 'Following your system setting.' : undefined}>
+          <Row icon={theme.dark ? <Ic.IconMoon size={20} /> : <Ic.IconSun size={20} />} label="Theme" hint={theme.pref === 'system' ? 'Following your system setting.' : undefined}>
             <div className="ss-seg" role="group" aria-label="Theme">
               {THEME_PREFS.map((t) => (
                 <button key={t} type="button" aria-pressed={theme.pref === t} onClick={() => theme.set(t)}>

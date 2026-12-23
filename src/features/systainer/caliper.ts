@@ -441,7 +441,12 @@ function buildCaliper(moving: boolean) {
     const x = (a.x + b.x + c.x) / 3
     const y = (a.y + b.y + c.y) / 3
     if (y < -8) return x > 0 || (x === 0 && n.x < 0)
-    if (y > 8) return x >= -9 && a.z + b.z + c.z >= 0
+    // The inside jaws cross when closed. The rear jaw (x <= -9.02)
+    // travels with the back plate, while the front jaw stays on the rail.
+    // Include the flush z=0 faces of both the plate and its jaw.
+    const minY = Math.min(a.y, b.y, c.y)
+    if (Math.min(a.z, b.z, c.z) < 0) return true
+    if (Math.max(a.z, b.z, c.z) === 0 && (minY === -3 || (minY >= 12.5 && x < -9))) return true
     // The thin steel backing of the housing sits directly against the rail.
     return x > -0.4 && x < 64 && Math.min(a.x, b.x, c.x) >= -0.4 && Math.max(a.x, b.x, c.x) < 64
   }

@@ -16,7 +16,7 @@ import { useSession } from './useSession'
 /** "Member since" text for an account, or null when the server did not send a date. */
 const memberSince = (s: Session) => (s.createdAt ? new Date(s.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : null)
 
-const designsWord = (n: number) => `${n} ${n === 1 ? 'design' : 'designs'}`
+const itemsWord = (n: number) => `${n} saved ${n === 1 ? 'item' : 'items'}`
 
 /**
  * Sign in, create an account, or show the signed-in account. Shared by the studio's account
@@ -29,7 +29,7 @@ export default function AccountPanel() {
     return (
       <div className="account-panel">
         <p>Accounts are not set up in this build.</p>
-        <p className="ss-muted">Your designs, presets and bit kit are saved in this browser on this device.</p>
+        <p className="ss-muted">Your designs, traces, bits and presets are saved in this browser on this device.</p>
       </div>
     )
   }
@@ -79,8 +79,8 @@ function SignInForm({ again }: { again?: Session }) {
       ) : (
         <>
           <p className="ss-muted">
-            Without an account, everything is saved in this browser on this device. With an account, your designs, presets and bit kit sync across your
-            devices. Designs made without an account stay on this device and come back when you sign out.
+            Without an account, everything is saved in this browser on this device. With an account, your designs, Systainers, joints, 3D
+            carves, traces, bits and presets save to the cloud as you work and follow you to every device. Anything made without an account stays on this device and comes back when you sign out.
           </p>
           <div className="account-panel__tabs" role="tablist">
             <button type="button" role="tab" aria-selected={mode === 'signin'} className={'ss-btn' + (mode === 'signin' ? ' ss-btn--primary' : '')} onClick={() => setMode('signin')}>
@@ -178,20 +178,20 @@ function SignedIn({ session }: { session: Session }) {
         </button>
       </p>
       <p className="ss-muted">
-        Your designs, presets and bit kit are saved on this device and in your account. Designs you made without an account are kept apart on this device and
-        show again when you sign out.
+        Designs, Systainers, joints, 3D carves, traces, bits, tape presets and settings are saved on this device and in your account, a few seconds after each
+        change. Anything you made without an account is kept apart on this device and shows again when you sign out.
       </p>
       {toCopy > 0 && (
         <div className="account-panel__notice">
           <p>
-            {designsWord(toCopy)} on this device {toCopy === 1 ? 'was' : 'were'} made without an account.
+            {itemsWord(toCopy)} on this device {toCopy === 1 ? 'was' : 'were'} made without an account.
           </p>
           <button className="ss-btn" onClick={copy} disabled={busy}>
             Copy {toCopy === 1 ? 'it' : 'them'} to this account
           </button>
         </div>
       )}
-      {copied !== null && copied > 0 && <p className="ss-muted">Copied {designsWord(copied)}. The originals stay on this device.</p>}
+      {copied !== null && copied > 0 && <p className="ss-muted">Copied {itemsWord(copied)}. The originals stay on this device.</p>}
       <button className="ss-btn" onClick={signOut} disabled={busy}>
         {busy ? 'Please wait…' : 'Sign out'}
       </button>
@@ -231,7 +231,7 @@ function DeleteAccount({ onCancel }: { onCancel: () => void }) {
         <strong>Delete your account?</strong> This removes the account and everything saved in it, on every device. It cannot be undone.
       </p>
       <label className="account-panel__check">
-        <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep a copy of my designs on this device
+        <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep a copy of my work on this device
       </label>
       <label className="ss-field">
         <span className="ss-label">password</span>

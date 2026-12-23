@@ -162,7 +162,7 @@ describe('rest machining: finer moments only pocket what the coarser ones left',
       ...box(0, 0, 4, 18, 40, 10), // left of the slot
       ...box(22, 0, 4, 40, 15, 10), // right, in front of the bay
     ]
-    const plan = await buildMultiSidePlan(placed(raw), settings({ sides: ['top'], stockThickness: 10, bits: [{ bit: QUARTER }, { bit: bit('SF1-8-6F3') }] }))
+    const plan = await buildMultiSidePlan(placed(raw), settings({ sides: ['top'], stockThickness: 10, bits: [{ bit: QUARTER }, { bit: bit('SF1-8-3U') }] }))
     const top = plan.sides.find((s) => s.side === 'top')!
     const [rough, detail] = top.plans
     const pk = (p: typeof rough) => p.shapes.filter((s) => s.meta?.role === 'pocket').reduce((a, s) => a + area(s.contours), 0)

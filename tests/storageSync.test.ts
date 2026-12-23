@@ -220,4 +220,102 @@ describe('sync between devices', () => {
     expect(a.mods.api.getSession()?.needsSignIn).toBe(true)
     expect(names(a)).toEqual(['Shelf'])
   })
+
+  it('brings every kind of saved item to a second device, each on its own', async () => {
+    const session = await newAccount()
+    const a = await device(session)
+    const b = await device(session)
+    const put = (d: Device, kind: 'systainer' | 'joinery' | 'trace' | 'tape' | 'carve' | 'model', id: string) => {
+      onDevice(d)
+      void d.mods.store.saveItem(kind, { id, name: id, updatedAt: new Date().toISOString(), data: JSON.stringify({ id, name: id }) })
+    }
+    for (const k of ['systainer', 'joinery', 'trace', 'tape', 'carve', 'model'] as const) put(a, k, `${k}-a`)
+    put(b, 'systainer', 'systainer-b')
+    expect((await sync(a)).pending).toBe(0)
+    expect((await sync(b)).pending).toBe(0)
+    await sync(a)
+    for (const d of [a, b]) {
+      onDevice(d)
+      expect(d.mods.store.listItems('systainer').map((r) => r.id).sort()).toEqual(['systainer-a', 'systainer-b'])
+      for (const k of ['joinery', 'trace', 'tape', 'carve', 'model'] as const) expect(d.mods.store.listItems(k).map((r) => r.id)).toEqual([`${k}-a`])
+      // None of them shows up among the studio's designs.
+      expect(d.mods.store.listDesigns()).toEqual([])
+    }
+  })
+
+  it('keeps both versions of a tool design changed on two devices, and one when they agree', async () => {
+    const session = await newAccount()
+    const a = await device(session)
+    const b = await device(session)
+    const put = (d: Device, v: number) => {
+      onDevice(d)
+      void d.mods.store.saveItem('joinery', { id: 'j', name: 'Drawer', updatedAt: new Date().toISOString(), data: JSON.stringify({ id: 'j', name: 'Drawer', data: String(v) }) })
+    }
+    put(a, 1)
+    await sync(a)
+    await sync(b)
+    put(a, 2)
+    put(b, 2)
+    await sync(a)
+    await sync(b)
+    onDevice(b)
+    expect(b.mods.store.listItems('joinery')).toHaveLength(1)
+    put(a, 3)
+    put(b, 4)
+    await sync(a)
+    await sync(b)
+    onDevice(b)
+    const list = b.mods.store.listItems('joinery')
+    expect(list.map((r) => r.name).sort()).toEqual(['Drawer', 'Drawer (from another device)'])
+    const copy = list.find((r) => r.name !== 'Drawer')!
+    expect(JSON.parse(copy.data)).toMatchObject({ id: copy.id, name: copy.name, data: '3' })
+  })
+
+  it('never sends an untouched new design', async () => {
+    const session = await newAccount()
+    const a = await device(session)
+    void a.mods.store.saveItem('carve', { id: 'c', name: 'Carve-1', updatedAt: new Date().toISOString(), data: '{}' }, { draft: true })
+    expect((await sync(a)).pending).toBe(0)
+    const b = await device(session)
+    await sync(b)
+    expect(b.mods.store.listItems('carve')).toEqual([])
+  })
+
+  it('merges a bit kit changed on two devices, custom bits included', async () => {
+    const session = await newAccount()
+    const KEY = 'forma.bitLibrary.v1'
+    const kit = (owned: string[], custom: string[]) =>
+      JSON.stringify({ owned: Object.fromEntries(owned.map((id) => [id, { qty: 1, notes: '', addedAt: '' }])), custom: custom.map((id) => ({ id, name: id, diameter: 3, fluteLength: 9 })) })
+    const set = (d: Device, v: string) => {
+      onDevice(d)
+      d.mods.space.writeScoped(KEY, v)
+    }
+    const read = (d: Device) => {
+      onDevice(d)
+      const k = JSON.parse(d.mods.space.readScoped(KEY)!) as { owned: object; custom: { id: string }[] }
+      return { owned: Object.keys(k.owned).sort(), custom: k.custom.map((c) => c.id).sort() }
+    }
+    const a = await device(session)
+    set(a, kit(['one', 'two'], ['custom-old']))
+    await sync(a)
+    const b = await device(session)
+    await sync(b)
+    // A adds a bit and gives one up; B adds another and deletes the old custom one.
+    set(a, kit(['one', 'custom-a'], ['custom-old', 'custom-a']))
+    set(b, kit(['one', 'two', 'three'], ['custom-b']))
+    await sync(a)
+    await sync(b)
+    await sync(a)
+    const want = { owned: ['custom-a', 'one', 'three'], custom: ['custom-a', 'custom-b'] }
+    expect(read(b)).toEqual(want)
+    expect(read(a)).toEqual(want)
+    expect(a.mods.sync.useSync.getState().pending).toBe(0)
+  })
+
+  it('autosaves soon after the last change, and in between while changes keep coming', async () => {
+    const { autosaveDelay, AUTOSAVE_IDLE_MS, AUTOSAVE_MAX_MS } = (await device()).mods.sync
+    expect(autosaveDelay(1000, 1000)).toBe(AUTOSAVE_IDLE_MS)
+    expect(autosaveDelay(1000 + AUTOSAVE_MAX_MS - 500, 1000)).toBe(500)
+    expect(autosaveDelay(1000 + AUTOSAVE_MAX_MS * 2, 1000)).toBe(0)
+  })
 })

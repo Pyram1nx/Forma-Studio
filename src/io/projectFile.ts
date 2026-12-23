@@ -96,6 +96,7 @@ function repairShape(raw: unknown): Shape | null {
       bitDia: finite(cut.bitDia) && cut.bitDia > 0 ? cut.bitDia : DEFAULT_CUT.bitDia,
     },
   }
+  if (finite(raw.boxAngle) && raw.boxAngle) shape.boxAngle = raw.boxAngle
   if (raw.hidden === true) shape.hidden = true
   if (raw.locked === true) shape.locked = true
   if (typeof raw.groupId === 'string') shape.groupId = raw.groupId

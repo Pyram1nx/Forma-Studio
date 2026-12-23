@@ -27,8 +27,9 @@ function setup(size: number) {
 /**
  * Render a mesh (triangle soup, or indexed with `indices`) from the 3D view's usual angle,
  * framed to fit. `finished` shades it as wood, otherwise as the grey model.
+ * WebP is far smaller, for a picture that is kept (a browser that can't write it gives PNG).
  */
-export function renderThumbnail(positions: Float32Array, indices: Uint32Array | null, finished: boolean, size = 128): string {
+export function renderThumbnail(positions: Float32Array, indices: Uint32Array | null, finished: boolean, size = 128, type: 'image/png' | 'image/webp' = 'image/png'): string {
   if (positions.length < 9) return ''
   const { renderer, scene, camera } = setup(size * 2)
   const geo = new THREE.BufferGeometry()
@@ -49,7 +50,7 @@ export function renderThumbnail(positions: Float32Array, indices: Uint32Array | 
   camera.lookAt(s.center)
   camera.updateProjectionMatrix()
   renderer.render(scene, camera)
-  const url = renderer.domElement.toDataURL('image/png')
+  const url = renderer.domElement.toDataURL(type, 0.8)
   scene.remove(mesh)
   geo.dispose()
   mat.dispose()

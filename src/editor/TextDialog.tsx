@@ -5,7 +5,6 @@ import { DEFAULT_FONT, DEFAULT_STYLE } from '../io/text'
 import { uid } from '../model/ids'
 import { MM_PER_IN } from '../model/types'
 import { newShapeCut } from '../state/prefs'
-import { IconEditText } from './fontIcons'
 import { FALLBACK_FONT_MESSAGE, applyText, textName, typeset } from './textOps'
 
 /** Default cap height: 1 in, or 25 mm in a millimetre document. */
@@ -100,7 +99,7 @@ export default function TextDialog() {
   return (
     <div className="ss-dialog text-tool-dialog" role="dialog" aria-modal="true" aria-label="Edit Text" data-cy="text-tool-dialog">
       <div className="text-tool-dialog--heading">
-        <IconEditText />
+        <Ic.IconText />
         Edit Text
       </div>
       <form className="text-tool-dialog--form" onSubmit={place} onReset={close}>

@@ -10,8 +10,9 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
-  /* Clips the item card while it is slid out past the right edge. */
-  overflow: hidden;
+  /* Clips the item card while it is slid out past the right edge. Not `hidden`: that can still be
+     scrolled from code, so focusing something low down shoved the whole view up. */
+  overflow: clip;
 }
 .sys-stage {
   position: absolute;
@@ -71,17 +72,47 @@
   border-color: var(--blue-050);
   color: var(--on-accent);
 }
-.sys-undo {
-  display: flex;
-  gap: 2px;
-  pointer-events: auto;
-  background: var(--white);
-  border: 1px solid var(--gray-200);
-  border-radius: 8px;
-  padding: 2px;
+/* Undo / redo are the studio's (app.css .undo-redo). Its rules for an empty Undo and for phones are
+   in mobile-topbar.css, which tool pages don't load. */
+.sys-view .undo-redo .is-empty {
+  display: none;
+}
+/* The view behind them can be as dark (or as light) as the buttons, the case included, so each sits
+   on a see-through circle of the text's colour, which contrasts in either theme. */
+.sys-view .undo-redo .ui-round {
+  background: color-mix(in srgb, var(--ui-text) 16%, transparent);
+  backdrop-filter: blur(6px);
+}
+.sys-view .undo-redo .ui-round:hover {
+  background: color-mix(in srgb, var(--ui-text) 26%, transparent);
+  filter: none;
+}
+@media (max-width: 700px) {
+  .sys-view .undo-redo {
+    top: 66px;
+    gap: 4px;
+  }
+  .sys-view .undo-redo .ui-round {
+    width: 40px;
+    height: 40px;
+  }
+  .sys-view .undo-redo .hover-btn__label {
+    display: none;
+  }
+  .sys-view .undo-redo .is-empty {
+    display: flex;
+    opacity: 0.3;
+    pointer-events: none;
+  }
+}
+/* Customize: the presets take the left, so the buttons stand beside them. */
+@media (min-width: 701px) {
+  .sys-view.is-customizing .undo-redo {
+    left: calc(min(300px, 100% - 240px) + 30px);
+  }
 }
 
-/* Small icon buttons: undo/redo. */
+/* Small icon buttons. */
 .sys-tb-btn {
   height: 30px;
   min-width: 30px;
@@ -834,6 +865,10 @@
   flex-direction: column;
   max-height: calc(100% - 160px);
 }
+/* Nothing showing in it: the view under it takes the pointer. */
+.sys-panel-dock.is-idle {
+  pointer-events: none;
+}
 .sys-panel {
   width: 188px;
   min-height: 0;
@@ -1202,13 +1237,6 @@
   color: var(--on-accent);
 }
 /* Plan's chrome on the dark sheet: the undo pair and the info line follow the plan theme. */
-.sys-view.is-plan .sys-undo {
-  background: var(--gray-900);
-  border-color: var(--gray-900);
-}
-.sys-view.is-plan .sys-undo .sys-tb-btn {
-  color: var(--white);
-}
 .sys-view.is-plan .sys-overlay__info {
   color: var(--gray-200);
 }
@@ -2000,5 +2028,179 @@ button.sys-auto:hover {
   }
   .sys-view.is-customizing .sys-presets .sys-library__hint {
     display: none;
+  }
+}
+
+/* Phones only: the settings sheet's open / close handle (see the phone layout below). */
+.sys-sheet-toggle {
+  display: none;
+}
+
+/* ---------- Phone layout ----------
+   The case takes the screen. Top: the steps, then the view toggles (icons where one says
+   enough) and the status line. Bottom: the rail as a row of named tools, or the selection bar in
+   its place, and above that the settings sheet, shut to its header until asked for. */
+@media (max-width: 700px) {
+  .sys-dialog .sys-overlay,
+  .sys-dialog.has-launcher .sys-overlay {
+    right: 6px;
+    max-width: none;
+    column-gap: 6px;
+    row-gap: 8px;
+  }
+  /* Its children join the overlay's own rows. */
+  .sys-overlay__end {
+    display: contents;
+  }
+  .sys-overlay::after {
+    content: '';
+    order: 3;
+    flex-basis: 100%;
+    margin-top: -8px;
+  }
+  .sys-steps,
+  .sys-custom-done {
+    order: 2;
+    margin-left: auto;
+  }
+  .c3d-viewtoggle,
+  .sys-cutpaths,
+  .sys-custom-bar {
+    order: 4;
+  }
+  .sys-lid {
+    order: 5;
+  }
+  .sys-xray {
+    order: 6;
+  }
+  .sys-overlay .sys-gear {
+    order: 7;
+    margin-left: 0;
+  }
+  .sys-overlay__info {
+    order: 8;
+    flex-basis: 100%;
+    font-size: 11px;
+  }
+  .sys-gear,
+  .sys-xray {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .sys-btn-text {
+    display: none;
+  }
+  .sys-settings {
+    top: 48px;
+    right: 0;
+  }
+
+  .sys-empty {
+    top: 158px;
+    width: max-content;
+    max-width: calc(100% - 32px);
+  }
+  .sys-empty__more {
+    display: none;
+  }
+  .sys-model-note {
+    top: 148px;
+    bottom: auto;
+  }
+  .sys-view.has-bar .sys-model-note {
+    bottom: auto;
+  }
+
+  /* The rail: a row along the bottom, each tool named under its button (no hover on touch). */
+  .canvas-action-menu.sys-rail {
+    top: auto;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    flex-direction: row;
+    gap: 36px;
+    --ladder-out: translateY(72px);
+  }
+  .sys-rail .hover-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+  .sys-rail .hover-btn .hover-btn__label,
+  .sys-rail .hover-btn:not(:hover, :has(:focus-visible)) .hover-btn__label {
+    position: static;
+    opacity: 1;
+    font-size: 11px;
+    line-height: 13px;
+  }
+
+  .sys-view .sys-panel-dock {
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    max-height: 45%;
+  }
+  .sys-view.is-design:not(.is-customizing) .sys-panel-dock {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  .sys-view.has-bar:not(.is-customizing) .sys-panel-dock {
+    bottom: calc(var(--sys-bar-h, 40px) + 30px);
+    max-height: calc(45% - var(--sys-bar-h, 40px) - 22px);
+  }
+  .sys-view:not(.is-customizing) .sys-sheet-toggle {
+    display: flex;
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 40px;
+    z-index: 2;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 44px 0 0;
+    border: none;
+    background: none;
+    color: var(--panel-label);
+    cursor: pointer;
+  }
+  /* The chevron points where the sheet will go: up to open it, down to shut it. */
+  .sys-sheet-toggle svg {
+    transform: rotate(180deg);
+  }
+  .sys-sheet-toggle[aria-expanded='true'] svg {
+    transform: none;
+  }
+  .sys-view:not(.is-customizing) .sys-panel-dock:not(.is-expanded, .is-card) .sys-panel {
+    gap: 8px;
+  }
+  .sys-view:not(.is-customizing) .sys-panel-dock:not(.is-expanded, .is-card) .sys-panel > :not(.ss-panel__header, .sys-review__actions) {
+    display: none;
+  }
+  /* Open, both cards fill the sheet, so the item's card isn't held to the Systainer card's height. */
+  .sys-view:not(.is-customizing) .sys-panel-dock.is-expanded {
+    height: 45%;
+  }
+  .sys-view.has-bar:not(.is-customizing) .sys-panel-dock.is-expanded {
+    height: calc(45% - var(--sys-bar-h, 40px) - 22px);
+  }
+  .sys-panel-dock.is-expanded .sys-panel {
+    flex: 1;
+  }
+  .sys-panel-dock .sys-panel--item {
+    left: 0;
+  }
+
+  /* Customize's two sheets take the lower part: the case is drawn in what is left above them. */
+  .sys-view.is-customizing .sys-stage {
+    top: 100px;
+    bottom: calc(62% + 8px);
+  }
+
+  .sys-dialog .sys-svg {
+    padding: 112px 8px 112px;
+  }
+  .sys-dialog .sys-view:has(.sys-panel-dock:is(.is-expanded, .is-card)) .sys-svg {
+    padding-bottom: calc(45% + 16px);
   }
 }

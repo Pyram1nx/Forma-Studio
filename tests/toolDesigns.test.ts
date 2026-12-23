@@ -25,6 +25,7 @@ class MemStorage implements Storage {
 
 type Mod = typeof import('../src/features/toolDesigns')
 let td: Mod
+let store: typeof import('../src/storage/designStore')
 let parseDoc: typeof import('../src/io/projectFile').parseDoc
 
 beforeEach(async () => {
@@ -32,6 +33,7 @@ beforeEach(async () => {
   vi.stubGlobal('localStorage', new MemStorage())
   vi.stubGlobal('sessionStorage', new MemStorage())
   td = await import('../src/features/toolDesigns')
+  store = await import('../src/storage/designStore')
   parseDoc = (await import('../src/io/projectFile')).parseDoc
 })
 
@@ -73,10 +75,32 @@ describe('tool designs', () => {
   })
 
   it('drops malformed entries instead of failing', () => {
-    localStorage.setItem('formastudio:systainer-designs', JSON.stringify([{ id: 'x' }, 7, { id: 'ok', name: 'A', createdAt: 'a', updatedAt: 'b', data: null }]))
-    expect(td.listToolDesigns('systainer').map((d) => d.id)).toEqual(['ok'])
-    localStorage.setItem('formastudio:systainer-designs', '{not json')
-    expect(td.listToolDesigns('systainer')).toEqual([])
+    void store.saveItem('systainer', { id: 'x', name: 'Bad', updatedAt: 'b', data: '{not json' })
+    void store.saveItem('systainer', { id: 'ok', name: 'A', updatedAt: 'b', data: '{"createdAt":"a","data":null}' })
+    expect(td.listToolDesigns('systainer')).toEqual([{ id: 'ok', name: 'A', createdAt: 'a', updatedAt: 'b', data: null }])
+  })
+
+  it('moves the lists earlier versions kept in localStorage, once', async () => {
+    const old = { id: 'ok', name: 'A', createdAt: 'a', updatedAt: 'b', data: '{"size":"T1"}' }
+    localStorage.setItem('formastudio:systainer-designs', JSON.stringify([{ id: 'x' }, 7, old]))
+    localStorage.setItem('formastudio:joinery-designs', '{not json')
+    const { pendingMigrations } = await import('../src/storage/migrate')
+    await store.initDesignStore({ backend: store.memoryBackend(), space: 'local', migrations: pendingMigrations })
+    expect(td.listToolDesigns('systainer')).toEqual([old])
+    expect(td.listToolDesigns('joinery')).toEqual([])
+    expect(localStorage.getItem('formastudio:systainer-designs')).toBeNull()
+    expect(await pendingMigrations()).toEqual([])
+  })
+
+  it('keeps an untouched new design as a draft: here, but nothing to sync', () => {
+    const d = td.openingToolDesign('carve')
+    expect(d.name).toBe('Carve-1')
+    expect(store.allDesignRecords().map((r) => store.isDraft(r))).toEqual([true])
+    td.putToolDesign('carve', { ...d, data: '{}' })
+    expect(store.allDesignRecords().map((r) => store.isDraft(r))).toEqual([false])
+    // Once kept it stays kept.
+    td.putToolDesign('carve', { ...d, data: '{"a":1}' }, { draft: true })
+    expect(store.allDesignRecords().map((r) => store.isDraft(r))).toEqual([false])
   })
 
   it('takes a New request from the account home once, for its own tool only', () => {
@@ -103,10 +127,9 @@ describe('tool designs', () => {
     expect(() => td.parseToolFile('systainer', 'nope')).toThrow('Not a Forma Studio design file')
   })
 
-  it('mirrors the open Systainer design to the account-synced layout, and only Systainer’s', () => {
-    td.mirrorLegacyToolState('systainer', '{"size":"T3"}')
+  it('starts from the one Systainer layout an earlier version synced', () => {
+    localStorage.setItem('formastudio:systainer-layout', '{"size":"T3"}')
     expect(td.legacyToolState('systainer')).toBe('{"size":"T3"}')
-    td.mirrorLegacyToolState('joinery', '{"kind":"knapp"}')
     expect(td.legacyToolState('joinery')).toBeNull()
   })
 })
@@ -123,7 +146,7 @@ describe('systainer customization in saved designs', () => {
     }
     const layout = JSON.stringify({ size: 105, items: [], look })
     const d = td.newToolDesign('systainer', layout, 'Kit')
-    expect(td.putToolDesign('systainer', d)).toBe(true)
+    td.putToolDesign('systainer', d)
     // Browser storage.
     const stored = td.getToolDesign('systainer', d.id)!
     expect(cleanLook(JSON.parse(stored.data!).look)).toEqual(look)

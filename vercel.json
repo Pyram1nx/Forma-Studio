@@ -34,6 +34,10 @@
     {
       "source": "/systainer",
       "destination": "/index.html"
+    },
+    {
+      "source": "/legal",
+      "destination": "/index.html"
     }
   ],
   "headers": [

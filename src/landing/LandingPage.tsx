@@ -4,6 +4,7 @@ import { REPO_URL } from '../ui/repo'
 import '../styles/landing.css'
 import FeatureHero from './FeatureHero'
 import FeatureGallery from './FeatureGallery'
+import { AFFILIATION_NOTICE } from './legalText'
 
 const RELEASES_URL = REPO_URL + '/releases/latest'
 
@@ -127,9 +128,11 @@ export default function LandingPage() {
               <li><a href={RELEASES_URL} target="_blank" rel="noreferrer">Downloads</a></li>
               <li><a href={REPO_URL} target="_blank" rel="noreferrer">GitHub</a></li>
               <li><a href="/account">Account</a></li>
+              <li><a href="/legal">Legal</a></li>
             </ul>
           </div>
         </div>
+        <p className="landing-footer-notice">{AFFILIATION_NOTICE}</p>
         <div className="landing-footer-bottom">
           <a className="landing-brand" href="/">
             <Ic.FormaLogo size={22} />

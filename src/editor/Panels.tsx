@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { activeOrigin, groupOutlineFor, selectedShapes, useStore, withoutCheckpoint, editableIds } from '../state/store'
+import { activeOrigin, groupOutlineFor, selectedShapes, unitKey, useStore, withoutCheckpoint, editableIds } from '../state/store'
 import type { CutType, Shape, Units } from '../model/types'
 import { MM_PER_IN } from '../model/types'
 import { fmtNum } from '../model/factory'
@@ -8,7 +8,9 @@ import * as Ic from '../ui/icons'
 import { mirrorSlide, ScrubAdorn, scrubStep } from '../ui/scrub'
 import { world, layerDs } from './geomCache'
 import { worldContours } from '../geometry/transform'
-import { anchorBBox, anchorPoint, ownAnchorPoint, parseLength, resizeSelection, rotateSelection, selectionBBox, type Anchor, type AnchorRef } from './ops'
+import { originWorld, parseLength, resizeSelection, rotateSelection, selectionBBox, type Anchor, type AnchorRef } from './ops'
+import { selectionFrame } from './boxFrame'
+import { useTurnLive, type TurnLive } from './turnLive'
 import { withParams } from './shapeFactory'
 import { isBoxJoint, updateBoxJoint } from './boxJointGuides'
 import { TEMPLATES } from '../geometry/templates'
@@ -16,7 +18,6 @@ import { polygonUnitSize } from '../geometry/primitives'
 import { BITS } from '../features/carve3d/bits'
 import { suggestBits, useBitLibrary } from '../features/bitlibrary/library'
 import FontSelect from './FontSelect'
-import { IconEditText } from './fontIcons'
 import { alignPickedPoints, isPenShape, openPenEdit, pickedPoints, pickedType, setPickedPointType } from './canvas/usePen'
 import { openRefImage } from '../features/refimage/refImageJob'
 import { isMixed, presetLabel, radiusValues, RADIUS_PRESETS, VERTEX_KINDS } from './radius'
@@ -159,6 +160,12 @@ export function NumField({ mirrors, adorn, suffix, value, kind = 'length', units
       </ScrubAdorn>
     </div>
   )
+}
+
+/** A field that follows a turn handle while it is dragged. */
+function LiveNumField({ live, ...props }: NumFieldProps & { live: keyof TurnLive }) {
+  const now = useTurnLive((s) => s[live])
+  return <NumField {...props} value={now ?? props.value} />
 }
 
 function Field({ label, tab, children }: { label: string; tab?: string; children: ReactNode }) {
@@ -550,6 +557,7 @@ export function DesignPanel() {
   const tool = useStore((s) => s.tool)
   const dialog = useStore((s) => s.dialog)
   const penEditId = useStore((s) => s.penEditId)
+  const enteredGroup = useStore((s) => s.enteredGroup)
   const [lock, setLock] = useState(true)
   // Mobile bottom sheet: active tab and collapsed state (CSS shows these only at <=700px).
   const [mtab, setMtab] = useState('size')
@@ -578,8 +586,9 @@ export function DesignPanel() {
   // The Offset panel takes the right dock while it is open.
   if (mode !== 'design' || !sel.length || tool !== 'select' || dialog === 'offset' || dialog === 'radius' || anchorPicking) return null
   const units = doc.units
-  const b = selectionBBox(sel)
-  if (!b) return null
+  const box = selectionFrame(sel)
+  if (!box) return null
+  const { b } = box
   const w = b.maxX - b.minX
   const h = b.maxY - b.minY
   // A grouped box joint is one object to the user: its settings panel belongs to the group's outline.
@@ -601,7 +610,7 @@ export function DesignPanel() {
     </button>
   )
   // Studio shows how many objects are selected beside the reference button (a group counts once).
-  const selUnits = new Set(sel.map((s) => (s.groupId && mode === 'design' ? 'g:' + s.groupId : s.id))).size
+  const selUnits = new Set(sel.map((s) => (mode === 'design' ? unitKey(s, enteredGroup) : s.id))).size
   const countBadge = selUnits > 1 ? <span className="selection-count">{selUnits}</span> : null
   if (hasRef) return <div className="right-dock">{referenceBtn}</div>
 
@@ -657,13 +666,13 @@ export function DesignPanel() {
 
   const tpl = single?.kind === 'template' ? TEMPLATES.find((t) => t.id === single.params?.template) : undefined
   const group = single?.groupId ? doc.groups.find((g) => g.id === single.groupId) : undefined
-  const pos = ownAnchorPoint(sel, anchor) ?? anchorPoint(anchorBBox(sel, b), anchor)
+  const pos = originWorld(sel, anchor, box)
   const moveBy = (dx: number, dy: number, c: boolean) => mut(c, () => st().updateShapes(editableIds(ids), (s) => ({ ...s, x: s.x + dx, y: s.y + dy })))
 
   // Templates use Studio's own settings panel: their parameters, then rotation and anchor. No size fields.
   const isText = single?.kind === 'text'
   const tabs: { id: string; label: string; icon: ReactNode }[] = []
-  if (isText) tabs.push({ id: 'font', label: 'Font', icon: <IconEditText width={20} height={20} /> })
+  if (isText) tabs.push({ id: 'font', label: 'Font', icon: <Ic.IconText size={20} /> })
   if (!tpl) tabs.push({ id: 'size', label: 'Size', icon: <MIcoSize /> })
   if (single && penEditId === single.id) tabs.push({ id: 'points', label: 'Points', icon: <Ic.IconPointAligned size={20} /> })
   if (single?.kind === 'polygon') tabs.push({ id: 'sides', label: 'Sides', icon: <MIcoHash /> })
@@ -718,8 +727,8 @@ export function DesignPanel() {
         <Field label="size" tab="size">
           <div className="size-fields">
             <div className="size-fields__inputs">
-              <NumField label="Width" adorn="W" value={w} units={units} onCommit={setW} mirrors />
-              <NumField label="Height" adorn="H" value={h} units={units} onCommit={setH} mirrors />
+              <LiveNumField live="w" label="Width" adorn="W" value={w} units={units} onCommit={setW} mirrors />
+              <LiveNumField live="h" label="Height" adorn="H" value={h} units={units} onCommit={setH} mirrors />
             </div>
             <button
               className={'lock-ratio' + (lock ? ' is-active' : '')}
@@ -801,7 +810,8 @@ export function DesignPanel() {
           })}
         <Field label="rotation" tab="rotation">
           {/* Single: absolute angle. Multi: "—" placeholder and the typed value is applied as a delta. */}
-          <NumField
+          <LiveNumField
+            live="rotation"
             label="Rotation"
             kind="angle"
             adorn="A"
@@ -809,7 +819,7 @@ export function DesignPanel() {
             placeholder="—"
             units={units}
             step={1}
-            onCommit={(v, c) => mut(c, () => rotateSelection(ids, v, anchor, !!single))}
+            onCommit={(v, c) => mut(c, () => rotateSelection(ids, single ? v - single.rotation : v, anchor, false))}
           />
         </Field>
         {doc.settings.showPosition && (

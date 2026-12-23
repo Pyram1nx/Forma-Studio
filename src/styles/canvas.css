@@ -94,6 +94,33 @@
 .cv-overlay .cv-handle--rm {
   animation-name: cv-focus-rm;
 }
+/* The turn handles: a stem with a dot (rotates the shape) or a square (turns only the box). */
+.cv-handle--turn,
+.cv-handle--turn-box {
+  cursor: grab;
+}
+.cv-handle--turn line,
+.cv-handle--turn-box line {
+  stroke-width: 2;
+}
+.cv-handle__hit {
+  fill: transparent;
+}
+.cv-handle__grip {
+  fill: var(--white);
+  stroke: var(--blue-050);
+  stroke-width: 2;
+}
+.cv-handle:hover > .cv-handle__grip,
+.cv-handle.is-active > .cv-handle__grip {
+  fill: var(--blue-050);
+}
+.cv-overlay .cv-handle--turn {
+  animation-name: cv-focus-tm;
+}
+.cv-overlay .cv-handle--turn-box {
+  animation-name: cv-focus-bm;
+}
 /* Several objects selected: the box and its handles go gray; the dimension labels stay blue. */
 .cv-overlay.is-multi .cv-bbox {
   stroke: #b9bcc6;
@@ -101,6 +128,13 @@
 .cv-overlay.is-multi .cv-handle path,
 .cv-overlay.is-multi .cv-handle line {
   stroke: #b9bcc6;
+}
+.cv-overlay.is-multi .cv-handle__grip {
+  stroke: #b9bcc6;
+}
+.cv-overlay.is-multi .cv-handle:hover > .cv-handle__grip,
+.cv-overlay.is-multi .cv-handle.is-active > .cv-handle__grip {
+  fill: #b9bcc6;
 }
 .cv-overlay.is-multi .cv-center {
   stroke: #b9bcc6;
@@ -264,6 +298,17 @@
 .cv-anchor-clear text {
   fill: var(--gray-800);
   font-size: 13px;
+  pointer-events: none;
+}
+/* While a group is open, everything outside it recedes and a dashed box marks its extent. */
+.cv-outside-group {
+  opacity: 0.3;
+}
+.cv-group-box {
+  fill: none;
+  stroke: var(--gray-600);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
   pointer-events: none;
 }
 /* Unselected shapes recede while a point is being picked. */

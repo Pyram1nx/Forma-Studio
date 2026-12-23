@@ -3,6 +3,7 @@
 // or dropped. What is waiting to go ahead is in the store (unsavedAsk); Continue runs it.
 import { useEffect } from 'react'
 import { useStore } from '../state/store'
+import { isAccountSpace } from '../storage/space'
 import * as Ic from '../ui/icons'
 
 export function UnsavedWarning() {
@@ -56,7 +57,7 @@ export function UnsavedWarning() {
         </div>
         <div className="unsaved-warn__body" id="unsaved-warn-body">
           <p>
-            You have unsaved progress in <strong>“{name}”</strong>. Those changes aren’t saved to your computer.
+            You have unsaved progress in <strong>“{name}”</strong>. Those changes aren’t saved to your computer{isAccountSpace() ? ', only to your account' : ''}.
           </p>
           <p>Are you sure you want to {ask.doing}?</p>
         </div>

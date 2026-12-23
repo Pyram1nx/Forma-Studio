@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useReducer, useRef, useState, type JSX } from 'react'
 import type { OriginPoint, OriginRef, Pt, Shape, PenContour } from '../model/types'
-import { activeOrigin, useStore } from '../state/store'
+import { activeOrigin, groupOutlineFor, isFeatureGroup, unitKey, useStore } from '../state/store'
 import { requestCut, subscribeCut, wbbox, world } from './geomCache'
 import { bake, bboxValid, distToContours, emptyBBox, pointInContours, type BBox } from '../geometry/transform'
 import { scaleModifiers } from '../geometry/modifiers'
 import { pickCurve } from './modifierOps'
-import { anchorBBox, anchorPoint, ownAnchorPoint } from './ops'
+import { anchorPoint, holdOrigin, originWorld, ownAnchorPoint, roundAngle, turnShape } from './ops'
+import { fromFrame, normAngle, selectionFrame, shapeFromFrame, shapeToFrame, toFrame, turnFrame, withBoxAngle } from './boxFrame'
+import { clearTurnLive, setTurnLive } from './turnLive'
+import { curveOf } from './curveLink'
 import { gridShown, gridSizeMm, gridSnaps, labelsShown } from './grid'
 import { GRID_SNAP_PX, OBJECT_SNAP_PX, alignLines, guideFor, orthoDelta, snapAxis, snapKindsOn, snapPoint, penTarget } from './snapTargets'
 import { fmtLen } from '../model/factory'
@@ -56,7 +59,15 @@ type Drag =
   | { kind: 'move'; start: Pt; orig: Map<string, Pt>; bbox: BBox; moved: boolean }
   /** `away` is set in the pen's point editor: the box picks points, and a press that never drags is a click away. */
   | { kind: 'marquee'; start: Pt; cur: Pt; additive: boolean; away?: Press }
-  | { kind: 'scale'; handle: Handle; anchor: Pt; ref: Pt; start: Pt; orig: Map<string, Shape>; bbox: BBox; moved: boolean }
+  /** `anchor`, `ref`, `start`, `bbox` and the shapes in `orig` are in the frame of the box, turned by `angle` (editor/boxFrame). */
+  | { kind: 'scale'; handle: Handle; anchor: Pt; ref: Pt; start: Pt; orig: Map<string, Shape>; bbox: BBox; angle: number; moved: boolean }
+  /**
+   * The round handle turns the shapes about `pivot` (their anchor), the square one only their box, about its centre.
+   * `base` is the angle it started from (0 for several shapes, which turn by an amount) and `value` where it is now.
+   * The document is only written on release: until then the canvas previews the turn, which stays smooth however
+   * much there is to recompute (text on a curve, modifiers).
+   */
+  | { kind: 'turn'; what: 'shape' | 'box'; start: Pt; last: Pt; pivot: Pt; origin: Pt; orig: Map<string, Shape>; angle: number; base: number; value: number; moved: boolean }
   | { kind: 'pinch'; dist: number; zoom: number; anchor: Pt }
   /** Mouse Nav 'pan' preset: middle-button drag zooms about its anchor point, like a pinch. */
   | { kind: 'zoom'; sy: number; zoom: number; anchor: Pt }
@@ -79,15 +90,26 @@ interface Guide {
 
 /** Screen size of one pocket tick tile (Studio shows sparse short diagonal ticks). */
 const TICK_PX = 24
+/** How far the turn handles stick out past the resize handles, and further on touch, clear of the larger targets. */
+const STEM_PX = 24
+const STEM_TOUCH = 34
 const HANDLE_MOUSE = 18
 const HANDLE_TOUCH = 28
+/** Gap (screen px) between an open group and the dashed box around it: clear of the selection brackets. */
+const GROUP_BOX_PAD = 16
 const DOUBLE_CLICK_MS = 350
 /** Extra world-space margin (screen px) when deciding whether a shape needs its band. */
 const CULL_PX = 40
 
-/** How many separate objects a selection reads as. In Design a group counts once, as in Studio. */
-function selectionUnitCount(shapes: Shape[], design: boolean): number {
-  return new Set(shapes.map((s) => (design && s.groupId ? 'g:' + s.groupId : s.id))).size
+/** The resize cursor nearest to the way a handle pulls once its box is turned. */
+function resizeCursor(h: Handle, angle: number): string {
+  const from = { lm: 0, rm: 0, tl: 45, br: 45, tm: 90, bm: 90, tr: 135, bl: 135 }[h]
+  return ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][Math.round((from + angle) / 45) % 4]
+}
+
+/** How many separate objects a selection reads as. In Design a group counts once, as in Studio, unless it is open. */
+function selectionUnitCount(shapes: Shape[], design: boolean, enteredGroup: string | null): number {
+  return new Set(shapes.map((s) => (design ? unitKey(s, enteredGroup) : s.id))).size
 }
 
 function unionBBox(shapes: Shape[]): BBox {
@@ -158,6 +180,7 @@ function AnchorPickOverlay({
   w,
   h,
   points,
+  angle,
 }: {
   x0: number
   y0: number
@@ -168,29 +191,34 @@ function AnchorPickOverlay({
   w: number
   h: number
   points?: { key: string; x: number; y: number; active: boolean }[]
+  /** Angle of the box, drawn turned about its middle. */
+  angle: number
 }) {
   const xs = { l: x0 - ANCHOR_PICK_OUT, c: (x0 + x1) / 2, r: x1 + ANCHOR_PICK_OUT }
   const ys = { t: y0 - ANCHOR_PICK_OUT, m: (y0 + y1) / 2, b: y1 + ANCHOR_PICK_OUT }
   const pts =
     points ??
     ANCHOR_POINTS.map((p) => ({ key: p, x: xs[p[1] as 'l' | 'c' | 'r'], y: ys[p[0] as 't' | 'm' | 'b'], active: p === value }))
+  const turned = angle ? `rotate(${angle} ${(x0 + x1) / 2} ${(y0 + y1) / 2})` : undefined
   return (
     <g className="cv-anchor-pick">
-      <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="cv-bbox" />
-      {pts.map(({ key, x, y, active }) => (
-        <g key={key} className="cv-anchor-point" data-anchor={key}>
-          <circle cx={x} cy={y} r={ANCHOR_SNAP_PX} className="cv-anchor-point__hit" />
-          <circle cx={x} cy={y} r={ANCHOR_RING_R} className="cv-anchor-point__ring" />
-          <rect
-            x={x - ANCHOR_SIZE / 2}
-            y={y - ANCHOR_SIZE / 2}
-            width={ANCHOR_SIZE}
-            height={ANCHOR_SIZE}
-            rx={ANCHOR_RX}
-            className={'cv-anchor-point__dot' + (active ? ' is-active' : '')}
-          />
-        </g>
-      ))}
+      <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="cv-bbox" transform={turned} />
+      <g transform={points ? undefined : turned}>
+        {pts.map(({ key, x, y, active }) => (
+          <g key={key} className="cv-anchor-point" data-anchor={key}>
+            <circle cx={x} cy={y} r={ANCHOR_SNAP_PX} className="cv-anchor-point__hit" />
+            <circle cx={x} cy={y} r={ANCHOR_RING_R} className="cv-anchor-point__ring" />
+            <rect
+              x={x - ANCHOR_SIZE / 2}
+              y={y - ANCHOR_SIZE / 2}
+              width={ANCHOR_SIZE}
+              height={ANCHOR_SIZE}
+              rx={ANCHOR_RX}
+              className={'cv-anchor-point__dot' + (active ? ' is-active' : '')}
+            />
+          </g>
+        ))}
+      </g>
       <g className="cv-anchor-title" transform={`translate(${w / 2} 40)`}>
         <text textAnchor="middle" x={10}>
           Shape Anchor
@@ -235,6 +263,7 @@ export default function Canvas() {
   const svgRef = useRef<SVGSVGElement>(null)
   const doc = useStore((s) => s.doc)
   const mode = useStore((s) => s.mode)
+  const enteredGroup = useStore((s) => s.enteredGroup)
   const tool = useStore((s) => s.tool)
   const view = useStore((s) => s.view)
   const selection = useStore((s) => s.selection)
@@ -256,7 +285,7 @@ export default function Canvas() {
 
   const touches = useRef(new Map<number, { x: number; y: number }>())
   /** Selection before the first finger went down, so a pinch can undo what that finger picked. */
-  const selectionAtTouch = useRef<string[] | null>(null)
+  const selectionAtTouch = useRef<{ selection: string[]; enteredGroup: string | null } | null>(null)
   /** Plain click on a member of a multi-selection: released without a drag, it takes just that object out. */
   const toggleOnUp = useRef<string[] | null>(null)
   const lastPtrType = useRef(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'mouse')
@@ -276,6 +305,7 @@ export default function Canvas() {
 
   const setDragBoth = (d: Drag | null) => {
     dragRef.current = d
+    if (d?.kind !== 'turn') clearTurnLive()
     setDrag(d)
   }
 
@@ -287,7 +317,13 @@ export default function Canvas() {
   }, [doc.shapes, mode])
   const selSet = useMemo(() => new Set(selection), [selection])
   const selShapes = useMemo(() => visible.filter((s) => selSet.has(s.id)), [visible, selSet])
-  const selBBox = useMemo(() => (selShapes.length ? unionBBox(selShapes) : null), [selShapes])
+  // The selection box, in its own frame (upright there). A turn in progress is previewed on it.
+  const turn = drag?.kind === 'turn' ? drag : null
+  const heldAngle = turn?.what === 'box' ? normAngle(turn.value) : undefined
+  const restFrame = useMemo(() => selectionFrame(selShapes, heldAngle), [selShapes, heldAngle])
+  const selFrame = turn?.what === 'shape' && restFrame ? turnFrame(restFrame, turn.pivot, turn.value - turn.base) : restFrame
+  const selBBox = selFrame?.b ?? null
+  const boxAngle = selFrame?.angle ?? 0
 
   // ---------- viewport size ----------
   useEffect(() => {
@@ -362,6 +398,11 @@ export default function Canvas() {
   const enterPenEdit = openPenEdit
 
   const hitTest = (p: Pt, skip?: (s: Shape) => boolean): Shape | null => {
+    // Members of the open group come first, even under something else.
+    const open = skip ? null : useStore.getState().enteredGroup
+    return (open && hitAmong(p, (s) => s.groupId !== open)) || hitAmong(p, skip)
+  }
+  const hitAmong = (p: Pt, skip?: (s: Shape) => boolean): Shape | null => {
     if (mode === 'review') return null // review shapes are display-only
     const tol = 6 / useStore.getState().view.zoom
     for (let i = visible.length - 1; i >= 0; i--) {
@@ -458,10 +499,16 @@ export default function Canvas() {
   const clearsSelectionAt = (clientX: number, clientY: number) => {
     const st = useStore.getState()
     const sel = st.doc.shapes.filter((s) => st.selection.includes(s.id))
-    if (st.mode !== 'design' || selectionUnitCount(sel, true) < 2) return true
-    const b = unionBBox(sel)
-    const p = toWorld(clientX, clientY)
+    if (st.mode !== 'design' || selectionUnitCount(sel, true, st.enteredGroup) < 2) return true
+    const box = selectionFrame(sel)
+    if (!box) return true
+    const { b } = box
+    const p = toFrame(toWorld(clientX, clientY), box.angle)
     return p.x < b.minX || p.x > b.maxX || p.y < b.minY || p.y > b.maxY
+  }
+
+  const leaveGroup = () => {
+    if (useStore.getState().enteredGroup) useStore.setState({ enteredGroup: null })
   }
 
   // ---------- drag lifecycle ----------
@@ -488,7 +535,11 @@ export default function Canvas() {
             return sb.minX >= b.minX && sb.maxX <= b.maxX && sb.minY >= b.minY && sb.maxY <= b.maxY
           })
           .map((s) => s.id)
-        if (st.mode === 'design') {
+        if (st.enteredGroup) {
+          // Inside a group the marquee picks its members one by one.
+          const own = new Set(st.doc.shapes.filter((s) => s.groupId === st.enteredGroup).map((s) => s.id))
+          inside = inside.filter((id) => own.has(id))
+        } else if (st.mode === 'design') {
           // A group is one object: the marquee takes it only when all of it is inside, and then whole.
           const ins = new Set(inside)
           const partial = new Set<string>()
@@ -499,10 +550,19 @@ export default function Canvas() {
             .map((s) => s.id)
         }
         st.select(d.additive ? [...new Set([...st.selection, ...inside])] : inside)
-      }
+      } else if (!d.additive && !st.selection.length) leaveGroup() // a click on empty canvas
     }
     // A one-finger tap on empty canvas clears the selection; a pan does not.
-    if (d.kind === 'pan' && d.tap && !d.moved && clearsSelectionAt(d.sx, d.sy)) st.select([])
+    if (d.kind === 'pan' && d.tap && !d.moved && clearsSelectionAt(d.sx, d.sy)) {
+      st.select([])
+      leaveGroup()
+    }
+    if (d.kind === 'turn' && d.moved && d.value !== d.base) {
+      st.checkpoint()
+      if (d.what === 'shape') st.patchShapes([...d.orig.keys()], (s) => turnShape(d.orig.get(s.id)!, d.pivot, d.value - d.base))
+      else st.patchShapes([...d.orig.keys()], (s) => withBoxAngle(s, d.value))
+      holdOrigin(d.origin)
+    }
     if (d.kind === 'scale' && d.moved) st.patchShapes([...d.orig.keys()], normalizeParametric)
     setGuides((g) => (g.length ? [] : g))
     setDragBoth(null)
@@ -521,16 +581,16 @@ export default function Canvas() {
     }
     if (first?.kind === 'scale' && first.moved) {
       const orig = first.orig
-      useStore.getState().patchShapes([...orig.keys()], (s) => orig.get(s.id)!)
+      useStore.getState().patchShapes([...orig.keys()], (s) => shapeFromFrame(orig.get(s.id)!, first.angle))
     }
-    if (first?.kind === 'move' || first?.kind === 'scale') {
+    if (first?.kind === 'move' || first?.kind === 'scale' || first?.kind === 'turn') {
       setDragBoth(null)
       setGuides((g) => (g.length ? [] : g))
     } else {
       if (first?.kind === 'pan') setDragBoth({ ...first, tap: false })
       endDrag()
     }
-    if (selectionAtTouch.current) useStore.getState().select(selectionAtTouch.current)
+    if (selectionAtTouch.current) useStore.setState(selectionAtTouch.current)
     selectionAtTouch.current = null
     const r = svg.getBoundingClientRect()
     const [a, b] = pts
@@ -577,10 +637,10 @@ export default function Canvas() {
         if (a) setBoxJointAnchor(joint.id, a)
       } else if (selBBox && bboxValid(selBBox)) {
         const raw = toWorld(e.clientX, e.clientY)
-        const stock = originAt(raw, selBBox, view.zoom)
+        const stock = originAt(toFrame(raw, boxAngle), selBBox, view.zoom)
         // Over a stock point it wins; elsewhere the pick lands where the red dot was snapped.
         const w = typeof stock === 'string' ? raw : snapAnchorPick(raw, st, e).pt
-        const ref = typeof stock === 'string' ? stock : originAt(w, selBBox, view.zoom)
+        const ref = typeof stock === 'string' ? stock : originAt(toFrame(w, boxAngle), selBBox, view.zoom)
         st.setOriginPoint(ref)
         // A free pick also leaves a custom anchor marker on the canvas until it is cleared.
         if (typeof ref !== 'string') st.setCustomAnchor(w)
@@ -595,7 +655,7 @@ export default function Canvas() {
     if (e.button === 1) e.preventDefault() // stop browser autoscroll on middle click
     svgRef.current?.setPointerCapture?.(e.pointerId)
     if (e.pointerType === 'touch') {
-      if (touches.current.size === 0) selectionAtTouch.current = st.selection
+      if (touches.current.size === 0) selectionAtTouch.current = { selection: st.selection, enteredGroup: st.enteredGroup }
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touches.current.size >= 2) {
         startPinch()
@@ -645,19 +705,28 @@ export default function Canvas() {
 
   /** A press that selects: picks what is under it and starts the move, pan or marquee drag. */
   const pressSelect = (e: Press) => {
-    const st = useStore.getState()
+    let st = useStore.getState()
     const p = toWorld(e.clientX, e.clientY)
     const pan = (tap: boolean) =>
       setDragBoth({ kind: 'pan', sx: e.clientX, sy: e.clientY, px: st.view.panX, py: st.view.panY, moved: false, tap })
     const hit = hitTest(p)
-    // Double-click on a pen path opens its node editor.
-    if (hit && mode === 'design' && isPenShape(hit) && !e.shiftKey && !e.metaKey && !e.altKey) {
+    // A press on anything outside the open group leaves it and selects afresh.
+    if (hit && st.enteredGroup && hit.groupId !== st.enteredGroup) {
+      leaveGroup()
+      st.select([])
+      st = useStore.getState()
+    }
+    // Double-click opens a group, with the member under the pointer selected; on a pen path (loose, or in
+    // the open group) it opens the node editor. Box joints and 3D carves stay whole.
+    const opens = !!hit?.groupId && hit.groupId !== st.enteredGroup && !hit.locked && !isFeatureGroup(st.doc, hit.groupId)
+    if (hit && mode === 'design' && (opens || isPenShape(hit)) && !e.shiftKey && !e.metaKey && !e.altKey) {
       const now = performance.now()
       const prev = lastClick.current
       lastClick.current = { t: now, x: e.clientX, y: e.clientY }
       if (prev && now - prev.t < DOUBLE_CLICK_MS && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 8) {
         lastClick.current = null
-        enterPenEdit(hit.id)
+        if (opens) st.enterGroup(hit.groupId!, [hit.id])
+        else enterPenEdit(hit.id)
         return
       }
     }
@@ -666,7 +735,7 @@ export default function Canvas() {
       if (e.shiftKey || e.metaKey) {
         // In Design a group is one object: shift-click adds or removes all of its unlocked members.
         const unit =
-          hit.groupId && mode === 'design' && !e.altKey && !hit.locked
+          hit.groupId && hit.groupId !== st.enteredGroup && mode === 'design' && !e.altKey && !hit.locked
             ? st.doc.shapes.filter((s) => s.groupId === hit.groupId && !s.locked).map((s) => s.id)
             : [hit.id]
         sel = sel.includes(hit.id) ? sel.filter((i) => !unit.includes(i)) : [...new Set([...sel, ...unit])]
@@ -681,21 +750,21 @@ export default function Canvas() {
         // it did not drag). With a single object, a click on another replaces the selection.
         const design = mode === 'design'
         const unit =
-          hit.groupId && design && !hit.locked
+          hit.groupId && hit.groupId !== st.enteredGroup && design && !hit.locked
             ? st.doc.shapes.filter((s) => s.groupId === hit.groupId && !s.locked).map((s) => s.id)
             : [hit.id]
         // Touch has no shift key: taps always accumulate into the selection, and tapping a selected one removes it.
         const multi =
           e.pointerType === 'touch'
             ? sel.length > 0
-            : selectionUnitCount(st.doc.shapes.filter((s) => sel.includes(s.id)), design) > 1
+            : selectionUnitCount(st.doc.shapes.filter((s) => sel.includes(s.id)), design, st.enteredGroup) > 1
         if (sel.includes(hit.id) && multi) {
           toggleOnUp.current = unit
         } else if (multi) {
           sel = [...new Set([...sel, ...unit])]
           st.select(sel)
         } else if (!sel.includes(hit.id)) {
-          if (hit.groupId && design && !hit.locked) {
+          if (hit.groupId && hit.groupId !== st.enteredGroup && design && !hit.locked) {
             // A plain click on a grouped element selects the whole group, so it drags as one.
             st.selectGroup(hit.groupId)
             sel = useStore.getState().selection
@@ -726,19 +795,75 @@ export default function Canvas() {
     setDragBoth({ kind: 'marquee', start: p, cur: p, additive: e.shiftKey })
   }
 
-  const startScale = (e: React.PointerEvent, h: Handle) => {
+  /** A press on one of the selection's handles: takes the pointer. False when it was a second finger, which pinches. */
+  const grabHandle = (e: React.PointerEvent): boolean => {
     e.stopPropagation() // the svg handlers do not also run for the handle
     lastPtrType.current = e.pointerType
     svgRef.current?.setPointerCapture?.(e.pointerId)
     if (e.pointerType === 'touch') {
-      if (touches.current.size === 0) selectionAtTouch.current = useStore.getState().selection
+      const { selection, enteredGroup } = useStore.getState()
+      if (touches.current.size === 0) selectionAtTouch.current = { selection, enteredGroup }
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (touches.current.size >= 2) {
         startPinch()
-        return
+        return false
       }
     }
-    if (!selBBox) return
+    return true
+  }
+
+  /** What the angle readout shows for the selection: a lone shape's rotation (or its joint's), nothing for several. */
+  const turnedShape = selShapes.length === 1 ? selShapes[0] : groupOutlineFor(doc, selection)
+
+  const startTurn = (e: React.PointerEvent, what: 'shape' | 'box') => {
+    if (!grabHandle(e) || e.button !== 0 || !selFrame) return
+    const st = useStore.getState()
+    const { b, angle } = selFrame
+    const orig = new Map(selShapes.filter((s) => !s.locked).map((s) => [s.id, s]))
+    if (!orig.size) return
+    const origin = originWorld(selShapes, activeOrigin(st.doc, st.selection) ?? 'mc', selFrame)
+    const pivot = what === 'shape' ? origin : fromFrame({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, angle)
+    const base = what === 'box' ? angle : (turnedShape?.rotation ?? 0)
+    const start = toWorld(e.clientX, e.clientY)
+    setDragBoth({ kind: 'turn', what, start, last: start, pivot, origin, orig, angle, base, value: base, moved: false })
+  }
+
+  /** Turn to where the pointer is; `snap` (Ctrl / Cmd) goes in 5° steps. */
+  const turnTo = (d: Extract<Drag, { kind: 'turn' }>, p: Pt, snap: boolean) => {
+    const st = useStore.getState()
+    if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) * st.view.zoom < 3) return
+    const at = (q: Pt) => (Math.atan2(q.y - d.pivot.y, q.x - d.pivot.x) * 180) / Math.PI
+    // The short way round, so an amount reads -10° rather than 350°.
+    const swing = normAngle(at(p) - at(d.start) + 180) - 180
+    const value = roundAngle(d.base + swing, snap)
+    if (d.moved && value === d.value) return
+    if (d.what === 'box') {
+      const box = selectionFrame(selShapes, normAngle(value))
+      if (box) setTurnLive({ w: box.b.maxX - box.b.minX, h: box.b.maxY - box.b.minY })
+    } else if (turnedShape) setTurnLive({ rotation: normAngle(value) })
+    setDragBoth({ ...d, last: p, value, moved: true })
+  }
+
+  // Ctrl / Cmd pressed or let go while the pointer rests takes effect at once.
+  const turnRef = useRef(turnTo)
+  turnRef.current = turnTo
+  const isTurning = drag?.kind === 'turn'
+  useEffect(() => {
+    if (!isTurning) return
+    const key = (e: KeyboardEvent) => {
+      const d = dragRef.current
+      if ((e.key === 'Control' || e.key === 'Meta') && !e.repeat && d?.kind === 'turn' && d.moved) turnRef.current(d, d.last, e.ctrlKey || e.metaKey)
+    }
+    window.addEventListener('keydown', key)
+    window.addEventListener('keyup', key)
+    return () => {
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', key)
+    }
+  }, [isTurning])
+
+  const startScale = (e: React.PointerEvent, h: Handle) => {
+    if (!grabHandle(e) || !selBBox) return
     const st = useStore.getState()
     const b = selBBox
     const pos = (hh: Handle): Pt => ({
@@ -748,19 +873,21 @@ export default function Canvas() {
     // Scaling is always about the anchor (the centre unless another point was picked, or a template's own
     // anchor such as the keyhole's neck centre), as in Studio.
     const origin = activeOrigin(st.doc, st.selection) ?? 'mc'
-    const anchor = ownAnchorPoint(selShapes, origin) ?? anchorPoint(b, origin)
+    const own = ownAnchorPoint(selShapes, origin)
+    const anchor = own ? toFrame(own, boxAngle) : anchorPoint(b, origin)
     // No checkpoint here: the undo step is taken on the first real movement.
     const orig = new Map<string, Shape>()
-    // Rotated shapes or multi-selections are baked so scaling is axis-aligned in world space.
+    // Shapes rotated against the box are baked, so scaling runs along its axes.
     // Box joints are never baked: the scale goes into their params.
     const joints = boxJointPartsOf(st.doc, selShapes.map((s) => s.id))
     for (const s of selShapes) {
       if (s.locked) continue
       const keep = joints.outlines.has(s.id) || joints.guides.has(s.id)
-      orig.set(s.id, s.rotation % 360 !== 0 && !keep ? bake(s) : s)
+      const f = shapeToFrame(s, boxAngle)
+      orig.set(s.id, f.rotation % 360 !== 0 && !keep ? bake(f) : f)
     }
     if (!orig.size) return
-    setDragBoth({ kind: 'scale', handle: h, anchor, ref: pos(h), start: toWorld(e.clientX, e.clientY), orig, bbox: b, moved: false })
+    setDragBoth({ kind: 'scale', handle: h, anchor, ref: pos(h), start: toFrame(toWorld(e.clientX, e.clientY), boxAngle), orig, bbox: b, angle: boxAngle, moved: false })
   }
 
   /** A free anchor pick snaps like Studio's custom anchor: to every visible shape (the selection too) and the grid. */
@@ -769,7 +896,7 @@ export default function Canvas() {
   /** Snap the free-anchor preview to the enabled targets; hidden over the nine stock points and for box joints. */
   const updateAnchorHover = (raw: Pt, st: ReturnType<typeof useStore.getState>, e: { ctrlKey: boolean; altKey: boolean }) => {
     const joint = boxJointForSelection(st.doc, st.selection)
-    if (joint || !selBBox || !bboxValid(selBBox) || typeof originAt(raw, selBBox, st.view.zoom) === 'string') {
+    if (joint || !selBBox || !bboxValid(selBBox) || typeof originAt(toFrame(raw, boxAngle), selBBox, st.view.zoom) === 'string') {
       setAnchorHover(null)
       setGuides((prev) => (prev.length ? [] : prev))
       return
@@ -835,7 +962,8 @@ export default function Canvas() {
           const b = d.bbox
           const moving = st.doc.shapes.filter((q) => d.orig.has(q.id)).map((q) => ({ ...q, ...d.orig.get(q.id)! }))
           const origin = activeOrigin(st.doc, st.selection) ?? 'mc'
-          const ap = ownAnchorPoint(moving, origin) ?? anchorPoint(anchorBBox(moving, b), origin)
+          const box = selectionFrame(moving)
+          const ap = box ? originWorld(moving, origin, box) : { x: b.minX, y: b.minY }
           const hx = snapAxis([b.minX, b.maxX, (b.minX + b.maxX) / 2, ap.x], dx, snap.xs, snap.tol, snap.grid)
           const hy = snapAxis([b.minY, b.maxY, (b.minY + b.maxY) / 2, ap.y], dy, snap.ys, snap.tol, snap.grid)
           if (hx) dx += hx.shift
@@ -851,14 +979,18 @@ export default function Canvas() {
         if (!d.moved) setDragBoth({ ...d, moved: true })
         break
       }
+      case 'turn':
+        turnTo(d, p, e.ctrlKey || e.metaKey)
+        break
       case 'scale': {
-        const { anchor, ref, handle, start } = d
-        const delta = { x: p.x - start.x, y: p.y - start.y }
-        // Studio snaps only the edge being dragged by a side handle; corners and a rotated shape never snap.
+        const { anchor, ref, handle, start, angle } = d
+        const q = toFrame(p, angle)
+        const delta = { x: q.x - start.x, y: q.y - start.y }
+        // Studio snaps only the edge being dragged by a side handle; corners, a rotated shape and a turned box never snap.
         const g: Guide[] = []
         const side = handle === 'tm' || handle === 'bm' || handle === 'lm' || handle === 'rm'
         const one = d.orig.size === 1 ? [...d.orig.values()][0] : null
-        const snap = side && !(one && one.rotation % 360 !== 0) ? snapSetup(st, e, (s) => !d.orig.has(s.id)) : null
+        const snap = side && !angle && !(one && one.rotation % 360 !== 0) ? snapSetup(st, e, (s) => !d.orig.has(s.id)) : null
         if (snap) {
           const b = d.bbox
           if (handle === 'lm' || handle === 'rm') {
@@ -890,17 +1022,20 @@ export default function Canvas() {
         const joints = boxJointPartsOf(st.doc, d.orig.keys())
         st.patchShapes([...d.orig.keys()], (s) => {
           const o = d.orig.get(s.id)!
-          if (joints.outlines.has(s.id)) return scaleBoxJoint(o, fx, fy, anchor, st.doc.units)
+          if (joints.outlines.has(s.id)) return shapeFromFrame(scaleBoxJoint(o, fx, fy, anchor, st.doc.units), angle)
           if (joints.guides.has(s.id)) return s
           // Parametric shapes are rebuilt each move (as on release) so corner radii stay round while resizing.
-          return normalizeParametric({
-            ...o,
-            x: anchor.x + (o.x - anchor.x) * fx,
-            y: anchor.y + (o.y - anchor.y) * fy,
-            sx: o.sx * fx,
-            sy: o.sy * fy,
-            ...(o.modifiers && { modifiers: scaleModifiers(o.modifiers, fx, fy) }),
-          })
+          return shapeFromFrame(
+            normalizeParametric({
+              ...o,
+              x: anchor.x + (o.x - anchor.x) * fx,
+              y: anchor.y + (o.y - anchor.y) * fy,
+              sx: o.sx * fx,
+              sy: o.sy * fy,
+              ...(o.modifiers && { modifiers: scaleModifiers(o.modifiers, fx, fy) }),
+            }),
+            angle,
+          )
         })
         for (const id of joints.outlines) syncBoxJointGuides(id)
         if (!d.moved) setDragBoth({ ...d, moved: true })
@@ -983,12 +1118,25 @@ export default function Canvas() {
     const h = hover ? visible.find((s) => s.id === hover) : undefined
     if (!h) return new Set<string>()
     // Plan elements carry their own cut type and depth, so only the hovered one lights up there.
-    if (!h.groupId || mode === 'plan' || h.locked) return new Set([h.id])
+    if (!h.groupId || h.groupId === enteredGroup || mode === 'plan' || h.locked) return new Set([h.id])
     return new Set(visible.filter((s) => s.groupId === h.groupId && !s.locked).map((s) => s.id))
-  }, [hover, visible, mode])
+  }, [hover, visible, mode, enteredGroup])
+  // The open group: a dashed box around it, with everything outside it faded.
+  const openFrame = useMemo(() => (enteredGroup ? selectionFrame(visible.filter((s) => s.groupId === enteredGroup)) : null), [enteredGroup, visible])
   if (mode === 'design') {
+    const spin = turn?.what === 'shape' ? `rotate(${turn.value - turn.base} ${turn.pivot.x} ${turn.pivot.y})` : undefined
+    // What follows a curve is laid out along it, from the top of a closed one whichever way that is turned
+    // (geometry/alongCurve), so it only turns together with an open curve.
+    const spins = (s: Shape) =>
+      !!turn?.orig.has(s.id) &&
+      !s.modifiers?.some((m) => {
+        const c = m.off ? undefined : curveOf(m)
+        return !!c?.id && (c.closed || !turn.orig.has(c.id))
+      })
     shapeEls = visible.map((s) => (
-      <DesignShape key={s.id} s={s} selected={selSet.has(s.id)} hovered={hoverSet.has(s.id) && !selSet.has(s.id)} />
+      <g key={s.id} transform={spin && spins(s) ? spin : undefined} className={enteredGroup && s.groupId !== enteredGroup ? 'cv-outside-group' : undefined}>
+        <DesignShape s={s} selected={selSet.has(s.id)} hovered={hoverSet.has(s.id) && !selSet.has(s.id)} />
+      </g>
     ))
   } else if (mode === 'plan') {
     shapeEls = visible.map((s) => {
@@ -1016,7 +1164,7 @@ export default function Canvas() {
   // The free anchor is a fraction of the selection's bounds: the regular overlay draws it, and only while
   // something is selected. The picker draws it itself so it can show it as chosen.
   const hasSelBox = !!selBBox && bboxValid(selBBox)
-  const customPt = anchorPicking && customActive && hasSelBox ? anchorPoint(anchorBBox(selShapes, selBBox!), activeOrig) : null
+  const customPt = anchorPicking && customActive && hasSelBox ? originWorld(selShapes, activeOrig, selFrame!) : null
   const customEl =
     mode === 'design' && customPt ? (
       <rect
@@ -1029,6 +1177,17 @@ export default function Canvas() {
       />
     ) : null
   let overlay: React.ReactNode = null
+  // The box on screen: drawn upright around its true middle, then turned about it.
+  const boxW = selBBox ? (selBBox.maxX - selBBox.minX) * z : 0
+  const boxH = selBBox ? (selBBox.maxY - selBBox.minY) * z : 0
+  const mid = selBBox ? fromFrame({ x: (selBBox.minX + selBBox.maxX) / 2, y: (selBBox.minY + selBBox.maxY) / 2 }, boxAngle) : { x: 0, y: 0 }
+  const cx = sx(mid.x)
+  const cy = sy(mid.y)
+  const x0 = cx - boxW / 2
+  const x1 = cx + boxW / 2
+  const y0 = cy - boxH / 2
+  const y1 = cy + boxH / 2
+  const turned = boxAngle ? `rotate(${boxAngle} ${cx} ${cy})` : undefined
   if (anchorPicking && mode === 'design' && selBBox && bboxValid(selBBox)) {
     const joint = boxJointForSelection(doc, selection)
     const jointPts = joint
@@ -1039,10 +1198,11 @@ export default function Canvas() {
       : undefined
     overlay = (
       <AnchorPickOverlay
-        x0={sx(selBBox.minX)}
-        y0={sy(selBBox.minY)}
-        x1={sx(selBBox.maxX)}
-        y1={sy(selBBox.maxY)}
+        x0={x0}
+        y0={y0}
+        x1={x1}
+        y1={y1}
+        angle={boxAngle}
         value={activeOrigin(doc, selection) ?? 'mc'}
         hasCustom={!!doc.settings.customAnchor}
         w={viewport.w}
@@ -1051,10 +1211,6 @@ export default function Canvas() {
       />
     )
   } else if (selBBox && bboxValid(selBBox) && tool === 'select' && !pen.editing) {
-    const x0 = sx(selBBox.minX)
-    const y0 = sy(selBBox.minY)
-    const x1 = sx(selBBox.maxX)
-    const y1 = sy(selBBox.maxY)
     // Studio's brackets sit 8px outside the bounds, with 10px arms.
     const pad = 8
     const L = 10
@@ -1063,7 +1219,7 @@ export default function Canvas() {
       // A selection with a reference in it: Studio's thin orange box, no handles, labels or anchor.
       overlay = (
         <g className="cv-overlay">
-          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="cv-bbox is-reference" />
+          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="cv-bbox is-reference" transform={turned} />
         </g>
       )
     } else if (mode === 'design') {
@@ -1073,7 +1229,11 @@ export default function Canvas() {
         y: hh.startsWith('t') ? hb.minY : hh.startsWith('b') ? hb.maxY : (hb.minY + hb.maxY) / 2,
       })
       const handleOrigin = activeOrigin(doc, selection) ?? 'mc'
-      const handleAnchor = ownAnchorPoint(selShapes, handleOrigin) ?? anchorPoint(hb, handleOrigin)
+      const live = turn
+      // Mid-turn the anchor stays put, unless it is a point of the box and only the box turns.
+      const heldAnchor = live && (live.what === 'shape' || typeof handleOrigin !== 'string') ? live.origin : null
+      const ownAnchor = heldAnchor ?? ownAnchorPoint(selShapes, handleOrigin)
+      const handleAnchor = ownAnchor ? toFrame(ownAnchor, boxAngle) : anchorPoint(hb, handleOrigin)
       // Studio hides the handles a selected template cannot be dragged by (the keyhole keeps only the bottom one).
       const noHandles = disallowedHandles(selShapes)
       const H = (h: Handle, x: number, y: number, dx: number, dy: number) => {
@@ -1081,7 +1241,7 @@ export default function Canvas() {
         const corner = !h.includes('m')
         const half = handleSize / 2
         return (
-          <g key={h} className={'cv-handle cv-handle--' + h} onPointerDown={(e) => startScale(e, h)}>
+          <g key={h} className={'cv-handle cv-handle--' + h} style={boxAngle ? { cursor: resizeCursor(h, boxAngle) } : undefined} onPointerDown={(e) => startScale(e, h)}>
             <rect x={x - half} y={y - half} width={handleSize} height={handleSize} fill="transparent" />
             {corner ? (
               <path d={`M${x + dx * L} ${y}H${x}V${y + dy * L}`} />
@@ -1093,68 +1253,104 @@ export default function Canvas() {
           </g>
         )
       }
-      const cx = (x0 + x1) / 2
-      const cy = (y0 + y1) / 2
       const wLabel = fmtLen(selBBox.maxX - selBBox.minX, units)
       const hLabel = fmtLen(selBBox.maxY - selBBox.minY, units)
       // Position labels: the anchor's coordinates, on the axis lines through it (Studio's X / Y pills).
       const posOn = labelsShown(doc)
-      const xLabel = `X: ${fmtLen(handleAnchor.x, units)}`
-      const yLabel = `Y: ${fmtLen(handleAnchor.y, units)}`
+      const anchorAt = fromFrame(handleAnchor, boxAngle)
+      const xLabel = `X: ${fmtLen(anchorAt.x, units)}`
+      const yLabel = `Y: ${fmtLen(anchorAt.y, units)}`
       const xW = textPillWidth(xLabel)
       const yW = textPillWidth(yLabel)
-      const wW = textPillWidth(wLabel)
-      const hW = textPillWidth(hLabel)
-      const ax = sx(handleAnchor.x)
-      const ay = sy(handleAnchor.y)
-      const hOnLeft = (x0 + x1) / 2 < viewport.w / 2
+      const ax = sx(anchorAt.x)
+      const ay = sy(anchorAt.y)
+      const hOnLeft = cx < viewport.w / 2
+      // The box's own left side is on the right of the screen once it is turned past a quarter.
+      const rad = (boxAngle * Math.PI) / 180
+      const hLeft = Math.cos(rad) < 0 ? !hOnLeft : hOnLeft
+      // How far the turned box reaches on screen, for the labels that stay level.
+      const reachX = (Math.abs(boxW * Math.cos(rad)) + Math.abs(boxH * Math.sin(rad))) / 2
+      const reachY = (Math.abs(boxW * Math.sin(rad)) + Math.abs(boxH * Math.cos(rad))) / 2
+      const left = cx - reachX
+      const right = cx + reachX
+      const top = cy - reachY
+      /** Text on the turned box is flipped rather than left upside down. */
+      const readable = (deg: number) => {
+        const t = normAngle(deg + boxAngle)
+        return t > 90 && t <= 270 ? deg + 180 : deg
+      }
+      const pill = (key: string, text: string, x: number, y: number, deg: number) => {
+        const w = textPillWidth(text)
+        return (
+          <g key={key} className="cv-label" transform={`translate(${x} ${y}) rotate(${readable(deg)})`}>
+            <rect x={-w / 2} y={-10} width={w} height={18} rx={3} />
+            <text textAnchor="middle" y={4}>
+              {text}
+            </text>
+          </g>
+        )
+      }
+      // The turn handles: a dot out of the top turns the shape, a square out of the bottom only the box.
+      const stem = lastPtrType.current === 'touch' ? STEM_TOUCH : STEM_PX
+      const dotY = y0 - pad - stem
+      const squareY = y1 + pad + stem
+      const degrees = (v: number) => `${+v.toFixed(1)}°`
+      const shapeAngle = live?.what === 'shape' && !turnedShape ? live.value : normAngle(live?.what === 'shape' ? live.value : (turnedShape?.rotation ?? 0))
+      const angleLabel = shapeAngle || live?.what === 'shape' ? degrees(shapeAngle) : null
+      const boxLabel = live?.what === 'box' ? degrees(normAngle(live.value)) : null
       // Keyed on the selection, so the handles play their entrance again on every selection change (as in Studio).
       // Several objects: the box around them is gray (Studio's group box); the measurements stay blue.
-      const multi = selectionUnitCount(selShapes, true) > 1
+      const multi = selectionUnitCount(selShapes, true, enteredGroup) > 1
       overlay = (
         <g key={selection.join(',')} className={'cv-overlay' + (multi ? ' is-multi' : '')}>
-          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="cv-bbox" />
-          {H('tl', x0 - pad, y0 - pad, 1, 1)}
-          {H('tr', x1 + pad, y0 - pad, -1, 1)}
-          {H('br', x1 + pad, y1 + pad, -1, -1)}
-          {H('bl', x0 - pad, y1 + pad, 1, -1)}
-          {H('tm', cx, y0 - pad, 0, 0)}
-          {H('bm', cx, y1 + pad, 0, 0)}
-          {H('lm', x0 - pad, cy, 0, 0)}
-          {H('rm', x1 + pad, cy, 0, 0)}
+          <g transform={turned}>
+            <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} className="cv-bbox" />
+            <g className={'cv-handle cv-handle--turn' + (live?.what === 'shape' ? ' is-active' : '')} data-handle="rotate" onPointerDown={(e) => startTurn(e, 'shape')}>
+              <title>Drag to rotate. Hold Ctrl or ⌘ for 5° steps.</title>
+              <line x1={cx} x2={cx} y1={y0 - pad} y2={dotY} />
+              <circle cx={cx} cy={dotY} r={handleSize / 2 + 2} className="cv-handle__hit" />
+              <circle cx={cx} cy={dotY} r={5} className="cv-handle__grip" />
+            </g>
+            <g className={'cv-handle cv-handle--turn-box' + (live?.what === 'box' ? ' is-active' : '')} data-handle="rotate-box" onPointerDown={(e) => startTurn(e, 'box')}>
+              <title>Drag to turn the box around the shape. Hold Ctrl or ⌘ for 5° steps.</title>
+              <line x1={cx} x2={cx} y1={y1 + pad} y2={squareY} />
+              <circle cx={cx} cy={squareY} r={handleSize / 2 + 2} className="cv-handle__hit" />
+              <rect x={cx - ANCHOR_SIZE / 2} y={squareY - ANCHOR_SIZE / 2} width={ANCHOR_SIZE} height={ANCHOR_SIZE} rx={ANCHOR_RX} className="cv-handle__grip" />
+            </g>
+            {H('tl', x0 - pad, y0 - pad, 1, 1)}
+            {H('tr', x1 + pad, y0 - pad, -1, 1)}
+            {H('br', x1 + pad, y1 + pad, -1, -1)}
+            {H('bl', x0 - pad, y1 + pad, 1, -1)}
+            {H('tm', cx, y0 - pad, 0, 0)}
+            {H('bm', cx, y1 + pad, 0, 0)}
+            {H('lm', x0 - pad, cy, 0, 0)}
+            {H('rm', x1 + pad, cy, 0, 0)}
+            {/* Width beside the rotation stem, the angle on its other side; height on the side away from the middle of the viewport. */}
+            {pill('w', wLabel, cx + 12 + textPillWidth(wLabel) / 2, y0 - 24, 0)}
+            {angleLabel && pill('a', angleLabel, cx - 12 - textPillWidth(angleLabel) / 2, y0 - 24, 0)}
+            {boxLabel && pill('b', boxLabel, cx + 12 + textPillWidth(boxLabel) / 2, squareY, 0)}
+            {pill('h', hLabel, hLeft ? x0 - 24 : x1 + 24, cy, 90)}
+          </g>
           {/* The origin marker: the usual centre dot, or the picked point (blue when snapped, red when free). */}
           {(() => {
             const o = activeOrigin(doc, selection) ?? 'mc'
-            const ap = ownAnchorPoint(selShapes, o) ?? anchorPoint(anchorBBox(selShapes, selBBox), o)
+            const ap = heldAnchor ?? originWorld(selShapes, o, selFrame!)
             const free = typeof o !== 'string'
             const cls = o === 'mc' ? 'cv-center' : 'cv-anchor-mark' + (free ? ' is-free' : '')
-            return <rect x={sx(ap.x) - ANCHOR_SIZE / 2} y={sy(ap.y) - ANCHOR_SIZE / 2} width={ANCHOR_SIZE} height={ANCHOR_SIZE} rx={ANCHOR_RX} className={cls} />
+            return <rect x={sx(ap.x) - ANCHOR_SIZE / 2} y={sy(ap.y) - ANCHOR_SIZE / 2} width={ANCHOR_SIZE} height={ANCHOR_SIZE} rx={ANCHOR_RX} className={cls} transform={boxAngle ? `rotate(${boxAngle} ${sx(ap.x)} ${sy(ap.y)})` : undefined} />
           })()}
-          {/* Width sits above the box; height goes on the side away from the middle of the viewport (as in Studio). */}
-          <g className="cv-label" transform={`translate(${cx} ${y0 - 24})`}>
-            <rect x={-wW / 2} y={-10} width={wW} height={18} rx={3} />
-            <text textAnchor="middle" y={4}>
-              {wLabel}
-            </text>
-          </g>
-          <g className="cv-label" transform={`translate(${hOnLeft ? x0 - 24 : x1 + 24} ${cy}) rotate(90)`}>
-            <rect x={-hW / 2} y={-10} width={hW} height={18} rx={3} />
-            <text textAnchor="middle" y={4}>
-              {hLabel}
-            </text>
-          </g>
           {posOn && (
             <>
               {/* Y above the box (clear of the width label); X on the side away from the height label. */}
-              <line className="cv-pos-tick" x1={ax} x2={ax} y1={y0 - 6} y2={y0 + 6} />
-              <g className="cv-label" transform={`translate(${ax} ${y0 - 50})`}>
+              <line className="cv-pos-tick" x1={ax} x2={ax} y1={top - 6} y2={top + 6} />
+              <g className="cv-label" transform={`translate(${ax} ${top - 54})`}>
                 <rect x={-yW / 2} y={-10} width={yW} height={18} rx={3} />
                 <text textAnchor="middle" y={4}>
                   {yLabel}
                 </text>
               </g>
-              <line className="cv-pos-tick" x1={hOnLeft ? x1 - 6 : x0 - 6} x2={hOnLeft ? x1 + 6 : x0 + 6} y1={ay} y2={ay} />
-              <g className="cv-label" transform={`translate(${hOnLeft ? x1 + 24 + xW / 2 : x0 - 24 - xW / 2} ${ay})`}>
+              <line className="cv-pos-tick" x1={hOnLeft ? right - 6 : left - 6} x2={hOnLeft ? right + 6 : left + 6} y1={ay} y2={ay} />
+              <g className="cv-label" transform={`translate(${hOnLeft ? right + 24 + xW / 2 : left - 24 - xW / 2} ${ay})`}>
                 <rect x={-xW / 2} y={-10} width={xW} height={18} rx={3} />
                 <text textAnchor="middle" y={4}>
                   {xLabel}
@@ -1172,8 +1368,9 @@ export default function Canvas() {
       // Left of the selection, clamped so it never leaves the viewport.
       const tipW = 96
       const tipH = 26
-      const tx = clampRange(x0 - tipW - 8, 4, viewport.w - tipW - 4)
-      const ty = clampRange((y0 + y1) / 2 - tipH / 2, 4, viewport.h - tipH - 4)
+      const wb = unionBBox(selShapes)
+      const tx = clampRange(sx(wb.minX) - tipW - 8, 4, viewport.w - tipW - 4)
+      const ty = clampRange((sy(wb.minY) + sy(wb.maxY)) / 2 - tipH / 2, 4, viewport.h - tipH - 4)
       overlay = (
         <foreignObject x={tx} y={ty} width={tipW} height={tipH} style={{ overflow: 'visible' }}>
           <div className={'cut-depth-tooltip' + (unset ? ' is-unset' : '')}>
@@ -1212,7 +1409,7 @@ export default function Canvas() {
       ? drag
         ? 'grabbing'
         : 'grab'
-      : drag?.kind === 'pinch'
+      : drag?.kind === 'pinch' || drag?.kind === 'turn'
         ? 'grabbing'
         : drag?.kind === 'zoom'
           ? 'ns-resize'
@@ -1285,6 +1482,13 @@ export default function Canvas() {
       )}
       <g transform={worldTransform}>{shapeEls}</g>
       {guideEls}
+      {openFrame && (() => {
+        const { b, angle } = openFrame
+        const m = fromFrame({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 }, angle)
+        const w = (b.maxX - b.minX) * z + 2 * GROUP_BOX_PAD
+        const h = (b.maxY - b.minY) * z + 2 * GROUP_BOX_PAD
+        return <rect className="cv-group-box" x={sx(m.x) - w / 2} y={sy(m.y) - h / 2} width={w} height={h} transform={angle ? `rotate(${angle} ${sx(m.x)} ${sy(m.y)})` : undefined} />
+      })()}
       {overlay}
       {customEl}
       {anchorPicking && mode === 'design' && anchorHover && (

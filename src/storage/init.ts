@@ -1,7 +1,8 @@
 // Start-up for local storage and account sync. main.tsx awaits this before rendering the
 // studio, the home window or the bit gallery, so every page reads its space synchronously.
 import { flushDesigns, initDesignStore, onFirstDesignSave } from './designStore'
-import { reloadOnSpaceChange } from './space'
+import { pendingMigrations } from './migrate'
+import { followOtherTabs, reloadOnSpaceChange } from './space'
 import { finishPendingClears, startSync } from './sync'
 
 /**
@@ -18,7 +19,8 @@ async function requestPersistence() {
 }
 
 export async function initStorage() {
-  await initDesignStore()
+  await initDesignStore({ migrations: pendingMigrations })
+  followOtherTabs()
   await finishPendingClears()
   onFirstDesignSave(() => void requestPersistence())
   reloadOnSpaceChange(flushDesigns)

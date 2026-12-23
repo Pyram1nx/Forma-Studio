@@ -1,9 +1,10 @@
 // The standalone pages for /3d-carve, /joinery and /systainer. Each shows one tool full
 // screen; Import takes its shapes to the studio's design, Close goes back to the studio.
-// Systainer Insert and Joinery keep designs of their own (./useToolDesign), with the Forma logo
+// Each keeps designs of its own (./useToolDesign), with the Forma logo
 // in the top left corner opening the studio's app menu for them.
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import type { ImportPayload, Units } from '../model/types'
+import CloudStatus from '../account/CloudStatus'
 import { defaultUnits, rememberUnits, useStore } from '../state/store'
 import { autosave, loadLast, setLastDesign } from '../io/projectFile'
 import { flushDesigns, persistPendingNow } from '../storage/designStore'
@@ -28,20 +29,20 @@ interface ToolProps {
   onUnitsChange: (u: Units) => void
 }
 
-/** What a tool that keeps designs takes as well (SystainerDialog, DovetailDialog). */
+/** What every tool page's dialog takes as well: its open design, and the app menu's logo. */
 interface DesignToolProps extends ToolProps {
+  /** Names the design after what is in it, unless the user has named it. */
+  onName: (name: string) => void
   saved: string | null
   onSave: (raw: string) => void
   menuButton: ReactNode
 }
 
 const TOOLS = {
-  carve3d: { title: '3D Carve', Component: lazy(() => import('./carve3d/Carve3DDialog')) as ComponentType<ToolProps> },
-  joinery: { title: 'Joinery', Component: lazy(() => import('./dovetail/DovetailDialog')) as ComponentType<DesignToolProps> },
-  systainer: { title: 'Systainer Insert', Component: lazy(() => import('./systainer/SystainerDialog')) as ComponentType<DesignToolProps> },
-} satisfies Record<ToolId, unknown>
-
-const isDesignTool = (tool: ToolId): tool is DesignTool => tool === 'systainer' || tool === 'joinery'
+  carve3d: { title: '3D Carve', kind: 'carve', Component: lazy(() => import('./carve3d/Carve3DDialog')) as ComponentType<DesignToolProps> },
+  joinery: { title: 'Joinery', kind: 'joinery', Component: lazy(() => import('./dovetail/DovetailDialog')) as ComponentType<DesignToolProps> },
+  systainer: { title: 'Systainer Insert', kind: 'systainer', Component: lazy(() => import('./systainer/SystainerDialog')) as ComponentType<DesignToolProps> },
+} satisfies Record<ToolId, { title: string; kind: DesignTool; Component: unknown }>
 
 // The page's keys, ahead of the tool's own: a capturing listener on window added before any tool
 // mounts (listeners on one target run in the order they were added), so Escape closes the menu
@@ -68,7 +69,6 @@ async function importIntoLastDesign(payload: ImportPayload) {
 }
 
 export default function ToolPage({ tool }: { tool: ToolId }) {
-  const { title } = TOOLS[tool]
   // Units follow the design the shapes will land in.
   const [units, setUnits] = useState<Units>(() => loadLast()?.units ?? defaultUnits())
   const [busy, setBusy] = useState(false)
@@ -85,11 +85,6 @@ export default function ToolPage({ tool }: { tool: ToolId }) {
 
   // Restarting into an update (started from the home window): write saves still in flight.
   useEffect(() => onPrepareRestart(persistPendingNow), [])
-
-  useEffect(() => {
-    // A tool with designs names the open one too (DesignToolPage).
-    if (!isDesignTool(tool)) document.title = `Forma Studio | ${title}`
-  }, [tool, title])
 
   const onImport = (payload: ImportPayload) => {
     importing.current = true
@@ -108,25 +103,18 @@ export default function ToolPage({ tool }: { tool: ToolId }) {
   }
 
   const props: ToolProps = { units, onClose, onImport, onUnitsChange: changeUnits }
-  const Carve = TOOLS.carve3d.Component
   return (
     <div className="App theme--design tool-page">
-      {isDesignTool(tool) ? (
-        <DesignToolPage tool={tool} props={props} />
-      ) : (
-        <Suspense fallback={<LoadingDomino withOverlay />}>
-          <Carve {...props} />
-        </Suspense>
-      )}
+      <DesignToolPage tool={tool} props={props} />
       {busy && <LoadingDomino withOverlay />}
     </div>
   )
 }
 
-/** Systainer Insert or Joinery: the open design, the logo and the app menu it opens. */
-function DesignToolPage({ tool, props }: { tool: DesignTool; props: ToolProps }) {
-  const { title, Component } = TOOLS[tool]
-  const session = useToolDesign(tool)
+/** The tool on its open design, with the logo, the app menu it opens, and the cloud saving indicator. */
+function DesignToolPage({ tool, props }: { tool: ToolId; props: ToolProps }) {
+  const { title, kind, Component } = TOOLS[tool]
+  const session = useToolDesign(kind)
   const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -171,7 +159,13 @@ function DesignToolPage({ tool, props }: { tool: DesignTool; props: ToolProps })
           {...props}
           saved={session.design.data}
           onSave={session.onSave}
-          menuButton={<LogoMenuButton open={menuOpen} onOpen={() => setMenuOpen(true)} />}
+          onName={session.suggestName}
+          menuButton={
+            <>
+              <LogoMenuButton open={menuOpen} onOpen={() => setMenuOpen(true)} />
+              <CloudStatus />
+            </>
+          }
         />
       </Suspense>
       <div className="tool-page__menu">

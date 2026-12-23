@@ -1,6 +1,6 @@
 // The Scribble pad, opened from Make Shape: a full-screen sheet like Edit Text where strokes are
 // drawn freehand. Each stroke is shown smoothed, and the Smoothness slider re-smooths them all as
-// it moves; Place Scribble puts them in the design as one shape at the centre of the view.
+// it moves; Place Scribble puts them in the design at the centre of the view, a shape per stroke, grouped.
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import type { Pt } from '../model/types'
 import { useStore } from '../state/store'
@@ -8,7 +8,7 @@ import { usePrefs } from '../state/prefs'
 import { penToD } from '../geometry/pen'
 import * as Ic from '../ui/icons'
 import { SmoothnessSlider } from './PenOptions'
-import { padContour, scribbleShape } from './scribble'
+import { padContour, placeScribble, scribbleShapes } from './scribble'
 
 export default function ScribbleDialog() {
   const open = useStore((s) => s.dialog === 'scribble')
@@ -71,10 +71,10 @@ function ScribblePad() {
 
   const place = () => {
     const { view, viewport } = st()
-    const s = scribbleShape(strokes, smoothness, { x: (viewport.w / 2 - view.panX) / view.zoom, y: (viewport.h / 2 - view.panY) / view.zoom })
-    if (!s) return
+    const shapes = scribbleShapes(strokes, smoothness, { x: (viewport.w / 2 - view.panX) / view.zoom, y: (viewport.h / 2 - view.panY) / view.zoom })
+    if (!shapes.length) return
     const wasEmpty = !st().doc.shapes.some((x) => !x.hidden)
-    st().addShapes([s])
+    placeScribble(shapes)
     close()
     if (wasEmpty) st().zoomToFit()
     window.dispatchEvent(new Event('ss:open-props-sheet'))

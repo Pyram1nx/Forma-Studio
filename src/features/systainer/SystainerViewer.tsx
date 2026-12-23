@@ -195,7 +195,10 @@ function framePose(persp: THREE.PerspectiveCamera, size: SysSize, foamTop: numbe
   // From (nearly) straight above, the rim stands that much nearer the camera than the target,
   // so perspective spreads it wider: back off by its height for it to fit too.
   const rimPad = elDeg > 60 ? Math.max(0, rim - tz) : 0
-  const dist = (Math.max(byHeight, byWidth) + rimPad) * 1.05
+  // A portrait view is width-bound, and the base's front edge stands nearer the camera than the
+  // target, so it spreads wider: back off by that too.
+  const nearPad = persp.aspect < 1 ? 150 * Math.cos(el) : 0
+  const dist = (Math.max(byHeight, byWidth + nearPad) + rimPad) * 1.05
   const position = new THREE.Vector3(dist * Math.cos(el) * Math.sin(az), -dist * Math.cos(el) * Math.cos(az), tz + dist * Math.sin(el))
   return { target, position }
 }

@@ -12,6 +12,9 @@ export const TOOL_PATHS: Record<ToolId, string> = {
   systainer: '/systainer',
 }
 
+/** The tool page of a kind of saved design. */
+export const toolIdOf = (tool: 'systainer' | 'joinery' | 'carve'): ToolId => (tool === 'carve' ? 'carve3d' : tool)
+
 export const STUDIO_PATH = '/studio'
 
 export function toolForPath(path: string): ToolId | null {

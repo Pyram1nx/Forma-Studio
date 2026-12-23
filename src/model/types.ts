@@ -166,6 +166,8 @@ export interface Shape {
   y: number
   /** Rotation in degrees, clockwise (screen). */
   rotation: number
+  /** Angle of the selection box in degrees, clockwise in the world (missing = upright). It turns with the shape, or on its own. */
+  boxAngle?: number
   sx: number
   sy: number
   /** Parametric data used to regenerate contours (e.g. rect w/h/r, text string). */

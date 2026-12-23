@@ -14,9 +14,9 @@ import { contoursToD } from '../../geometry/svgPath'
 import { boolean } from '../../geometry/offset'
 import { bboxOfContours, bboxValid, emptyBBox, worldContours } from '../../geometry/transform'
 import { SHAPER_NS } from '../../io/svgExport'
-import { passDepths, type CarvePlan } from './carvePlan'
+import { releaseCuts, type CarvePlan } from './carvePlan'
 import type { LayeredPlan } from './layers'
-import { STAGE_LABEL } from './multiSide'
+import { STAGE_LABEL, type SideResult } from './multiSide'
 import type { PlacedModel } from './loadModel'
 import { sideFrame, type SideId } from './sideAnalysis'
 
@@ -227,6 +227,7 @@ export function buildCutFiles(plan: LayeredPlan, o: CutFilesOptions): CutFile[] 
   for (const layer of plan.layers) {
     if (multiLayer) sheet.push(`=== Board ${layer.index + 1} of ${plan.layers.length}: ${L(layer.z1 - layer.z0)} thick ===`, ``)
     let first = true
+    const releases: { side: SideResult; p: CarvePlan; block: Contour; frame: { minX: number; minY: number; w: number; h: number } }[] = []
     for (const side of layer.plan.sides) {
       const block = blockRect(side.side, layer.placed, layer.offsetZ, layer.z0, layer.z1, o)
       const per = side.plans.map((p) => ({ p, items: planShapes(p, block) }))
@@ -256,33 +257,31 @@ export function buildCutFiles(plan: LayeredPlan, o: CutFilesOptions): CutFile[] 
         if (stage.role === 'cutout' && p.tabs?.bridges.length) sheet.push(`      cut the bridges only to their own (shallower) depth: they hold the part in the block for the next flip`)
         if (stage.role === 'channel')
           sheet.push(`      the cut-out's slots from this side: under the bridges only up to their underside, so the bridges stay`)
-        // The bridges come off last, in a file of their own, with the block still on this face.
-        const release = p.tabs?.release ?? []
-        if (stage.role !== 'cutout' || !release.length) return
-        no++
-        const relName = `${pad(no).padStart(width, '0')} ${multiLayer ? `Board ${layer.index + 1} · ` : ''}${side.label} · Bridge release · ${safe(p.bit.name)}.svg`
-        const relDepths = passDepths(0, p.tabs!.releaseDepth, o.passStep)
-        const relItems = relDepths.map((d, i) => ({
-          s: {
-            ...p.shapes[0],
-            name:
-              relDepths.length > 1
-                ? `${side.label} · Bridge release · pass ${i + 1}/${relDepths.length} · ${L(d)}`
-                : `${side.label} · Bridge release · ${L(d)}`,
-            cut: { type: 'online' as const, depth: d, offset: 0, bitDia: p.bit.diameter },
-          },
-          cs: release,
-        }))
-        files.push({ name: relName, text: svgFile(`${o.baseName} — ${relName}`, frame, block, relItems) })
-        sheet.push(
-          `  ${pad(no).padStart(width, '0')}  Bridge release — ${p.bit.name} (Ø${L(p.bit.diameter)}), last of all, ${side.label} face up`,
-          `      ${release.length} closed there-and-back path${release.length > 1 ? 's' : ''} over the bridges, on the line, to ${L(p.tabs!.releaseDepth)}:`,
-          relDepths.length > 1
-            ? `      cut the stacked passes in order (${relDepths.map(L).join(', ')}) until the bridge is gone`
-            : `      use Auto Pass — it plunges a little deeper on every pass back and forth until the bridge is gone`,
-        )
+        if (stage.role === 'cutout' && p.tabs?.release.length) releases.push({ side, p, block, frame })
       })
       sheet.push(``)
+    }
+    // The bridges come off last, after every setup, in a file of their own: until then they hold
+    // the part in the block. The block goes back on the cut-out's face for it.
+    for (const { side, p, block, frame } of releases) {
+      no++
+      const release = p.tabs!.release
+      const cuts = releaseCuts(p, side.label, o.units, o.passStep)
+      const relName = `${pad(no).padStart(width, '0')} ${multiLayer ? `Board ${layer.index + 1} · ` : ''}${side.label} · Bridge release · ${safe(p.bit.name)}.svg`
+      const items = cuts.map(({ name, depth }) => ({
+        s: { ...p.shapes[0], name, cut: { type: 'online' as const, depth, offset: 0, bitDia: p.bit.diameter } },
+        cs: release,
+      }))
+      files.push({ name: relName, text: svgFile(`${o.baseName} — ${relName}`, frame, block, items) })
+      if (side !== layer.plan.sides[layer.plan.sides.length - 1]) sheet.push(`Flip the block back: ${side.label} face up.`)
+      sheet.push(
+        `  ${pad(no).padStart(width, '0')}  Bridge release — ${p.bit.name} (Ø${L(p.bit.diameter)}), last of all, ${side.label} face up`,
+        `      ${release.length} closed there-and-back path${release.length > 1 ? 's' : ''} over the bridges, on the line, to ${L(p.tabs!.releaseDepth)}:`,
+        cuts.length > 1
+          ? `      cut the stacked passes in order (${cuts.map((c) => L(c.depth)).join(', ')}) until the bridge is gone`
+          : `      use Auto Pass — it plunges a little deeper on every pass back and forth until the bridge is gone`,
+        ``,
+      )
     }
   }
   if (plan.warnings.length) sheet.push(`Notes:`, ...plan.warnings.map((w) => `  - ${w}`), ``)
