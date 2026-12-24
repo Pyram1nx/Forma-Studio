@@ -45,6 +45,8 @@ function localApiPlugin(kind: string, dbEnv: { DATABASE_URL?: string; SESSION_SE
       const memory = kind === 'memory'
       if (!memory && !dbEnv.DATABASE_URL) throw new Error('FORMA_LOCAL_API=db needs DATABASE_URL (and SESSION_SECRET) in .env.development.local')
       const handle = createHandler({
+        // No email leaves a dev machine: read the reset code in the terminal.
+        sendMail: async (m) => server.config.logger.info(`\n  ✉  To ${m.to}: ${m.subject}\n${m.text}`),
         db: memory ? createMemoryDb() : createNeonDb(dbEnv.DATABASE_URL!),
         env: { SESSION_SECRET: dbEnv.SESSION_SECRET || 'local-dev-only-secret-not-for-production' },
       })

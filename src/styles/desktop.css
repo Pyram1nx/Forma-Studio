@@ -199,6 +199,12 @@
 .account-panel__link:hover {
   text-decoration: underline;
 }
+.account-panel__link--plain {
+  color: var(--gray-500);
+}
+.account-panel__row--apart {
+  justify-content: space-between;
+}
 .ss-btn--danger {
   background: var(--error-text);
   border-color: var(--error-text);

@@ -37,11 +37,19 @@ const SCHEMA = [
      window_start timestamptz NOT NULL,
      count integer NOT NULL
    )`,
+  // Added later: when the password was last reset. Older sessions end there.
+  `ALTER TABLE forma_users ADD COLUMN IF NOT EXISTS password_at timestamptz`,
+  `CREATE TABLE IF NOT EXISTS forma_resets (
+     user_id uuid PRIMARY KEY REFERENCES forma_users(id) ON DELETE CASCADE,
+     hash text NOT NULL,
+     expires_at timestamptz NOT NULL,
+     tries integer NOT NULL DEFAULT 0
+   )`,
 ]
 
 const iso = (v) => (v instanceof Date ? v : new Date(v)).toISOString()
 
-const toUser = (r) => r && { id: r.id, email: r.email, salt: r.salt, hash: r.hash, createdAt: iso(r.created_at) }
+const toUser = (r) => r && { id: r.id, email: r.email, salt: r.salt, hash: r.hash, createdAt: iso(r.created_at), passwordAt: r.password_at ? iso(r.password_at) : null }
 
 const toMeta = (r) => ({
   kind: r.kind,
@@ -101,6 +109,35 @@ export function createNeonDb(url) {
     async deleteUser(id) {
       // Items go with it (ON DELETE CASCADE).
       await q(`DELETE FROM forma_users WHERE id = $1`, [id])
+    },
+
+    /** Keep a password reset code (hashed). A new one replaces the last. */
+    async putReset(userId, hash, expiresAt) {
+      await q(
+        `INSERT INTO forma_resets (user_id, hash, expires_at) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id) DO UPDATE SET hash = excluded.hash, expires_at = excluded.expires_at, tries = 0`,
+        [userId, hash, expiresAt],
+      )
+    },
+
+    /** Count one try and return the stored hash, or null when there is no live code or no try left. */
+    async tryReset(userId, max) {
+      const rows = await q(
+        `UPDATE forma_resets SET tries = tries + 1 WHERE user_id = $1 AND expires_at > now() AND tries < $2 RETURNING hash`,
+        [userId, max],
+      )
+      return rows[0]?.hash ?? null
+    },
+
+    /** Set the new password and use the code up, in one statement. False when the code was already used. */
+    async resetPassword(userId, codeHash, { salt, hash, passwordAt }) {
+      const rows = await q(
+        `WITH used AS (DELETE FROM forma_resets WHERE user_id = $1 AND hash = $2 RETURNING user_id)
+         UPDATE forma_users SET salt = $3, hash = $4, password_at = $5 FROM used WHERE forma_users.id = used.user_id
+         RETURNING forma_users.id`,
+        [userId, codeHash, salt, hash, passwordAt],
+      )
+      return rows.length === 1
     },
 
     async listItems(userId, since, limit) {
@@ -186,6 +223,7 @@ export function createMemoryDb() {
   const users = new Map()
   const items = new Map()
   const rate = new Map()
+  const resets = new Map()
   let seq = 0
   const key = (u, k, i) => `${u}\u0000${k}\u0000${i}`
   const meta = (r) => ({ kind: r.kind, id: r.id, name: r.name, shapes: r.shapes, updatedAt: r.updatedAt, size: r.size, deleted: r.deleted, rev: r.rev })
@@ -201,7 +239,23 @@ export function createMemoryDb() {
     userById: async (id) => users.get(id) ?? null,
     async deleteUser(id) {
       users.delete(id)
+      resets.delete(id)
       for (const [k, r] of items) if (r.userId === id) items.delete(k)
+    },
+    async putReset(userId, hash, expiresAt) {
+      resets.set(userId, { hash, expiresAt, tries: 0 })
+    },
+    async tryReset(userId, max) {
+      const r = resets.get(userId)
+      if (!r || Date.parse(r.expiresAt) <= Date.now() || r.tries >= max) return null
+      r.tries++
+      return r.hash
+    },
+    async resetPassword(userId, codeHash, next) {
+      if (resets.get(userId)?.hash !== codeHash) return false
+      resets.delete(userId)
+      users.set(userId, { ...users.get(userId), ...next })
+      return true
     },
     async listItems(userId, since, limit) {
       return [...items.values()]

@@ -4,6 +4,8 @@
 // Routes (all under /api):
 //   POST   /auth/signup          { email, password }            -> session
 //   POST   /auth/login           { email, password }            -> session
+//   POST   /auth/forgot          { email }                      -> emails a reset code
+//   POST   /auth/reset           { email, code, password }      -> session
 //   GET    /auth/me                                             -> session (token refreshed when old)
 //   DELETE /account              { password }                   -> deletes the account and its data
 //   GET    /items?since=REV                                     -> changed item metadata, paged
@@ -13,10 +15,12 @@
 //   GET    /icons/search?q=      GET /icons/svg?id=   GET /icons/sets   (Find Art, no sign-in)
 //
 // Env: DATABASE_URL (Neon Postgres), SESSION_SECRET (32+ random bytes), ALLOWED_ORIGINS
-//      (comma list, for the desktop app), TOKEN_TTL_DAYS (default 30), USER_QUOTA_MB (default 50).
-import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
+//      (comma list, for the desktop app), TOKEN_TTL_DAYS (default 30), USER_QUOTA_MB (default 50),
+//      BREVO_API_KEY and MAIL_FROM (password reset emails; see mail.js).
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { createNeonDb } from './db.js'
+import { envMailer, resetEmail } from './mail.js'
 import { iconSetsRoute, iconSvgRoute, searchIconsRoute } from './icons.js'
 
 const scryptAsync = promisify(scrypt)
@@ -26,6 +30,11 @@ const KEY_LEN = 64
 const MIN_PASSWORD = 8
 const MAX_PASSWORD = 256
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,24}$/
+
+// Password reset codes: 8 digits, few tries each, so guessing one is hopeless.
+const RESET_MINUTES = 15
+const RESET_TRIES = 5
+const DAY = 24 * 60 * 60
 
 const MAX_BODY = 4 * 1024 * 1024 // Vercel refuses request bodies over 4.5 MB.
 const MAX_ITEM = 3 * 1024 * 1024
@@ -61,7 +70,7 @@ function envDb(env) {
  * Make a request handler. Tests pass an in-memory db and an env; Vercel uses the default,
  * which reads process.env on each request.
  */
-export function createHandler({ db: fixedDb, env: fixedEnv } = {}) {
+export function createHandler({ db: fixedDb, env: fixedEnv, sendMail: fixedMail } = {}) {
   return async function handle(request) {
     const env = fixedEnv ?? process.env
     const origins = (env.ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean)
@@ -73,7 +82,7 @@ export function createHandler({ db: fixedDb, env: fixedEnv } = {}) {
     let res
     try {
       if (!route) throw new HttpError(404, 'Not found.')
-      const ctx = { request, url, env, db: null }
+      const ctx = { request, url, env, db: null, sendMail: fixedMail ?? envMailer(env) }
       if (route.needsDb) {
         ctx.db = fixedDb ?? envDb(env)
         if (!ctx.db || !env.SESSION_SECRET) throw new HttpError(503, 'Accounts are not set up on this server.')
@@ -125,8 +134,8 @@ async function readJson(request) {
 const clientIp = (request) => (request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown').split(',')[0].trim()
 
 /** Slow down password guessing: per IP and per email, per 15 minutes. */
-async function limit(ctx, key, max) {
-  const n = await ctx.db.hit(key, 15 * 60)
+async function limit(ctx, key, max, seconds = 15 * 60) {
+  const n = await ctx.db.hit(key, seconds)
   if (n > max) throw new HttpError(429, 'Too many attempts. Wait a few minutes and try again.')
 }
 
@@ -134,10 +143,15 @@ async function limit(ctx, key, max) {
 
 const normalizeEmail = (raw) => String(raw ?? '').trim().toLowerCase()
 
-function checkCredentials(body) {
+function checkEmail(body) {
   const email = normalizeEmail(body.email)
-  const password = typeof body.password === 'string' ? body.password : ''
   if (!EMAIL_RE.test(email) || email.length > 254) throw new HttpError(400, 'Enter a valid email address.')
+  return email
+}
+
+function checkCredentials(body) {
+  const email = checkEmail(body)
+  const password = typeof body.password === 'string' ? body.password : ''
   if (password.length < MIN_PASSWORD) throw new HttpError(400, `Use at least ${MIN_PASSWORD} characters for the password.`)
   if (password.length > MAX_PASSWORD) throw new HttpError(400, 'That password is too long.')
   return { email, password }
@@ -182,7 +196,8 @@ async function requireUser(ctx) {
   const auth = ctx.request.headers.get('authorization') || ''
   const claims = verifyToken(ctx.env, auth.replace(/^Bearer\s+/i, ''))
   const user = claims && (await ctx.db.userById(claims.sub))
-  if (!user) throw new HttpError(401, 'Please sign in again.')
+  // A password reset signs every device out: tokens from before it no longer count.
+  if (!user || (user.passwordAt && !(claims.iat >= Date.parse(user.passwordAt)))) throw new HttpError(401, 'Please sign in again.')
   return { user, claims }
 }
 
@@ -212,6 +227,53 @@ async function login(ctx) {
   const user = await ctx.db.userByEmail(creds.email)
   if (!(await passwordMatches(user, creds.password))) throw new HttpError(401, 'Email or password is incorrect.')
   return json(200, sessionBody(ctx.env, user))
+}
+
+const emailKey = (email) => createHash('sha256').update(email).digest('hex')
+/** Codes are stored keyed with the server's secret, so the database alone does not give them away. */
+const resetHash = (env, userId, code) => sign(env, `reset:${userId}:${code}`).toString('base64')
+
+/** Email a reset code. The answer is the same whether or not the account exists. */
+async function forgot(ctx) {
+  const email = checkEmail(await readJson(ctx.request))
+  if (!ctx.sendMail) throw new HttpError(503, 'Password reset by email is not set up on this server.')
+  await limit(ctx, `forgot-ip:${clientIp(ctx.request)}`, 10)
+  // Nobody's inbox gets flooded, and one address cannot use up the day's emails.
+  await limit(ctx, `forgot:${emailKey(email)}`, 3)
+  await limit(ctx, `forgot-day:${emailKey(email)}`, 8, DAY)
+  const user = await ctx.db.userByEmail(email)
+  if (user) {
+    const code = String(randomInt(0, 1e8)).padStart(8, '0')
+    await ctx.db.putReset(user.id, resetHash(ctx.env, user.id, code), new Date(Date.now() + RESET_MINUTES * 60_000).toISOString())
+    try {
+      await ctx.sendMail(resetEmail(user.email, code, RESET_MINUTES))
+    } catch (err) {
+      console.error('reset email failed', err?.message)
+      throw new HttpError(502, 'The email could not be sent. Please try again later.')
+    }
+  }
+  return json(200, { sent: true })
+}
+
+/** Set a new password with the emailed code, and sign in. */
+async function reset(ctx) {
+  const body = await readJson(ctx.request)
+  const creds = checkCredentials(body)
+  const code = String(body.code ?? '').replace(/[\s-]/g, '')
+  const wrong = new HttpError(400, 'That code is wrong or has expired. Check the newest email, or ask for a new code.')
+  if (!/^\d{8}$/.test(code)) throw new HttpError(400, 'Enter the 8-digit code from the email.')
+  await limit(ctx, `reset-ip:${clientIp(ctx.request)}`, 30)
+  const user = await ctx.db.userByEmail(creds.email)
+  // Counts the try first, so parallel guesses cannot share one.
+  const stored = user && (await ctx.db.tryReset(user.id, RESET_TRIES))
+  if (!stored) throw wrong
+  const given = resetHash(ctx.env, user.id, code)
+  if (stored.length !== given.length || !timingSafeEqual(Buffer.from(stored), Buffer.from(given))) throw wrong
+  const salt = randomBytes(16)
+  const next = { salt: salt.toString('base64'), hash: await hashPassword(creds.password, salt), passwordAt: new Date().toISOString() }
+  // Uses the code up in the same step: it works once.
+  if (!(await ctx.db.resetPassword(user.id, stored, next))) throw wrong
+  return json(200, sessionBody(ctx.env, { ...user, ...next }))
 }
 
 async function me(ctx) {
@@ -323,6 +385,8 @@ const iconSets = (ctx) => iconRoute(iconSetsRoute, ctx, 'public, max-age=3600, s
 const ROUTES = {
   'POST /auth/signup': { fn: signup, needsDb: true },
   'POST /auth/login': { fn: login, needsDb: true },
+  'POST /auth/forgot': { fn: forgot, needsDb: true },
+  'POST /auth/reset': { fn: reset, needsDb: true },
   'GET /auth/me': { fn: me, needsDb: true },
   'DELETE /account': { fn: deleteAccount, needsDb: true },
   'GET /items': { fn: listItems, needsDb: true },

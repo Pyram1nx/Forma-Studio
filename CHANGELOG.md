@@ -4,6 +4,7 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Forgot password?** Get a code by email and choose a new password. Your other devices are signed out.
 - **Everything saves to your account**: Systainers, joints, 3D carves, traces, tape presets and custom bits now
   sync next to your studio designs. Bits added on two devices are merged, so neither device loses any.
 - **Cloud icon**: signed in, a small cloud beside the logo shows how saving stands: arrows turn while it saves, then

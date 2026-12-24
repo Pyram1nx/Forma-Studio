@@ -58,6 +58,7 @@ Everything is local-first. The app never waits for the network to save.
    | `VITE_API_URL` | `/api` |
    | `ALLOWED_ORIGINS` | `tauri://localhost,http://tauri.localhost,https://tauri.localhost` (desktop app) |
    | `USER_QUOTA_MB` | optional, default `50` |
+   | `BREVO_API_KEY`, `MAIL_FROM` | password reset emails, see [below](#password-reset-emails) |
 
    `VITE_API_URL` switches accounts on in the build. Preview builds do not get it, so they
    run accounts-off, and they never receive the database URL or the session secret.
@@ -68,6 +69,29 @@ Everything is local-first. The app never waits for the network to save.
    `VITE_API_URL` to `https://<your domain>/api`. The release workflow builds the
    installers with it.
 7. Redeploy once (*Deployments → … → Redeploy*) so the build picks up the variables.
+
+## Password reset emails
+
+*Forgot password?* emails an 8-digit code (15 minutes, 5 tries, works once) through
+[Brevo](https://www.brevo.com): free, 300 emails a day, no credit card, and no domain of your
+own needed. Until it is set up, asking for a code says that it is not. Setting a new password
+signs every device out.
+
+1. Create a Brevo account. Use a mailbox made for the app, not a personal one: people who
+   get the email may see the address.
+2. *Settings → Senders*: add that address as a sender and confirm it from the email Brevo sends.
+3. *Settings → SMTP & API → API keys*: create a key.
+4. *Settings → Security → Authorized IPs*: make sure blocking is **deactivated** for API keys.
+   Vercel's addresses change all the time, and Brevo can start blocking new ones by itself after
+   30 quiet days. If resets stop working, look here first.
+5. In Vercel, *Settings → Environment Variables*, **Production only**, *Sensitive*:
+   `BREVO_API_KEY` (the key) and `MAIL_FROM` (the sender address). Then redeploy.
+6. Try it with your own account. Without a domain of your own, Brevo sends from one of its own
+   addresses in place of a Gmail or Outlook one, and mail can land in spam. A domain that is
+   verified in Brevo fixes both.
+
+Failures are in the Vercel function logs as `reset email failed`, with Brevo's reason.
+In local development (`FORMA_LOCAL_API`) nothing is sent: the code shows in the terminal.
 
 ## Visitor statistics
 
@@ -97,7 +121,7 @@ deployments (accounts off). To deploy by hand: `npx vercel --prod` from an up-to
 - **Deployments**: only from `main` (protected) or your own Vercel CLI login.
 - **Releases**: unchanged (tag ruleset and the owner check in `release.yml`).
 - **API protections**: scrypt password hashes, HMAC-signed bearer tokens (no cookies, so no
-  CSRF), per-IP and per-email rate limits on sign-in, sizes and quotas checked server-side,
+  CSRF), per-IP and per-email rate limits on sign-in and password resets, sizes and quotas checked server-side,
   every query scoped to the signed-in account, and CORS only for the desktop app's origins.
 
 ## Moving off AWS
@@ -122,4 +146,4 @@ saved on their device, so nothing is lost.
 - Vercel's free Hobby plan is for non-commercial use. A commercial site needs Pro.
 - Safari may clear website storage after weeks without a visit. People who rely on Safari
   should sign in (designs then live in the account) or use Save to keep `.forma` files.
-- There is no password reset by email yet (it needs an email service).
+- Brevo's free plan sends 300 emails a day. Past that, password resets fail until the next day.

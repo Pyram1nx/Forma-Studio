@@ -108,6 +108,13 @@ async function authenticate(path: string, email: string, password: string): Prom
 export const signUp = (email: string, password: string) => authenticate('/auth/signup', email, password)
 export const signIn = (email: string, password: string) => authenticate('/auth/login', email, password)
 
+/** Email a password reset code, if there is an account with this address. */
+export const requestReset = (email: string) => api('POST', '/auth/forgot', { body: { email } })
+
+/** Set a new password with the emailed code. Signs in, like signIn. */
+export const resetPassword = async (email: string, code: string, password: string): Promise<Session> =>
+  toSession(await api<SessionReply>('POST', '/auth/reset', { body: { email, code, password } }))
+
 /** Make this account the selected one on this device. */
 export function selectSession(s: Session) {
   storeSession(s)

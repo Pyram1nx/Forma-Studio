@@ -4,6 +4,8 @@ export interface DbUser {
   salt: string
   hash: string
   createdAt: string
+  /** When the password was last reset by email. */
+  passwordAt?: string | null
 }
 
 export interface ItemMeta {
@@ -23,6 +25,9 @@ export interface Db {
   userByEmail(email: string): Promise<DbUser | null>
   userById(id: string): Promise<DbUser | null>
   deleteUser(id: string): Promise<void>
+  putReset(userId: string, hash: string, expiresAt: string): Promise<void>
+  tryReset(userId: string, max: number): Promise<string | null>
+  resetPassword(userId: string, codeHash: string, next: { salt: string; hash: string; passwordAt: string }): Promise<boolean>
   listItems(userId: string, since: number, limit: number): Promise<ItemMeta[]>
   getItem(userId: string, kind: string, id: string): Promise<(ItemMeta & { data: string | null }) | null>
   itemSize(userId: string, kind: string, id: string): Promise<{ size: number; deleted: boolean } | null>

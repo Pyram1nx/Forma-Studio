@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHandler } from '../server/app.js'
 import { createMemoryDb } from '../server/db.js'
+import { envMailer, type Mail } from '../server/mail.js'
 
 const env = { SESSION_SECRET: 'test-secret-test-secret-test-secret', ALLOWED_ORIGINS: 'tauri://localhost' }
 let handle: (r: Request) => Promise<Response>
@@ -63,6 +64,95 @@ describe('accounts', () => {
     const off = createHandler({ env: {} })
     const res = await off(new Request('https://forma.test/api/auth/me'))
     expect(res.status).toBe(503)
+  })
+})
+
+describe('password reset', () => {
+  let mails: Mail[] = []
+  beforeEach(() => {
+    mails = []
+    handle = createHandler({ db: createMemoryDb(), env, sendMail: async (m) => void mails.push(m) })
+  })
+  afterEach(() => void vi.useRealTimers())
+  const forgot = (email = 'a@example.com') => call('POST', '/auth/forgot', { email })
+  const reset = (code: string, password = 'brand new pass', email = 'a@example.com') => call('POST', '/auth/reset', { email, code, password })
+  const lastCode = () => /(\d{4} \d{4})/.exec(mails[mails.length - 1].text)![1]
+  const wrongOf = (code: string) => (code[0] === '1' ? '2' : '1') + code.slice(1)
+
+  it('emails a code that sets a new password once, and signs other devices out', async () => {
+    const old = await signup()
+    await new Promise((r) => setTimeout(r, 5))
+    expect((await forgot(' A@example.com ')).status).toBe(200)
+    expect(mails).toHaveLength(1)
+    expect(mails[0].to).toBe('a@example.com')
+    expect(mails[0].html).toContain(lastCode())
+    const done = await reset(lastCode())
+    expect(done.status).toBe(200)
+    expect(done.body.id).toBe(old.id)
+    expect((await call('GET', '/auth/me', undefined, done.body.token)).status).toBe(200)
+    expect((await call('GET', '/auth/me', undefined, old.token)).status).toBe(401)
+    expect((await call('POST', '/auth/login', { email: 'a@example.com', password: 'correct horse' })).status).toBe(401)
+    expect((await call('POST', '/auth/login', { email: 'a@example.com', password: 'brand new pass' })).status).toBe(200)
+    expect((await reset(lastCode(), 'another pass')).status).toBe(400)
+  })
+
+  it('answers the same for an unknown address, and sends nothing', async () => {
+    await signup()
+    const known = await forgot()
+    const unknown = await forgot('nobody@example.com')
+    expect([unknown.status, unknown.body]).toEqual([known.status, known.body])
+    expect(mails).toHaveLength(1)
+    expect((await reset(lastCode(), 'brand new pass', 'nobody@example.com')).status).toBe(400)
+  })
+
+  it('gives each code five tries, and only the newest one works', async () => {
+    await signup()
+    await forgot()
+    const first = lastCode()
+    for (let i = 0; i < 5; i++) expect((await reset(wrongOf(first))).status).toBe(400)
+    expect((await reset(first)).status).toBe(400)
+    await forgot()
+    if (lastCode() !== first) expect((await reset(first)).status).toBe(400)
+    expect((await reset(lastCode())).status).toBe(200)
+  })
+
+  it('lets codes expire, and checks the new password before using one', async () => {
+    await signup()
+    await forgot()
+    expect((await reset(lastCode(), 'short')).status).toBe(400)
+    vi.useFakeTimers({ now: Date.now() + 16 * 60_000, toFake: ['Date'] })
+    expect((await reset(lastCode())).status).toBe(400)
+  })
+
+  it('limits emails per address', async () => {
+    await signup()
+    const got = []
+    for (let i = 0; i < 4; i++) got.push((await forgot()).status)
+    expect(got).toEqual([200, 200, 200, 429])
+    expect(mails).toHaveLength(3)
+  })
+
+  it('says so when email is not set up or fails', async () => {
+    handle = createHandler({ db: createMemoryDb(), env })
+    expect((await forgot()).status).toBe(503)
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    handle = createHandler({ db: createMemoryDb(), env, sendMail: async () => Promise.reject(new Error('no')) })
+    await signup()
+    expect((await forgot()).status).toBe(502)
+    quiet.mockRestore()
+  })
+
+  it('sends through Brevo when its key and sender are set', async () => {
+    const mail = { to: 'a@example.com', subject: 's', text: 't', html: 'h' }
+    expect(envMailer({ BREVO_API_KEY: 'k' })).toBeNull()
+    const f = vi.fn(async () => new Response('{}', { status: 201 }))
+    await envMailer({ BREVO_API_KEY: 'k', MAIL_FROM: 'app@example.com' }, f as unknown as typeof fetch)!(mail)
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('https://api.brevo.com/v3/smtp/email')
+    expect((init.headers as Record<string, string>)['api-key']).toBe('k')
+    expect(JSON.parse(init.body as string)).toEqual({ sender: { name: 'Forma Studio', email: 'app@example.com' }, to: [{ email: 'a@example.com' }], subject: 's', textContent: 't', htmlContent: 'h' })
+    const bad = envMailer({ BREVO_API_KEY: 'k', MAIL_FROM: 'app@example.com' }, (async () => new Response('bad key', { status: 401 })) as unknown as typeof fetch)!
+    await expect(bad(mail)).rejects.toThrow('401')
   })
 })
 

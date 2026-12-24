@@ -51,7 +51,7 @@ export default function LegalPage() {
           If you create an account, the server stores your email address, a salted hash of your password (never the password
           itself) and what you save to the account, so it can sync between your devices. You can delete the account, and its
           data with it, from the Account page. IP addresses are used for a short time to limit repeated sign-up and sign-in
-          attempts.
+          attempts. If you ask to reset your password, your email address goes to Brevo, the email service that delivers the code.
         </p>
         <p>
           The website counts visits with Vercel Web Analytics, which sets no cookies. The hosting provider processes technical

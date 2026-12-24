@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { accountsEnabled, deleteAccount, selectSession, signIn, signUp, type Session } from './api'
+import { accountsEnabled, deleteAccount, requestReset, resetPassword, selectSession, signIn, signUp, type Session } from './api'
 import {
   copyLocalDesigns,
   countLocalDesignsToCopy,
@@ -38,8 +38,118 @@ export default function AccountPanel() {
   return <SignedIn session={session} />
 }
 
+/** Select the account that was just signed in to. True when it stayed on the page (no reload). */
+async function enter(s: Session, again?: Session): Promise<boolean> {
+  if (again && s.id === again.id) {
+    // Same account: same storage space, so no reload. Pick up syncing where it stopped.
+    selectSession(s)
+    void syncNow()
+    window.dispatchEvent(new Event('formastudio:session-renewed'))
+    return true
+  }
+  await enterAccount(s)
+  return false
+}
+
+/** Forgot password: email a code, then set a new password with it. */
+function ResetForm({ email: first, again, onBack }: { email: string; again?: Session; onBack: () => void }) {
+  const [email, setEmail] = useState(first)
+  const [sent, setSent] = useState(false)
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setError('')
+    setNote('')
+    setBusy(true)
+    try {
+      await fn()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+    setBusy(false)
+  }
+  const send = () =>
+    run(async () => {
+      await requestReset(email)
+      if (sent) setNote('Sent again. Use the code in the newest email.')
+      setCode('')
+      setSent(true)
+    })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    void (sent ? run(async () => enter(await resetPassword(email, code, password), again)) : send())
+  }
+
+  return (
+    <form className="account-panel" onSubmit={submit}>
+      {sent ? (
+        <p>
+          If there is an account for <strong>{email}</strong>, an 8-digit code is on its way. It works for 15 minutes. Not there? Look in your spam folder.
+        </p>
+      ) : (
+        <p>Enter your account’s email and we’ll send you a code to choose a new password.</p>
+      )}
+      {!sent && (
+        <label className="ss-field">
+          <span className="ss-label">email</span>
+          <span className="ss-input">
+            <input type="email" autoComplete="email" required autoFocus readOnly={!!again} value={email} onChange={(e) => setEmail(e.target.value)} />
+          </span>
+        </label>
+      )}
+      {sent && (
+        <>
+          <label className="ss-field">
+            <span className="ss-label">code from the email</span>
+            <span className="ss-input">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                autoFocus
+                pattern="\s*(\d\s*){8}"
+                title="The 8 digits from the email"
+                maxLength={12}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </span>
+          </label>
+          <label className="ss-field">
+            <span className="ss-label">new password</span>
+            <span className="ss-input">
+              <input type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </span>
+          </label>
+          <p className="ss-muted">At least 8 characters. Your other devices are signed out.</p>
+        </>
+      )}
+      {note && <p className="ss-muted">{note}</p>}
+      {error && <p className="account-panel__error">{error}</p>}
+      <button className="ss-btn ss-btn--primary" type="submit" disabled={busy}>
+        {busy ? 'Please wait…' : sent ? 'Set password and sign in' : 'Email me a code'}
+      </button>
+      <div className="account-panel__row account-panel__row--apart">
+        <button type="button" className="account-panel__link account-panel__link--plain" onClick={onBack} disabled={busy}>
+          Back to sign in
+        </button>
+        {sent && (
+          <button type="button" className="account-panel__link account-panel__link--plain" onClick={() => void send()} disabled={busy}>
+            Send a new code
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}
+
 function SignInForm({ again }: { again?: Session }) {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin')
   const [email, setEmail] = useState(again?.email ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -52,20 +162,14 @@ function SignInForm({ again }: { again?: Session }) {
     try {
       const s = mode === 'signup' && !again ? await signUp(email, password) : await signIn(email, password)
       setPassword('')
-      if (again && s.id === again.id) {
-        // Same account: same storage space, so no reload. Pick up syncing where it stopped.
-        selectSession(s)
-        void syncNow()
-        window.dispatchEvent(new Event('formastudio:session-renewed'))
-        setBusy(false)
-        return
-      }
-      await enterAccount(s)
+      if (await enter(s, again)) setBusy(false)
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
     }
   }
+
+  if (mode === 'reset') return <ResetForm email={email} again={again} onBack={() => setMode('signin')} />
 
   return (
     <form className="account-panel" onSubmit={submit}>
@@ -116,6 +220,11 @@ function SignInForm({ again }: { again?: Session }) {
       <button className="ss-btn ss-btn--primary" type="submit" disabled={busy}>
         {busy ? 'Please wait…' : mode === 'signup' && !again ? 'Create account' : 'Sign in'}
       </button>
+      {mode === 'signin' && (
+        <button type="button" className="account-panel__link account-panel__link--plain" onClick={() => setMode('reset')}>
+          Forgot password?
+        </button>
+      )}
       {again && (
         <button type="button" className="ss-btn" disabled={busy} onClick={() => void leaveAccount({ keepUnsynced: true })}>
           Use this device without an account
