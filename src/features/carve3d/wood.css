@@ -1,0 +1,261 @@
+/* Leave the space between the panels free for orbiting and zooming. */
+.c3d-main.is-wood {
+  --library-w: 252px;
+  --editor-w: 284px;
+  background: var(--gray-50);
+}
+.is-wood .c3d-viewer {
+  inset: 56px calc(15px + var(--editor-w)) 0 calc(15px + var(--library-w));
+}
+.wood-top .c3d-top__info {
+  font-size: 15px;
+  font-weight: 500;
+  margin-right: 12px;
+}
+.wood-panels .ss-panel {
+  position: absolute;
+  top: 68px;
+  max-height: calc(100% - 83px);
+  padding: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-size: 13px;
+}
+.wood-library {
+  width: var(--library-w);
+  left: 15px;
+}
+.wood-editor {
+  width: var(--editor-w);
+  right: 15px;
+}
+.wood-tabs {
+  display: none;
+}
+.wood-row, .wood-search, .wood-color, .wood-save {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wood-row strong {
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.wood-action {
+  font: 500 12px var(--font-ui);
+  background: none;
+  border: none;
+  color: var(--blue-060);
+  cursor: pointer;
+  padding: 3px 0;
+}
+.wood-action:hover {
+  text-decoration: underline;
+}
+.wood-search, .wood-color, .wood-save input {
+  border-radius: 8px;
+  background: var(--white);
+  border: 1px solid var(--gray-200);
+  padding: 0 8px;
+  height: 32px;
+  flex-shrink: 0;
+}
+.wood-panels input {
+  min-width: 0;
+  color: var(--gray-800);
+  font: inherit;
+}
+.wood-color input[type=text], .wood-search input {
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  flex: 1;
+}
+.wood-search:focus-within, .wood-color:focus-within {
+  border-color: var(--blue-050);
+}
+.wood-search svg {
+  color: var(--gray-500);
+}
+.wood-grid, .wood-colors {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wood-grid {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 3px;
+  margin: -3px;
+}
+.wood-grid .ss-muted {
+  grid-column: 1 / -1;
+}
+.wood-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+  min-width: 0;
+  cursor: pointer;
+  border: 1px solid var(--gray-200);
+  background: var(--white);
+  color: var(--gray-800);
+  border-radius: 9px;
+  font: 500 12px var(--font-ui);
+  padding: 3px 3px 6px;
+  overflow-wrap: anywhere;
+}
+.wood-tile:hover {
+  border-color: var(--gray-400);
+}
+.wood-tile[aria-pressed=true] {
+  border-color: var(--blue-050);
+  box-shadow: 0 0 0 1px var(--blue-050);
+  color: var(--blue-060);
+  background: var(--blue-lighter);
+}
+.wood-sample {
+  display: block;
+  background-image: var(--samples);
+  background-size: var(--scale);
+  aspect-ratio: 192 / 88;
+  border-radius: 6px;
+  padding: 4px;
+}
+.wood-sample svg {
+  display: block;
+  margin-left: auto;
+  padding: 1px;
+  border-radius: 50%;
+  color: var(--on-accent);
+  background: var(--blue-050);
+}
+.wood-color {
+  margin-top: 5px;
+  padding: 0 5px;
+  gap: 6px;
+}
+.wood-color input[type=color] {
+  cursor: pointer;
+  height: 22px;
+  width: 25px;
+  border: none;
+  padding: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.wood-color input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.wood-color input::-webkit-color-swatch {
+  border: none;
+}
+.wood-color input[type=text] {
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.wood-options {
+  display: grid;
+  gap: 5px;
+}
+.wood-panels .ss-seg button {
+  flex: 1;
+  white-space: nowrap;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.wood-grain, .wood-save {
+  padding-top: 10px;
+  border-top: 1px solid var(--gray-100);
+}
+.wood-grain .wood-row {
+  margin-bottom: 4px;
+}
+.wood-slider {
+  display: grid;
+  grid-template-columns: 77px 1fr 54px;
+  align-items: center;
+  gap: 5px;
+  min-height: 31px;
+  font-size: 12px;
+}
+.wood-slider input {
+  margin: 0;
+  width: 100%;
+  accent-color: var(--blue-050);
+  cursor: pointer;
+}
+.wood-slider span {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--gray-600);
+}
+.wood-save input {
+  flex: 1;
+}
+.wood-save .ss-btn {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+.wood-editor [role=alert] {
+  color: var(--error-text);
+}
+@media (max-width: 960px) {
+  .c3d-main.is-wood {
+    --sheet: min(45%, 400px);
+  }
+  .is-wood .c3d-viewer {
+    inset: 60px 0 var(--sheet);
+  }
+  .wood-panels {
+    position: absolute;
+    inset: auto 8px 0;
+    height: var(--sheet);
+    display: flex;
+    flex-direction: column;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+  .wood-tabs {
+    display: flex;
+    justify-content: center;
+  }
+  .wood-tabs .ss-seg {
+    width: 190px;
+  }
+  .wood-panels .ss-panel {
+    position: static;
+    width: 100%;
+    max-height: none;
+    padding: 12px;
+  }
+  .wood-panels[data-tab=species] .wood-editor,
+  .wood-panels[data-tab=settings] .wood-library,
+  .wood-library > .wood-row {
+    display: none;
+  }
+  .wood-grid {
+    grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+  }
+  .wood-slider {
+    min-height: 36px;
+  }
+}
+@media (max-width: 480px) {
+  .c3d-top.wood-top, .wood-top .c3d-top__end {
+    gap: 4px;
+  }
+  .wood-top .c3d-top__end .ss-btn, .wood-top .ss-seg button {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+}

@@ -1,0 +1,55 @@
+/* Review in 3D, over the flat Review canvas until its first sheet is built. */
+.rv3d {
+  position: absolute;
+  inset: 0;
+  color: var(--gray-900);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.rv3d.is-ready {
+  opacity: 1;
+}
+/* Customize takes the whole screen, over the studio's own buttons. */
+.rv3d.is-wood {
+  z-index: 40;
+}
+.rv3d.is-wood .c3d-top {
+  left: 15px;
+}
+.rv3d-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 15px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 30px);
+  font-size: 13px;
+  color: var(--gray-800);
+}
+.rv3d-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--gray-200);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+}
+.rv3d-bar__row .ss-input {
+  width: 96px;
+}
+.rv3d-bar__row .ss-btn {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  gap: 6px;
+}
+.rv3d-note {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--white) 85%, transparent);
+  text-align: center;
+}

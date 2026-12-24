@@ -838,7 +838,7 @@ export async function buildMultiSidePlan(
     if (s.stages.length || side === 'top' || side === 'bottom') setups.push(s)
     for (const x of s.dropped)
       warnings.push(
-        `${SIDE_LABEL[side]}: moment ${x.moment} (${x.bit.name}) is left out — it works ${fmtLen(s.faceOffset + x.depthFrom, st.units)} down, deeper than it reaches (${fmtLen(reachDepth(x.bit, st.holderAllowance), st.units)}).`,
+        `${SIDE_LABEL[side]}: bit ${x.moment} (${x.bit.name}) is left out — it works ${fmtLen(s.faceOffset + x.depthFrom, st.units)} down, deeper than it reaches (${fmtLen(reachDepth(x.bit, st.holderAllowance), st.units)}).`,
       )
     if (!s.work) continue
     if (!toMoments(st.bits).length) {
@@ -1114,7 +1114,6 @@ export async function buildMultiSidePlan(
           outputs: st.outputs,
           units: st.units,
           multiSide: true,
-          rings: st.outputs.pocket,
           rest,
           reachCheck: straight && stage.depthTo > finerTo + 1e-6,
           reachFrom: setup.faceOffset + finerTo,
@@ -1133,7 +1132,7 @@ export async function buildMultiSidePlan(
         const u = plan.unreached
         narrowest = Math.min(narrowest, u.width)
         warnings2.push(
-          `${label}: ${u.count > 1 ? `${u.count} spots` : 'a spot'} narrower than ${stage.bit.name} stay${u.count > 1 ? '' : 's'} uncut (the narrowest about ${fmtLen(u.width, st.units)} wide, at ${fmtLen(u.depth, st.units)}) — add a moment with a bit of ${fmtLen(u.width, st.units)} or less.`,
+          `${label}: ${u.count > 1 ? `${u.count} spots` : 'a spot'} narrower than ${stage.bit.name} stay${u.count > 1 ? '' : 's'} uncut (the narrowest about ${fmtLen(u.width, st.units)} wide, at ${fmtLen(u.depth, st.units)}) — add a bit of ${fmtLen(u.width, st.units)} or less.`,
         )
       }
       for (const w of plan.warnings) {

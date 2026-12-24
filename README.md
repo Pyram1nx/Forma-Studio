@@ -23,7 +23,7 @@ settings across devices.
 | Plan | Cut type (on line, guide, inside, pocket, outside), depth, offset, bit diameter (⅛ ¼ ½ presets + bit library: owned bits first, with a suggestion for the current cut and a link into the bit gallery), live tool-width preview. The cut path can be shown for every shape (Cut path display setting), drawn as marching cut paths. Units are also switchable here. |
 | Review | Depth-shaded material preview |
 | Files | Autosave + Open Recent (browser storage), **Save / Open `.forma` files on your computer** (writes back to the same file in Chrome / Edge), Export SVG for Origin. New, Open, Import and Open Recent ask before discarding unsaved changes. |
-| 3D Carve | Route `/3d-carve`. STL/OBJ/GLB/GLTF, units + up-axis + fit-to-size, Shaper's real catalogue of 20 bits (`docs/research/shaper-bits.json`, including the 3 that come in the box), step-down / layers / stock / margin, per-layer contour (guide) + compensated toolpath (on line) + pocket region (pocket), optional through-cut. Stage bits default to what you own in the **bit gallery** |
+| 3D Carve | Route `/3d-carve`. Full-screen 3D view with a left toolbar (Size, Sides, Bits, Bridges, Cut Order, Fine Tuning), one small card per tool, and a bottom bar to create, step through and play the cuts. STL/OBJ/GLB/GLTF, units + up-axis + fit-to-size, Shaper's real catalogue of 20 bits (`docs/research/shaper-bits.json`, including the 3 that come in the box), step-down / layers / stock / margin, per-layer contour (guide) + compensated toolpath (on line) + pocket region (pocket), optional through-cut. Stage bits default to what you own in the **bit gallery** |
 | Bits | **Bit gallery** (route `/bits`, the home window, the studio menu): every Shaper bit with photo, specs and product link, plus your own additions. Mark what you own (quantity, notes) and Plan and 3D Carve suggest the best bit for each cut from the ones you have. Kept in this browser; product photos stay on Shaper's CDN (`scripts/fetch-bit-images.mjs` fetches local, git-ignored copies) |
 | Paper Scan | Camera or photo upload, automatic paper corner detection with draggable corners, A3/A4/A5/Letter/Legal/Tabloid/custom, lighting correction, adaptive ink threshold, centerline or outline tracing, stroke-width estimate |
 
@@ -72,7 +72,7 @@ npm run dev
 
 ```bash
 npm run build      # type-check + production build into dist/
-npm run preview    # serve the production build locally
+npm run preview    # serve the production build locally (build:local instead of build adds sign-in)
 npm test           # unit tests (vitest): geometry, editor state, SVG and project file I/O
 ```
 
@@ -168,7 +168,8 @@ version when a design changed on two devices. See `src/storage/` and
 
 Accounts are optional. A build has them when `VITE_API_URL` is set (`/api` on Vercel, where
 `api/` and `server/` run as Vercel Functions on Neon Postgres). Without it, accounts are off
-and everything else works. To try accounts locally, see [CONTRIBUTING.md](CONTRIBUTING.md).
+and everything else works. A copy you run yourself with `npm run dev` signs in through the live
+site, with your normal account; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Project layout
 

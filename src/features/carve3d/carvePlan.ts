@@ -120,11 +120,6 @@ export interface CarveSettings {
    * flip reaches them) and their scan is skipped. Default false.
    */
   multiSide?: boolean
-  /**
-   * false = the plan is outline-only (no pocket regions): the cutting animation must not
-   * ring-clear the layer, just follow the outlines. Default true.
-   */
-  rings?: boolean
   /** Identifies the inputs this plan was made from. The dialog compares it with its current key. */
   key?: string
   /**
@@ -169,6 +164,19 @@ export interface CarveCut {
   /** 1-based layer whose path this is (the deepest layer of a stack of identical paths). */
   layer: number
   contours: Contour[]
+  /** Per contour, the depth its manual passes start from, mm (see passDepths). */
+  from: number[]
+}
+
+/** A pocket as it goes into the files: a terrace cleared to one floor. */
+export interface CarvePocket {
+  /** Floor depth below the plan top, mm. */
+  depth: number
+  /** 1-based layer whose floor this is. */
+  layer: number
+  /** Depth its manual passes start from, mm (see passDepths). */
+  from: number
+  region: Contour[]
 }
 
 /** Waste no bit of the face reached (see CarveSettings.reachCheck). */
@@ -244,15 +252,18 @@ export interface CarvePlan {
    * away (see releasePaths). Null without a through-cut.
    */
   tabs: { through: Contour[]; bridges: Contour[]; bridgeDepth: number; bridgeDepths: number[]; release: Contour[]; releaseDepth: number } | null
-  /** false = outline-only plan: the animation follows the outlines without ring-clearing. */
-  rings: boolean
+  /** The pockets as they are cut, shallow first. Empty without pocket output. */
+  pockets: CarvePocket[]
+  /** Manual depth passes the shapes are stacked with, mm; 0 = one shape per cut, for Auto Pass. */
+  passStep: number
+  /** The `cuts` go into the files (toolpath output is on). */
+  online: boolean
   /** Waste left standing because it is narrower than the bits (only with reachCheck). */
   unreached?: Unreached | null
   /**
    * The on-line toolpaths as they are cut: a path that runs unchanged through several layers
    * comes once, at the deepest of them, and paths inside drop-out openings are left out. What the
-   * preview draws; `layers[].path` keeps every layer's full path (the animation and the finished
-   * surface step down layer by layer, as Auto Pass does).
+   * preview draws and the animation follows; `layers[].path` keeps every layer's full path.
    */
   cuts: CarveCut[]
 }
@@ -1081,6 +1092,7 @@ export async function buildCarvePlan(
   // once instead of once per layer above its floor. The reach regions shrink with depth (the
   // forbidden region only grows), so the terraces tile the full pocket of the first layer.
   const pocketShapes: Omit<Shape, 'id'>[] = []
+  const cutPockets: CarvePocket[] = []
   for (let k = 0; k < pockets.length; k++) {
     const { i, d, region } = pockets[k]
     const deeper = pockets[k + 1]
@@ -1090,6 +1102,7 @@ export async function buildCarvePlan(
     // Crumbs are no pocket, and pieces inside a drop-out opening fall out with its plug.
     if (tidy.length) tidy = splitRegions(tidy).filter((piece) => absArea(piece) >= 0.5 && !fallsOut(piece, 0)).flatMap(outsideChannel).flat()
     if (!tidy.length || absArea(tidy) < 0.5) continue
+    cutPockets.push({ depth: d, layer: i, from: passFrom, region: tidy })
     // A terrace is cut from the top of the stage down to its own floor.
     emit(pocketShapes, `${prefix}${L(i)} · pocket`, tidy, 'pocket', d, passFrom, { source: '3d', layer: i, role: 'pocket', bitId: bit.id, note: `${note(d)} · terrace: clear to this floor` })
   }
@@ -1100,20 +1113,21 @@ export async function buildCarvePlan(
   const cuts: CarveCut[] = []
   const byLayer = new Map<number, Stack[]>()
   for (const s of stackPaths(cutPaths)) byLayer.set(s.last, [...(byLayer.get(s.last) ?? []), s])
+  /** Manual passes start where the run of identical paths starts: above it the path was another. */
+  const runFrom = (first: number) => (first > 0 ? depths[first - 1] : passFrom)
   for (const [k, ss] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
     const i = k + 1
     const d = depths[k]
-    cuts.push({ depth: d, layer: i, contours: ss.map((s) => s.contour) })
+    cuts.push({ depth: d, layer: i, contours: ss.map((s) => s.contour), from: ss.map((s) => runFrom(s.first)) })
     if (!st.outputs.toolpath) continue
-    // Manual passes start where the run of identical paths starts: above it the path was another.
+    // With manual passes one stack per starting depth, without them one shape per layer.
     const groups = new Map<number, Stack[]>()
-    // (one shape per layer without them).
     for (const s of ss) {
       const g = passStep ? s.first : k
       groups.set(g, [...(groups.get(g) ?? []), s])
     }
     for (const [first, g] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
-      const from = first > 0 ? depths[first - 1] : passFrom
+      const from = runFrom(first)
       const span = passStep && first < k ? ` · same path from ${L(first + 1)}` : ''
       emit(shapes, `${prefix}${L(i)} · toolpath`, g.map((s) => s.contour), 'online', d, from, { source: '3d', layer: i, role: 'toolpath', bitId: bit.id, note: `${note(d)}${span}` })
     }
@@ -1206,7 +1220,9 @@ export async function buildCarvePlan(
     outline,
     throughCut,
     tabs: tabPlan,
-    rings: st.rings ?? true,
+    pockets: cutPockets,
+    passStep,
+    online: st.outputs.toolpath,
     unreached,
     cuts,
   }

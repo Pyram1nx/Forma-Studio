@@ -3,8 +3,8 @@
 // render loop and calls update(dt) once per frame.
 import * as THREE from 'three'
 import { COLORS } from '../../ui/colors'
-import { radiusAtHeight, type Bit } from './bits'
-import type { CarvePlan } from './carvePlan'
+import type { Bit } from './bits'
+import { buildBitMesh } from './bitMesh'
 import {
   bitProfile,
   cloneHeightfield,
@@ -14,13 +14,18 @@ import {
   type BitProfile,
   type Heightfield,
 } from './heightfield'
-import { buildRoute, type RoutePoint } from './toolRoute'
+import type { RoutePoint } from './toolRoute'
 
 /** Cutting feed at speed 1, mm/s. Rapids run RAPID_RATIO times faster. */
 const FEED = 150
 const RAPID_RATIO = 3
-/** Visual spin of the bit while it cuts, rad/s. */
-const SPIN = 40
+/**
+ * Visual spin of the bit, rad/s: about one turn a second, clockwise from above like a router. Far
+ * slower than life on purpose: near a flute's spacing per frame the bit would seem to stand still.
+ */
+const SPIN = 6
+/** How long the bit takes to run down once it is paused, or let go of on the timeline, s. */
+const RUN_DOWN = 0.5
 /** Wall-clock budget for stamping in one frame; past it the bit simply moves slower. */
 const FRAME_BUDGET_MS = 8
 /** Largest time step the simulation takes, s (a tab switch must not teleport the bit). */
@@ -32,65 +37,19 @@ const MAX_SPAWN_PER_FRAME = 400
 const GRAVITY = 3000
 /** Dead particles are parked here, far outside any view. */
 const PARK = 1e6
-/** Helical pitch of the flute stripes, mm. */
-const FLUTE_PITCH = 12
-
-const FLUTE_SILVER = 0xc9ced6
-const FLUTE_STRIPE = 0x3c424c
-const SHANK_GREY = 0x9aa1ab
 
 const WOOD = new THREE.Color(COLORS.wood)
 
-/**
- * Lathe model of the bit, tip at local z = 0, shank along +Z. Vertex colours give the flutes a
- * silver body with two dark helical stripes, so the spin reads on screen.
- */
-function buildBitMesh(bit: Bit): THREE.Mesh {
-  const flute = bit.fluteLength
-  const shankR = (bit.shankDiameter ?? bit.diameter) / 2
-  const top = Math.max(bit.overallLength ?? flute + 30, flute + 1)
-  const points: THREE.Vector2[] = [new THREE.Vector2(0, 0)]
-  const N = 32
-  for (let k = 0; k <= N; k++) {
-    const h = (flute * k) / N
-    points.push(new THREE.Vector2(Math.max(0, radiusAtHeight(bit, h)), h))
-  }
-  points.push(new THREE.Vector2(shankR, flute), new THREE.Vector2(shankR, top), new THREE.Vector2(0, top))
-
-  const geo = new THREE.LatheGeometry(points, 40)
-  // Lathe axis is Y; rotating +90° about X maps it onto +Z with the tip at z = 0.
-  geo.rotateX(Math.PI / 2)
-
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute
-  const colors = new Float32Array(pos.count * 3)
-  const c = new THREE.Color()
-  for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i)
-    if (z > flute + 1e-6) {
-      c.setHex(SHANK_GREY)
-    } else {
-      const turn = (Math.atan2(pos.getY(i), pos.getX(i)) / (2 * Math.PI)) * 2 - z / FLUTE_PITCH
-      const f = turn - Math.floor(turn)
-      c.setHex(f < 0.25 ? FLUTE_STRIPE : FLUTE_SILVER)
-    }
-    colors[i * 3] = c.r
-    colors[i * 3 + 1] = c.g
-    colors[i * 3 + 2] = c.b
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.35 }) // no env map, so keep metalness low or it renders black
-  return new THREE.Mesh(geo, mat)
-}
-
 export interface CarveAnimationOptions {
   parent: THREE.Group
-  plan: CarvePlan
+  /** The bit's path (see replay.ts). */
+  route: RoutePoint[]
   bit: Bit
-  /** Uncut height map. The animation owns it and mutates its heights. */
+  /** The stock as the cuts before this one left it. The animation owns it and mutates its heights. */
   hf: Heightfield
   /** [top + skirt, bottom] materials. Not disposed here: the caller owns them. */
   solidMaterials: THREE.Material[]
+  dustColor?: THREE.Color
 }
 
 export class CarveAnimation {
@@ -114,10 +73,9 @@ export class CarveAnimation {
 
   private readonly geometry: THREE.BufferGeometry
   private readonly mesh: THREE.Mesh
-  private readonly bitGroup: THREE.Group
-  private readonly bitMesh: THREE.Mesh
-  private readonly bitMat: THREE.Material
+  private readonly bitMesh: ReturnType<typeof buildBitMesh>
   private readonly dust: THREE.Points
+  private readonly dustColor: THREE.Color
   private readonly dustMat: THREE.PointsMaterial
   private readonly dustPos: Float32Array
   private readonly dustVel: Float32Array
@@ -141,18 +99,20 @@ export class CarveAnimation {
   private speed = 1
   private running = false
   private finished = false
-  private spinning = false
+  /** Seconds of spin left; full while playing, topped up by every scrub. */
+  private spinLeft = 0
   private disposed = false
   /** Rows touched by stamps this frame. */
   private jMin = Infinity
   private jMax = -Infinity
 
   constructor(opts: CarveAnimationOptions) {
-    const { parent, plan, bit, hf, solidMaterials } = opts
+    this.dustColor = opts.dustColor ?? WOOD
+    const { parent, route, bit, hf, solidMaterials } = opts
     this.parent = parent
     this.hf = hf
     this.pristine = cloneHeightfield(hf)
-    this.route = buildRoute(plan, bit)
+    this.route = route
     const n = this.route.length
     this.segLen = new Float64Array(Math.max(0, n - 1))
     this.cum = new Float64Array(Math.max(1, n))
@@ -172,10 +132,8 @@ export class CarveAnimation {
     parent.add(this.mesh)
 
     this.bitMesh = buildBitMesh(bit)
-    this.bitMat = this.bitMesh.material as THREE.Material
-    this.bitGroup = new THREE.Group()
-    this.bitGroup.add(this.bitMesh)
-    parent.add(this.bitGroup)
+    this.bitMesh.visible = route.length > 0
+    parent.add(this.bitMesh)
 
     this.dustPos = new Float32Array(PARTICLES * 3).fill(PARK)
     this.dustVel = new Float32Array(PARTICLES * 3)
@@ -191,7 +149,7 @@ export class CarveAnimation {
     parent.add(this.dust)
 
     this.placeAt(0)
-    this.bitGroup.position.set(this.cx, this.cy, this.cz)
+    this.bitMesh.position.set(this.cx, this.cy, this.cz)
   }
 
   get playing(): boolean {
@@ -212,7 +170,6 @@ export class CarveAnimation {
 
   pause(): void {
     this.running = false
-    this.spinning = false
   }
 
   /** Multiplier on the base feed. Values <= 0 are ignored. */
@@ -220,7 +177,7 @@ export class CarveAnimation {
     if (Number.isFinite(multiplier) && multiplier > 0) this.speed = multiplier
   }
 
-  /** Restore the uncut stock and rewind to the start. Leaves the animation paused. */
+  /** Restore the starting stock and rewind to the start. Leaves the animation paused. */
   reset(): void {
     if (this.disposed) return
     this.hf.h.set(this.pristine.h)
@@ -229,20 +186,20 @@ export class CarveAnimation {
     this.t = 0
     this.running = false
     this.finished = false
-    this.spinning = false
+    this.spinLeft = 0
     this.pending = 0
     this.credit = 0
     this.dustLife.fill(0)
     this.dustPos.fill(PARK)
     this.dustDirty = true
     this.placeAt(0)
-    this.bitGroup.position.set(this.cx, this.cy, this.cz)
+    this.bitMesh.position.set(this.cx, this.cy, this.cz)
     this.onProgress?.(0)
   }
 
   /**
    * Jump to a fraction (0..1) of the route length, cutting everything before it. Going backwards
-   * rewinds to uncut stock and re-cuts up to the point. Keeps the play/pause state.
+   * rewinds to the starting stock and re-cuts up to the point. Keeps the play/pause state.
    */
   seek(fraction: number): void {
     if (this.disposed || !Number.isFinite(fraction)) return
@@ -280,7 +237,8 @@ export class CarveAnimation {
     this.dustDirty = true
     this.finished = this.seg >= last
     this.running = wasRunning && !this.finished
-    this.bitGroup.position.set(this.cx, this.cy, this.cz)
+    this.spinLeft = RUN_DOWN
+    this.bitMesh.position.set(this.cx, this.cy, this.cz)
     this.onProgress?.(this.progress)
   }
 
@@ -290,15 +248,20 @@ export class CarveAnimation {
     const step = Math.min(Math.max(dt, 0), MAX_DT)
     this.jMin = Infinity
     this.jMax = -Infinity
-    this.spinning = false
-    if (this.running) this.advance(step)
+    if (this.running) {
+      this.spinLeft = RUN_DOWN
+      this.advance(step)
+    }
     if (this.jMax >= this.jMin) syncHeightfieldGeometry(this.geometry, this.hf, [this.jMin - 1, this.jMax + 1])
 
     this.spawnSawdust()
     this.stepSawdust(step)
 
-    if (this.spinning) this.bitMesh.rotation.z = (this.bitMesh.rotation.z + SPIN * step) % (2 * Math.PI)
-    this.bitGroup.position.set(this.cx, this.cy, this.cz)
+    if (this.spinLeft > 0) {
+      this.bitMesh.rotation.z = (this.bitMesh.rotation.z - SPIN * (this.spinLeft / RUN_DOWN) * step) % (2 * Math.PI)
+      this.spinLeft = Math.max(0, this.spinLeft - step)
+    }
+    this.bitMesh.position.set(this.cx, this.cy, this.cz)
 
     if (this.running) {
       this.onProgress?.(this.progress)
@@ -310,10 +273,10 @@ export class CarveAnimation {
     if (this.disposed) return
     this.disposed = true
     this.running = false
-    this.parent.remove(this.mesh, this.bitGroup, this.dust)
+    this.parent.remove(this.mesh, this.bitMesh, this.dust)
     this.geometry.dispose()
     this.bitMesh.geometry.dispose()
-    this.bitMat.dispose()
+    this.bitMesh.material.dispose()
     this.dust.geometry.dispose()
     this.dustMat.dispose()
   }
@@ -321,7 +284,6 @@ export class CarveAnimation {
   private complete(): void {
     this.running = false
     this.finished = true
-    this.spinning = false
     this.onComplete?.()
   }
 
@@ -356,7 +318,6 @@ export class CarveAnimation {
       const n = cutting ? Math.max(1, Math.ceil(d / this.stepLen)) : 1
       const t0 = this.t
       timeLeft -= d / rate
-      if (cutting) this.spinning = true
 
       let overBudget = false
       for (let k = 1; k <= n; k++) {
@@ -403,21 +364,21 @@ export class CarveAnimation {
       const a = Math.random() * 2 * Math.PI
       const ca = Math.cos(a)
       const sa = Math.sin(a)
-      // Radial throw plus the rim's tangential speed, which runs with the spin (+Z, counter-clockwise).
+      // Radial throw plus the rim's tangential speed, which runs with the spin (clockwise from above).
       const vr = 150 + 350 * Math.random()
       const vt = 150 + 350 * Math.random()
       const k = i * 3
       this.dustPos[k] = this.cx + R * ca
       this.dustPos[k + 1] = this.cy + R * sa
       this.dustPos[k + 2] = this.cz + 1.5 * Math.random()
-      this.dustVel[k] = ca * vr - sa * vt
-      this.dustVel[k + 1] = sa * vr + ca * vt
+      this.dustVel[k] = ca * vr + sa * vt
+      this.dustVel[k + 1] = sa * vr - ca * vt
       this.dustVel[k + 2] = 100 + 300 * Math.random()
       this.dustLife[i] = 0.5 + 0.9 * Math.random()
       const b = 0.7 + 0.4 * Math.random()
-      this.dustCol[k] = Math.min(1, WOOD.r * b)
-      this.dustCol[k + 1] = Math.min(1, WOOD.g * b)
-      this.dustCol[k + 2] = Math.min(1, WOOD.b * b)
+      this.dustCol[k] = Math.min(1, this.dustColor.r * b)
+      this.dustCol[k + 1] = Math.min(1, this.dustColor.g * b)
+      this.dustCol[k + 2] = Math.min(1, this.dustColor.b * b)
     }
     this.dustDirty = true
   }

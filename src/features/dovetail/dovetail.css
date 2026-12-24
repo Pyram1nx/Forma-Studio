@@ -465,6 +465,14 @@ svg.dt-photo__img {
   color: var(--gray-600);
 }
 
+.dt-wood {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  gap: 6px;
+  flex: none;
+  pointer-events: auto;
+}
 .jt-summary {
   background: color-mix(in srgb, var(--white) 75%, transparent);
   border-radius: 6px;

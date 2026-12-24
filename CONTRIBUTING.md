@@ -21,8 +21,21 @@ The studio opens at `/studio`, the account view at `/account`, and the home page
 
 ### Accounts and sync in local development
 
-Accounts are off by default, and the app works fully without them. To work on accounts or
-sync, create `.env.development.local` (git-ignored) with:
+`npm run dev` has accounts on, with nothing to set up: sign in at `http://localhost:5173` with
+your normal Forma Studio account. The dev server forwards `/api` to the live site over HTTPS,
+so your password is checked there, and no key or database address is needed on your computer.
+The production build does the same with `npm run build:local` and `npm run preview`.
+
+- **It is your real account.** Designs you change or delete locally change everywhere. Use the
+  test database below when you work on accounts, sync or storage code.
+- **Only at `localhost`.** Through a tunnel or a network address, signing in is refused, because
+  other people's passwords would pass through your computer.
+- **Sign out when you are done** on a shared computer. The session is kept in the browser for
+  `localhost:5173`, where any other project you run on that same port could read it.
+- `FORMA_API_TARGET=off` in `.env.development.local` turns accounts off.
+
+To work on accounts or sync, use a throwaway database instead. Create `.env.development.local`
+(git-ignored) with:
 
 ```bash
 FORMA_LOCAL_API=memory

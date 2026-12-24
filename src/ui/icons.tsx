@@ -70,6 +70,12 @@ export function FormaLogo({ size = 40, ...rest }: P) {
 export const IconUndo = I(<><path d="M10 3.5l-5 5 5 5" /><path d="M5 8.5h8.5a5.5 5.5 0 0 1 0 11H10" /></>)
 // Redo is the undo glyph mirrored left-to-right.
 export const IconRedo = I(<><path d="M14 3.5l5 5-5 5" /><path d="M19 8.5h-8.5a5.5 5.5 0 0 0 0 11H14" /></>)
+export const IconCustomize = I(<>
+  <path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z" />
+  <circle cx="7.5" cy="11.5" r="1" fill="currentColor" />
+  <circle cx="9.5" cy="7.5" r="1" fill="currentColor" />
+  <circle cx="14.5" cy="7.5" r="1" fill="currentColor" />
+</>)
 export const IconSearch = I(<><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.1 15.1L20 20" /></>)
 /** Pen tool: a nib over a Bézier anchor with its handle. */
 export const IconMoon = I(<><path d="M20.5 13.8A8.75 8.75 0 1 1 10.2 3.5a7 7 0 0 0 10.3 10.3Z" /></>)
@@ -186,6 +192,10 @@ export const IconRestart = I(<><path d="M4 12a8 8 0 1 0 2.3-5.7" /><path d="M4 4
 export const IconCube = I(<><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9Z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></>)
 /** 3D Carve: a ball-nose cutter over the bowl it has carved. */
 export const IconCarve = I(<><path d="M9.5 3v6.5a2.5 2.5 0 0 0 5 0V3" /><path d="M3 12h4a5 5 0 0 0 10 0h4v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></>)
+/** 3D Carve's rail: the size (a box measured along two edges), the faces to carve, and the bridges. */
+export const IconCarveSize = I(<><rect x="8" y="3" width="13" height="13" rx="1.5" /><path d="M8 20.5h13M8 19v3M21 19v3M3.5 3v13M2 3h3M2 16h3" /></>)
+export const IconCarveSides = I(<><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9Z" /><path d="M4 7.5 12 12v9l-8-4.5Z" fill="currentColor" fillOpacity={0.35} /><path d="m12 12 8-4.5" /></>)
+export const IconCarveBridge = I(<><rect x="3" y="4" width="18" height="16" rx="2" /><rect x="8" y="8.5" width="8" height="7" rx="1" fill="currentColor" fillOpacity={0.2} /><path d="M3 12h5M16 12h5" strokeWidth={3} /></>)
 /** Joinery: two boards meeting in a dovetail. */
 export const IconDovetail = I(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 14.5h5.5L7 9.5h10l-1.5 5H21" /></>)
 /** A Systainer: the contour of the turning catch on its front, with a thin line near the top. */

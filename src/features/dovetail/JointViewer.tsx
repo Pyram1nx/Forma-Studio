@@ -7,54 +7,27 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { COLORS, hexNum, paintBackdrop } from '../../ui/colors'
 import { useDarkFade } from '../../state/theme'
 import * as R from './region'
-import type { JointModel } from './joints'
+import type { BoardSolid, JointModel } from './joints'
+import { DEFAULT_WOOD, type Wood } from '../carve3d/wood'
+import { createWood } from '../carve3d/woodMaterial'
 import { boardGeometry } from './boardGeometry'
 
 export interface JointViewerProps {
   model: JointModel
   /** Pull the tail board off the pins (animated). */
   apart: boolean
+  wood?: Wood
 }
 
-/** Light wood with long grain along u; tinted per board. */
-function woodTexture(): THREE.CanvasTexture {
-  const S = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = S
-  canvas.height = S
-  const g = canvas.getContext('2d')
-  if (g) {
-    g.fillStyle = '#ffffff'
-    g.fillRect(0, 0, S, S)
-    let seed = 7654321
-    const rnd = () => {
-      seed = (seed * 16807) % 2147483647
-      return seed / 2147483647
-    }
-    for (let i = 0; i < 200; i++) {
-      const y0 = rnd() * S
-      const k = 1 + Math.floor(rnd() * 3)
-      const amp = 1 + rnd() * 4
-      const phase = rnd() * Math.PI * 2
-      g.strokeStyle = `rgba(110, 70, 30, ${(0.05 + rnd() * 0.14).toFixed(3)})`
-      g.lineWidth = 0.5 + rnd() * 1.5
-      for (const dy of [-S, 0, S]) {
-        g.beginPath()
-        for (let x = 0; x <= S; x += 4) {
-          const y = y0 + dy + Math.sin((x / S) * k * Math.PI * 2 + phase) * amp
-          if (x === 0) g.moveTo(x, y)
-          else g.lineTo(x, y)
-        }
-        g.stroke()
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.repeat.set(1 / 140, 1 / 140)
-  return tex
+/**
+ * A board's place in its log: grain along the board, growth rings across its width and thickness.
+ * Joint space is x = b, y = c, z = a (see boardGeometry), so each board has its own axes.
+ */
+function boardLog(grain: BoardSolid['grain'], width: number) {
+  const m = new THREE.Matrix4()
+  if (grain === 'c') m.set(0, 1, 0, 0, 0, 0, 1, -width / 2, 1, 0, 0, 0, 0, 0, 0, 1)
+  else m.set(1, 0, 0, 0, 0, 0, 1, -width / 2, 0, -1, 0, 0, 0, 0, 0, 1)
+  return m
 }
 
 interface View {
@@ -64,6 +37,8 @@ interface View {
   pin: THREE.Group
   grid: THREE.GridHelper
   background: THREE.Color
+  /** Each board is a piece of the same species with its own grain. */
+  timber: { tail: ReturnType<typeof createWood>; pin: ReturnType<typeof createWood> }
   mats: { tail: THREE.MeshStandardMaterial; pin: THREE.MeshStandardMaterial; edge: THREE.LineBasicMaterial }
   /** Animated slide-off amount, eased toward `target`. */
   explode: { now: number; target: number; dist: number }
@@ -78,7 +53,7 @@ function clearGroup(g: THREE.Group) {
   }
 }
 
-export default function JointViewer({ model, apart }: JointViewerProps) {
+export default function JointViewer({ model, apart, wood = DEFAULT_WOOD }: JointViewerProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const tailLabel = useRef<HTMLSpanElement>(null)
   const pinLabel = useRef<HTMLSpanElement>(null)
@@ -114,10 +89,11 @@ export default function JointViewer({ model, apart }: JointViewerProps) {
     grid.rotation.x = Math.PI / 2
     scene.add(grid)
 
-    const tex = woodTexture()
+    const timber = { tail: createWood(), pin: createWood() }
+    const solid = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
     const mats = {
-      tail: new THREE.MeshStandardMaterial({ map: tex, color: hexNum(COLORS.wood), roughness: 0.78, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
-      pin: new THREE.MeshStandardMaterial({ map: tex, color: 0xc89a62, roughness: 0.78, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+      tail: timber.tail.material(solid),
+      pin: timber.pin.material(solid),
       edge: new THREE.LineBasicMaterial({ color: hexNum(COLORS.cutLine), transparent: true, opacity: 0.45 }),
     }
     const tail = new THREE.Group()
@@ -162,7 +138,7 @@ export default function JointViewer({ model, apart }: JointViewerProps) {
       place(tailLabel.current, anchors.tail, TAIL_FACE, tail.position.x)
       place(pinLabel.current, anchors.pin, PIN_FACE)
     })
-    viewRef.current = { camera, controls, tail, pin, grid, background, mats, explode, anchors }
+    viewRef.current = { camera, controls, tail, pin, grid, background, timber, mats, explode, anchors }
 
     return () => {
       viewRef.current = null
@@ -172,7 +148,8 @@ export default function JointViewer({ model, apart }: JointViewerProps) {
       clearGroup(tail)
       clearGroup(pin)
       for (const m of Object.values(mats)) m.dispose()
-      tex.dispose()
+      timber.tail.dispose()
+      timber.pin.dispose()
       grid.geometry.dispose()
       ;(grid.material as THREE.Material).dispose()
       controls.dispose()
@@ -229,6 +206,17 @@ export default function JointViewer({ model, apart }: JointViewerProps) {
       v.camera.updateProjectionMatrix()
     }
   }, [model])
+
+  // The wood only sets uniforms, so trying species never rebuilds the boards.
+  const { width } = model
+  const tailGrain = model.tail.grain
+  const pinGrain = model.pin.grain
+  useEffect(() => {
+    const v = viewRef.current
+    if (!v) return
+    v.timber.tail.update(wood, boardLog(tailGrain, width))
+    v.timber.pin.update({ ...wood, seed: wood.seed + 1 }, boardLog(pinGrain, width))
+  }, [wood, width, tailGrain, pinGrain])
 
   useEffect(() => {
     if (viewRef.current) viewRef.current.explode.target = apart ? 1 : 0

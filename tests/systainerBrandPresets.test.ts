@@ -1,22 +1,55 @@
 // Customize's brand presets (src/features/systainer/brandPresets.ts) and the lid logo library
 // they draw on (lidLogos.ts, public/images/lid-logos).
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BRAND_PRESETS, inkFor, logoBox, presetColors, presetOf, searchPresets } from '../src/features/systainer/brandPresets'
 import { LID_LOGOS } from '../src/features/systainer/lidLogos'
-import { cleanLook, LID_FIELDS, LOOK_PARTS } from '../src/features/systainer/look'
+import { cleanLook, LID_FIELDS, LOOK_PARTS, MAX_SVG_BYTES, roundSvgNumbers } from '../src/features/systainer/look'
+import { elementPen, UNIT_MM } from '../src/io/svgSource'
+import { flattenPen } from '../src/geometry/pen'
+import { signedArea } from '../src/geometry/offset'
 
 const LOGO_DIR = join(__dirname, '../public/images/lid-logos')
 const HEX = /^#[0-9a-f]{6}$/
 
 describe('lid logo library', () => {
-  // Their size once tidied (look.ts prepareSvg, under MAX_SVG_BYTES) needs the DOM: the app
-  // checks it as a logo is added.
   it('lists every file in the folder once', () => {
     const files = readdirSync(LOGO_DIR).filter((f) => f.endsWith('.svg'))
     expect(LID_LOGOS.map((l) => l.file).sort()).toEqual(files.sort())
     expect(new Set(LID_LOGOS.map((l) => l.id)).size).toBe(LID_LOGOS.length)
+  })
+
+  it('ships compact vector artwork for every logo', () => {
+    for (const l of LID_LOGOS) {
+      const svg = readFileSync(join(LOGO_DIR, l.file), 'utf8')
+      expect(svg.length, l.id).toBeLessThan(MAX_SVG_BYTES)
+      expect(svg, l.id).not.toMatch(/<(image|text)\b/)
+      expect(svg, l.id).toContain('<path')
+    }
+  })
+
+  it('keeps negative space in the relief of reverse-printed wordmarks', () => {
+    // Each of these files consists of paths under one shared transform. Compare their areas in
+    // that local frame, before any recolouring, so painting a slab the lid colour cannot hide it.
+    for (const id of ['makita', 'metabo', 'hilti', 'hikoki', 'mirka', 'bott', 'stier', 'otto-chemie', 'dewalt']) {
+      const svg = readFileSync(join(LOGO_DIR, id + '.svg'), 'utf8')
+      expect(svg, id).not.toMatch(/<(rect|polygon)\b/)
+      const outlines = [...svg.matchAll(/\sd="([^"]+)"/g)].flatMap(([, d]) =>
+        elementPen('path', (k) => k === 'd' ? d : null, UNIT_MM.px).map((c) => flattenPen(c).pts),
+      )
+      const pts = outlines.flat()
+      const xs = pts.map((p) => p.x)
+      const ys = pts.map((p) => p.y)
+      const box = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))
+      const largest = Math.max(...outlines.map((c) => Math.abs(signedArea(c))))
+      expect(largest, id).toBeGreaterThan(0)
+      expect(largest / box, id).toBeLessThan(0.8)
+    }
+  })
+
+  it('preserves implicit coordinate separators in compact paths when saving lid art', () => {
+    expect(roundSvgNumbers('M.25.375l1-.001-.2.5Z', 2)).toBe('M0.25 0.38l1 0-0.2 0.5Z')
   })
 
   it('says where each logo came from', () => {
@@ -32,10 +65,19 @@ describe('brand presets', () => {
     expect(new Set(BRAND_PRESETS.map((p) => p.id)).size).toBe(BRAND_PRESETS.length)
     const logos = new Set(LID_LOGOS.map((l) => l.id))
     for (const p of BRAND_PRESETS) {
-      if (p.logo) expect(logos.has(p.logo), `${p.id}'s logo`).toBe(true)
+      expect(p.logo && logos.has(p.logo), `${p.id}'s logo`).toBe(true)
+      expect(Object.values(p.ink?.map ?? {}), p.id).not.toContain('lid')
       for (const c of [p.base, p.lid, p.handle, p.latch]) if (c) expect(c, p.id).toMatch(HEX)
       for (const c of [p.ink?.all, ...Object.entries(p.ink?.map ?? {}).flat()]) if (c && c !== 'lid') expect(c, p.id).toMatch(HEX)
     }
+  })
+
+  it('matches the Shaper Origin case and green-handled Festool T-Loc variant', () => {
+    const colors = (id: string) => presetColors(BRAND_PRESETS.find((p) => p.id === id)!)
+    expect(colors('shaper')).toMatchObject({ base: '#282828', lid: '#f4f4f4', handle: '#f4f4f4', latch: '#f4f4f4' })
+    expect(colors('festool')).toMatchObject({ handle: '#57a639', latch: '#57a639' })
+    expect(colors('starmix')).toMatchObject({ handle: '#e2000f', latch: '#e2000f' })
+    expect(inkFor(BRAND_PRESETS.find((p) => p.id === 'makita')!, '#ec1b24')).toBe('#ffffff')
   })
 
   it('colour every part, handle and catch falling back to the case', () => {
@@ -81,7 +123,10 @@ describe('brand presets', () => {
 
   it('knows the preset a look still is, and stops once a colour is changed', () => {
     const ligna = BRAND_PRESETS.find((p) => p.id === 'lignatool')!
-    const look = cleanLook({ colors: presetColors(ligna), art: { top: [], front: [] } })
+    const look = cleanLook({
+      colors: presetColors(ligna),
+      art: { top: [{ id: 'preset-lignatool', kind: 'svg', svg: '<svg/>', aspect: 9, x: 0, y: -60, h: 20 }], front: [] },
+    })
     expect(presetOf(look)?.id).toBe('lignatool')
     expect(presetOf(cleanLook({ ...look, colors: { ...look!.colors, handle: '#123456' } }))).toBeUndefined()
 

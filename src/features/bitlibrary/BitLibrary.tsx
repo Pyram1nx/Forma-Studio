@@ -15,6 +15,7 @@ import { BITS, reachDepth, type Bit, type BitGroup, type BitType } from '../carv
 import { Field } from '../carve3d/fields'
 import { NumField } from '../../editor/Panels'
 import * as Ic from '../../ui/icons'
+import { UnitsSeg } from '../../ui/UnitsSeg'
 import BitPhoto from './BitPhoto'
 import BitPreview from './BitPreview'
 import BodyMaterial from './BodyMaterial'
@@ -262,7 +263,7 @@ function TypePicker({ title, selected, onPick }: { title: string; selected?: str
   )
 }
 
-function BitForm({ initial, units, onDone, onCancel }: { initial?: Bit; units: Units; onDone: (input: CustomBitInput) => void; onCancel: () => void }) {
+function BitForm({ initial, units, onUnitsChange, onDone, onCancel }: { initial?: Bit; units: Units; onUnitsChange: (u: Units) => void; onDone: (input: CustomBitInput) => void; onCancel: () => void }) {
   const [f, setF] = useState<FormState>(
     initial
       ? {
@@ -440,7 +441,10 @@ function BitForm({ initial, units, onDone, onCancel }: { initial?: Bit; units: U
       <h2 className="bl-sheet__title">
         {title} · {TYPE_CHOICES.find((c) => c.value === selected)?.label ?? TYPE_LABEL[f.type]}
       </h2>
-      <p className="bl-sheet__lead">Enter the dimensions of your bit. The preview updates as you edit.</p>
+      <div className="bl-form__intro">
+        <p className="bl-sheet__lead">Enter the dimensions of your bit. The preview updates as you edit.</p>
+        <UnitsSeg units={units} onChange={onUnitsChange} />
+      </div>
 
       <div className="bl-form__cols">
         <div className="bl-form__side">
@@ -755,18 +759,21 @@ function BitDetail({ bit, units, onEdit, onDelete }: { bit: Bit; units: Units; o
 type SheetState = { kind: 'bit'; id: string } | { kind: 'suggest' } | { kind: 'new' } | { kind: 'edit'; bit: Bit } | null
 
 export default function BitLibrary({
-  units,
+  units: hostUnits,
   onUnitsChange,
   onClose,
   title = 'Bits',
 }: {
   units: Units
-  /** Shows a units toggle in the header (the page and home window; the studio uses its own units). */
+  /** Shows a units toggle in the header too (the page and home window). Without it, a pick in the
+      bit form stays in the gallery and leaves the open design's units alone. */
   onUnitsChange?: (u: Units) => void
   onClose?: () => void
   /** Heading; the studio's popup names it after its menu item. */
   title?: string
 }) {
+  const [ownUnits, setOwnUnits] = useState(hostUnits)
+  const units = onUnitsChange ? hostUnits : ownUnits
   const state = useBitLibrary((s) => s)
   const { owned } = state
   const [query, setQuery] = useState('')
@@ -808,13 +815,7 @@ export default function BitLibrary({
         <div className="bl-head__actions">
           <CloudStatus />
           {onUnitsChange && (
-            <div className="ss-seg ss-seg--units" role="group" aria-label="Units">
-              {(['mm', 'in'] as Units[]).map((u) => (
-                <button key={u} type="button" aria-pressed={units === u} onClick={() => onUnitsChange(u)}>
-                  {u}
-                </button>
-              ))}
-            </div>
+            <UnitsSeg units={units} onChange={onUnitsChange} />
           )}
           <button type="button" className="ss-btn ss-btn--sm bl-help" onClick={() => setSheet({ kind: 'suggest' })}>
             <Ic.IconHelp size={16} /> Help me choose
@@ -900,6 +901,7 @@ export default function BitLibrary({
           <BitForm
             initial={sheet.kind === 'edit' ? sheet.bit : undefined}
             units={units}
+            onUnitsChange={onUnitsChange ?? setOwnUnits}
             onCancel={closeSheet}
             onDone={(input) => {
               const bit = sheet.kind === 'edit' ? state.updateCustomBit(sheet.bit.id, input) : state.addCustomBit(input)

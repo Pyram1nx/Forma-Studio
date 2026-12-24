@@ -46,6 +46,8 @@ import './styles/no-select.css'
 
 // Heavy feature dialogs are code-split so the core editor stays light.
 // Trace opens on the trace library (saved traces + New trace); see features/paper/TraceLibrary.tsx.
+// Review's 3D sheet. If it can't load, the flat Review canvas under it stays.
+const ReviewView = lazy(() => import('./editor/review/ReviewView').catch(() => ({ default: () => null })))
 const TraceHub = lazy(() => import('./features/paper/TraceLibrary'))
 const RefImageHost = lazy(() => import('./features/refimage/RefImageMode'))
 const BitLibraryDialog = lazy(() => import('./features/bitlibrary/BitLibrary').then((m) => ({ default: m.BitLibraryDialog })))
@@ -310,6 +312,11 @@ export default function App() {
       <div className={'App theme--' + mode}>
         <div className="ui-layer">
           <Canvas />
+          {mode === 'review' && (
+            <Suspense fallback={null}>
+              <ReviewView />
+            </Suspense>
+          )}
         </div>
         <TopLeft />
         <LeftRail />

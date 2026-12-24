@@ -1,6 +1,7 @@
 // Save / open designs on the user's computer, plus local autosave + "Open Recent".
 // Uses the File System Access API when the browser supports it (Chrome, Edge) so
 // "Save" writes back to the same file; falls back to download / file input.
+import { packWood, readWood } from '../features/carve3d/wood'
 import type { Contour, CutType, FreeOrigin, Group, OriginPoint, Shape, ShapeKind, StudioDoc, Units } from '../model/types'
 import { DEFAULT_CUT, SNAP_KINDS } from '../model/types'
 import { uid } from '../model/ids'
@@ -198,6 +199,8 @@ export function parseDoc(text: string): StudioDoc {
           }
         : {}),
       cutPathDisplay: st.cutPathDisplay === true,
+      ...(finite(st.sheet) && st.sheet > 0 ? { sheet: st.sheet } : {}),
+      ...(isObj(st.wood) ? { wood: packWood(readWood(st.wood)) } : {}),
     },
     createdAt: typeof d.createdAt === 'string' ? d.createdAt : now,
     updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : now,

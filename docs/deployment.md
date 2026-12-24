@@ -118,6 +118,10 @@ deployments (accounts off). To deploy by hand: `npx vercel --prod` from an up-to
   console, both under your account. Contributors never see them, and nothing in the
   repository or in a pull request can read them: preview builds have no access, and fork
   builds wait for your approval.
+- **Local copies** (`npm run dev`) sign in through the live API like any other client. They hold
+  no secret and get no extra access: the same password check, rate limits and per-account
+  scoping apply. The address they use is `LIVE_SITE` in `vite.accounts.ts`; change it there if
+  the site moves to another domain.
 - **Deployments**: only from `main` (protected) or your own Vercel CLI login.
 - **Releases**: unchanged (tag ruleset and the owner check in `release.yml`).
 - **API protections**: scrypt password hashes, HMAC-signed bearer tokens (no cookies, so no

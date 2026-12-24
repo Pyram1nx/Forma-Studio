@@ -5,7 +5,8 @@ import { groupAction, selectionHasReference, useStore } from '../state/store'
 import * as Ic from '../ui/icons'
 import { HoverButton } from '../ui/HoverButton'
 import { LogoMenuButton } from '../ui/LogoMenuButton'
-import { MM_PER_IN, SNAP_KINDS, type DocSettings, type Mode, type SnapKind, type Units } from '../model/types'
+import { UnitsSeg } from '../ui/UnitsSeg'
+import { MM_PER_IN, SNAP_KINDS, type DocSettings, type Mode, type SnapKind } from '../model/types'
 import { shapesBBox } from '../geometry/transform'
 import { alignSelection, alignUnits, type AlignTo } from './ops'
 import { alignPickedPoints, pickedPoints } from './canvas/usePen'
@@ -196,7 +197,8 @@ const MODES: { id: Mode; label: string; icon: ReactNode }[] = [
 
 export function TopRight() {
   const mode = useStore((s) => s.mode)
-  const hasSel = useStore((s) => s.selection.length > 0)
+  // Review shows the whole sheet, whatever is selected.
+  const hasSel = useStore((s) => s.selection.length > 0 && s.mode !== 'review')
   const popover = useStore((s) => s.popover)
   const st = useStore.getState
   return (
@@ -208,7 +210,7 @@ export function TopRight() {
         labelSide="right"
         onClick={() => {
           const s = st()
-          if (s.selection.length) s.zoomToFit(shapesBBox(s.doc.shapes.filter((x) => s.selection.includes(x.id))))
+          if (hasSel) s.zoomToFit(shapesBBox(s.doc.shapes.filter((x) => s.selection.includes(x.id))))
           else s.zoomToFit()
         }}
       >
@@ -405,19 +407,6 @@ export function Switch({ k, label, dark }: { k: keyof DocSettings; label: string
   )
 }
 
-function UnitsSeg({ units }: { units: Units }) {
-  return (
-    <div className="ss-seg ss-seg--units" role="group" aria-label="Units">
-      <button type="button" aria-pressed={units === 'in'} className={units === 'in' ? 'is-active' : ''} onClick={() => useStore.getState().setUnits('in')}>
-        in
-      </button>
-      <button type="button" aria-pressed={units === 'mm'} className={units === 'mm' ? 'is-active' : ''} onClick={() => useStore.getState().setUnits('mm')}>
-        mm
-      </button>
-    </div>
-  )
-}
-
 function SettingsPopover({ plan }: { plan: boolean }) {
   const units = useStore((s) => s.doc.units)
   const dismiss = () => useStore.getState().setPopover(null)
@@ -442,7 +431,7 @@ function SettingsPopover({ plan }: { plan: boolean }) {
   return (
     <div className={'settings-pop' + (plan ? ' settings-pop--plan' : '')} role="dialog" aria-label={plan ? 'Plan settings' : 'Design settings'}>
       <SettingsRow icon={<Ic.IconUnits size={20} />} label="Units">
-        <UnitsSeg units={units} />
+        <UnitsSeg units={units} onChange={useStore.getState().setUnits} />
       </SettingsRow>
       {plan ? (
         <>
@@ -476,6 +465,8 @@ function SettingsPopover({ plan }: { plan: boolean }) {
 /** Bottom-left zoom buttons and readout. The readout is zoom relative to real size; click it to fit. */
 export function ZoomControls() {
   const zoom = useStore((s) => s.view.zoom)
+  // A 3D view has no one scale to read out.
+  const review = useStore((s) => s.mode === 'review')
   const pct = Math.round((zoom / PX_PER_MM_AT_100) * 100)
   return (
     <div className="zoom-controls">
@@ -485,8 +476,8 @@ export function ZoomControls() {
       <button className="ui-round zoom-controls__btn" onClick={() => useStore.getState().zoomBy(1.25)} aria-label="Zoom in" title="Zoom in (⌘+)">
         <Ic.IconPlus size={16} />
       </button>
-      <button className="zoom-controls__readout" onClick={() => useStore.getState().zoomToFit()} aria-label={`Zoom ${pct} percent, fit to screen`} title="Fit to screen (F)">
-        {pct}%
+      <button className="zoom-controls__readout" onClick={() => useStore.getState().zoomToFit()} aria-label={review ? 'Fit to screen' : `Zoom ${pct} percent, fit to screen`} title="Fit to screen (F)">
+        {review ? 'Fit' : `${pct}%`}
       </button>
     </div>
   )

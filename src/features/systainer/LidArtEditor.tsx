@@ -17,7 +17,8 @@ import { useScrubRestore } from '../../state/scrubRestore'
 import ColorChooser from './ColorChooser'
 import { colorPopOpen } from './colorPresets'
 import { recolorSvg, shapeAt, shapeColor, shapeOutline, shapesIn, svgArt } from './lidRelief'
-import { artBytes, kB, MAX_ART_BYTES, defaultArt, withShapeColors, FORMA_ASPECT_GUESS, FORMA_DEFAULT, formaGlyphs, layerBox, LID_FIELDS, outlinePath, prepareSvg, snapBox, snapLines, svgUrl, type LidArtLayer, type LidPlace } from './look'
+import { useForma } from './useForma'
+import { artBytes, kB, MAX_ART_BYTES, defaultArt, withShapeColors, FORMA_ASPECT_GUESS, FORMA_DEFAULT, layerBox, LID_FIELDS, outlinePath, prepareSvg, snapBox, snapLines, svgUrl, type LidArtLayer, type LidPlace } from './look'
 
 const SVG_ACCEPT = '.svg,image/svg+xml'
 /** Room round the field in the canvas, mm (handles and guides reach past its edge). */
@@ -26,21 +27,6 @@ const PAD = 6
 const SNAP_PX = 7
 /** Smallest layer, mm tall. */
 const MIN_H = 2
-
-/** FORMA's unit glyphs as one path (y up, so drawn under a y-flipping transform). */
-function useForma() {
-  const [g, setG] = useState<{ d: string; aspect: number } | null>(null)
-  useEffect(() => {
-    let live = true
-    formaGlyphs()
-      .then((f) => live && setG({ d: f.contours.map((c) => 'M' + c.pts.map((p) => `${+p.x.toFixed(4)} ${+p.y.toFixed(4)}`).join('L') + 'Z').join(''), aspect: f.aspect }))
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [])
-  return g
-}
 
 /** The layers drawn in field coordinates (inside an SVG whose y runs down: y is negated). */
 function Layers({ layers, forma, fill }: { layers: LidArtLayer[]; forma: { d: string; aspect: number } | null; fill: string }) {

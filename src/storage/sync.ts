@@ -9,6 +9,7 @@
 // - Item changed on both sides: nothing is lost. The other device's version is saved as a
 //   separate design, "<name> (from another device)", and this device's edits keep the design.
 // - The bit kit changed on both sides: merged bit by bit (mergeBits.ts).
+// - Saved wood presets the same way, by name (mergeWoods.ts).
 // - Other settings changed on both sides: this device wins (it is the one being used right now),
 //   except on a device that has never synced the account, where the account wins.
 // - Autosave: a few seconds after the last change, and at least every AUTOSAVE_MAX_MS while
@@ -38,6 +39,7 @@ import {
   type ItemKind,
 } from './designStore'
 import { mergeBits } from './mergeBits'
+import { mergeWoods } from './mergeWoods'
 import { clearModels } from './modelStore'
 import {
   applyRemoteSetting,
@@ -82,7 +84,7 @@ interface SettingMeta {
 }
 
 /** Settings combined, rather than one side winning, when both sides changed. */
-const MERGE: Partial<Record<SettingKind, (base: string | null, mine: string, theirs: string) => string>> = { bits: mergeBits }
+const MERGE: Partial<Record<SettingKind, (base: string | null, mine: string, theirs: string) => string>> = { bits: mergeBits, woods: mergeWoods }
 const settingMeta = (kind: SettingKind, rev: number, raw: string | null): SettingMeta => ({
   rev,
   hash: raw === null ? '' : fingerprint(raw),

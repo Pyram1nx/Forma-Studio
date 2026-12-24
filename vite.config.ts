@@ -1,31 +1,38 @@
 import react from '@vitejs/plugin-react'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { accountsGuardPlugin, accountsProxy, accountsSetup } from './vite.accounts.ts'
 
-// Accounts in local dev (all optional; set in .env.development.local, which is git-ignored):
+// Accounts on a local copy work out of the box: /api/* is forwarded to the live site, so people
+// sign in with their normal account (see vite.accounts.ts). To change that, set one of these in
+// .env.development.local, which is git-ignored:
 //
 //   FORMA_LOCAL_API=memory   Run the accounts API (server/app.js) inside the dev server with an
 //                            in-memory database. Zero setup; accounts vanish on restart.
 //   FORMA_LOCAL_API=db       Same, against DATABASE_URL (e.g. your own free Neon database or a
 //                            Neon dev branch) with SESSION_SECRET.
-//   FORMA_API_TARGET=<url>   Proxy /api/* to a deployed API instead (owner only; never commit it).
+//   FORMA_API_TARGET=<url>   Forward /api/* to another deployed copy. `off` turns accounts off.
 //
-// With none of these, accounts are off and everything else works, which is the default for
-// contributors.
-export default defineConfig(({ mode }) => {
+// `vite build` is unaffected (VITE_API_URL decides), except in `--mode localhost`, which makes a
+// build for `npm run preview` with accounts on.
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const pick = (k: string) => process.env[k] || env[k]
-  const localApi = pick('FORMA_LOCAL_API')
-  const apiTarget = pick('FORMA_API_TARGET')
-  const accountsOn = !!localApi || !!apiTarget
+  const { localApi, target } = accountsSetup(pick, { serving: command === 'serve', test: mode === 'test' })
+  const accountsOn = !!localApi || !!target || (command === 'build' && mode === 'localhost')
   return {
-    plugins: [react(), ...(localApi ? [localApiPlugin(localApi, { DATABASE_URL: pick('DATABASE_URL'), SESSION_SECRET: pick('SESSION_SECRET') })] : [])],
-    // The client finds the API at /api whenever one of the options above is on.
+    plugins: [
+      react(),
+      ...(localApi ? [localApiPlugin(localApi, { DATABASE_URL: pick('DATABASE_URL'), SESSION_SECRET: pick('SESSION_SECRET') })] : []),
+      ...(target ? [accountsGuardPlugin(target)] : []),
+    ],
+    // The client finds the API at /api whenever accounts are on.
     define: accountsOn ? { 'import.meta.env.VITE_API_URL': JSON.stringify('/api') } : {},
     server: {
       // Allow Cloudflare quick tunnels (dev sharing).
       allowedHosts: ['.trycloudflare.com'],
-      ...(apiTarget && !localApi ? { proxy: { '/api': { target: apiTarget, changeOrigin: true } } } : {}),
+      // `vite preview` uses the same proxy.
+      ...(target ? { proxy: accountsProxy(target) } : {}),
     },
     build: {
       // three.js (3D Carve) is code-split into its own chunk; it's large by nature.

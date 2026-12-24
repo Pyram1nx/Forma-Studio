@@ -22,10 +22,11 @@ export interface LidLogo {
  * were published white-on-dark and are recoloured to read on a light lid (noted).
  *
  * Brands that only publish raster logos have them traced to SVG (`traced to SVG`): the image is
- * cut down to the brand's own colours, each colour traced to curves and the layers stacked; white
- * enclosed by the logo (letters in a box) is kept, the background around it dropped.
+ * cut down to the brand's own colours and each colour traced to curves. Files are adapted for
+ * relief. A printed background would become a raised slab, so wordmarks have transparent ground
+ * and reverse type in shaped emblems is cut through the emblem as a compound contour.
  *
- * No logo yet (no logo file found, or no reachable site): LignaTool, U-Scribe Jig, Veritas, ProFit,
+ * No logo yet (no logo file found, or no reachable site): Veritas, ProFit,
  * Protool. Add their SVGs here (and the file to the folder) to list them.
  */
 export const LID_LOGOS: LidLogo[] = [
@@ -79,6 +80,8 @@ export const LID_LOGOS: LidLogo[] = [
   { id: 'stier', brand: 'STIER', file: 'stier.svg', source: 'Official logo file from stier.de', license: 'Trademark of its owner' },
   { id: 'ironside', brand: 'Ironside', file: 'ironside.svg', words: 'hand tools', source: 'Official logo file from ironside.de', license: 'Trademark of its owner' },
   { id: 'benchdogs', brand: 'Benchdog Tools', file: 'benchdogs.svg', words: 'benchdogs workbench', source: 'Official logo image from benchdogs.co.uk, traced to SVG', license: 'Trademark of its owner' },
+  { id: 'lignatool', brand: 'LignaTool', file: 'lignatool.svg', words: 'timber dovetail', source: 'Lettering redrawn from Lignatool_Logo_110x14mm.png at lignatool.at', license: 'Trademark of its owner' },
+  { id: 'u-scribe', brand: 'U-Scribe Jig', file: 'u-scribe.svg', words: 'uscribe scribing', source: 'Wordmark redrawn from the TANOS system partner page (tanos.de)', license: 'Trademark of its owner' },
   { id: 'dictum', brand: 'Dictum', file: 'dictum.svg', words: 'woodworking hand tools', source: 'Official logo image from dictum.com, traced to SVG', license: 'Trademark of its owner' },
   { id: 'famag', brand: 'FAMAG', file: 'famag.svg', words: 'drill bits forstner bohrer', source: 'Official logo image from famag.com, traced to SVG', license: 'Trademark of its owner' },
   { id: 'ruwi', brand: 'RUWI', file: 'ruwi.svg', words: 'carpentry', source: 'Official logo image from ruwi.de, traced to SVG', license: 'Trademark of its owner' },

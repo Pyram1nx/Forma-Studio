@@ -74,32 +74,11 @@
   .c3d-dialog .ss-dialog__body {
     flex-direction: column;
   }
-  .c3d-animbar {
-    left: 8px;
-    right: 8px;
-    bottom: 8px;
-    max-width: calc(100% - 16px);
-    box-sizing: border-box;
-  }
-  .c3d-animbar__track {
-    flex: 1;
-    width: auto;
-    min-width: 40px;
-  }
-  .c3d-animbar__btn {
-    width: 44px;
-    height: 44px;
-  }
   .c3d-overlay {
     left: 8px;
     top: 8px;
     max-width: calc(100% - 16px);
     flex-wrap: wrap;
-  }
-  .c3d-table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
   }
 
   /* Shapes popover: bottom sheet */

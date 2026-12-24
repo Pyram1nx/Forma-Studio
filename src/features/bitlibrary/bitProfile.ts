@@ -8,7 +8,7 @@ export function drawnLength(bit: Bit) {
   return Math.max(usable, bit.overallLength ?? usable + 20)
 }
 
-/** Side profile for gallery images only. The planner still rejects undercuts. */
+/** Side profile for gallery images and the animated cutter. The planner still rejects undercuts. */
 export function bitProfile(bit: Bit) {
   const radius = bit.diameter / 2
   const shaft = (bit.shankDiameter ?? bit.diameter) / 2

@@ -11,6 +11,7 @@ import type { CarveGoal } from './goal'
 import type { ModelUnit, UpAxis, Vec3 } from './loadModel'
 import type { Moment } from './multiSide'
 import type { SideId } from './sideAnalysis'
+import type { PackedWood } from './wood'
 
 export interface CarveModelInfo {
   /** File name. */
@@ -26,6 +27,7 @@ export interface CarveModelInfo {
 }
 
 export interface CarveSettings {
+  wood?: PackedWood
   goal: CarveGoal | null
   setupDone: boolean
   modelUnit: ModelUnit
@@ -121,7 +123,7 @@ export function unpackMoments(saved: CarveSettings['moments'], custom: Bit[]): M
 
 /** What a thumbnail shows: the finished carve, or (while setting up) the bare model. */
 export const thumbKey = (sig: string, s: CarveSettings, finished: boolean) =>
-  finished ? 'f' + fingerprint(sig + JSON.stringify(s)) : `m${sig}|${s.up}|${s.sizeTurn ? 1 : 0}`
+  finished ? 'f' + fingerprint(sig + JSON.stringify(s)) : `m${sig}|${s.up}|${s.sizeTurn ? 1 : 0}` + (s.wood ? fingerprint(JSON.stringify([s.sizeMm, s.wood])) : '')
 
 /** Read a saved carve; null when there is none, or it is not one. */
 export function readCarve(raw: string | null): SavedCarve | null {

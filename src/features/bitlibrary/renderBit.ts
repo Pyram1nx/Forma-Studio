@@ -122,6 +122,11 @@ function grind(u: number) {
   return (1 - u) * (0.04 / 0.06)
 }
 
+// Keep the signed distance to the end of the grind for interpolation on a 3D face.
+function relief(u: number, fade: number) {
+  return grind(u) - fade * (1 + smooth(0.25, 0.04, u))
+}
+
 type Look = ReturnType<typeof lookOf>
 
 // Rough ground faces spread the strip reflection into a broad sheen. The narrow
@@ -253,11 +258,15 @@ function coveSurface(x: number, h: number, radius: number, length: number, scale
   const blade = clamp(Math.min(width - inset, length - h) * scale + 0.5)
   const normal = Math.abs(x) / radius
   const land = smooth(0.035, 0.008, inset / radius)
-  const strip = Math.exp(-(((normal - 0.72) / 0.18) ** 2))
   const inner = smooth(0.7, 0.74, inset / width)
-  const light = (left ? 116 + 69 * strip : 94 + 102 * normal) + 52 * land - 33 * inner
+  const light = coveBladeLight(left, normal, land, inner)
   const relief = smooth(0, 0.09, (inset - width) / radius)
   return { blade, light, shadow: 0.65 + 0.35 * relief }
+}
+
+function coveBladeLight(left: boolean, normal: number, land: number, inner: number) {
+  const strip = Math.exp(-(((normal - 0.72) / 0.18) ** 2))
+  return (left ? 116 + 69 * strip : 94 + 102 * normal) + 52 * land - 33 * inner
 }
 
 function coveBodyLight(x: number, h: number, length: number, grit: number) {
@@ -389,6 +398,102 @@ function cutterRunout(bit: Bit, profile: ReturnType<typeof bitProfile>, look: Lo
   return Math.min((bit.type === 'flat' ? 3.4 : 2) * radius, 0.5 * length)
 }
 
+/** The same grinding wheel and helix for the gallery scanlines and the 3D cutter rings.
+ * Phase and u are in flute pitches. Heights and radii are in mm from the cutting tip. */
+export function bitGrind(bit: Bit) {
+  const profile = bitProfile(bit)
+  const look = lookOf(bit)
+  const pitch = TAU / look.flutes
+  const length = bit.fluteLength
+  const radius = Math.max(0.01, bit.diameter / 2)
+  const engraving = bit.type === 'vbit'
+  const tapered = bit.type === 'taperedball'
+  const cone = coneHeight(bit)
+  const wide = smooth(60, 90, bit.angle ?? 90)
+  const threeFlute = threeFluteSpiral(bit, look)
+  const runout = cutterRunout(bit, profile, look)
+  const helixSlope = Math.tan(look.helixAngle * Math.PI / 180)
+  const twistEnd = length + (threeFlute ? runout : 0)
+  // Present a cutting edge towards the camera, with the ball nose turned slightly further.
+  let phase = look.direction ? 0.4 + (bit.type === 'ball' ? 0.37 : -0.25) / pitch : 0.006
+  if (threeFlute) phase += 0.23
+
+  function twistRate(base: number) {
+    return helixSlope / (pitch * Math.max(base, radius * 0.35))
+  }
+
+  function section(h: number, base: number) {
+    const coneOffset = engraving ? (h - cone) / radius : null
+    const fade = profile.specialty || h > length + runout ? 1 : clamp((h - length) / Math.max(0.01, runout))
+    const nose = bit.type === 'ball' ? smooth(0, radius, h)
+      : tapered ? smooth(0, bit.tipRadius ?? radius / 4, h) : 1
+    const depth = engraving ? 0.14 : Math.min(tapered ? 0.2 : 0.51, 1 / look.flutes) * mix(0.05, 1, nose)
+    const groove = fade === 0 ? grind : (u: number) => Math.max(0, relief(u, fade))
+    return { look, pitch, depth, fade, coneOffset, wide, fill: smooth(1.5, 3.175, base), nose, groove }
+  }
+  return { bit, profile, look, pitch, length, radius, threeFlute, runout, helixSlope, twistEnd, phase, twistRate, section, relief }
+}
+
+/** Sample the photo renderer in angle space once, so the 3D view can turn the tool
+ * under the same strip lights. Columns cover a full turn (a lip can expose the back
+ * of a flute). Rows cover one flute, then the polished shank, satin grind and ends. */
+export function bitLighting(cutter: ReturnType<typeof bitGrind>) {
+  const { bit, look, profile, length } = cutter
+  const width = 192
+  const rows = 64
+  const height = rows + 3
+  const data = new Uint8Array(width * height * 4)
+  const row = cutter.section(length, profile.at(length))
+  // The actual height of the rake boundary is interpolated on the cone.
+  if (row.coneOffset !== null) row.coneOffset = 0
+  const cove = profile.specialty === 'coving'
+  const paint = look.body && [1, 3, 5].map(i => parseInt(look.body!.color.slice(i, i + 2), 16))
+  for (let y = 0; y < height; y++) {
+    const u = (y + 0.5) / rows
+    const cut = row.groove(u)
+    for (let x = 0; x < width; x++) {
+      const theta = ((x + 0.5) / width - 0.5) * TAU
+      const nx = Math.sin(theta) * (look.direction || 1)
+      const shaft = reflection(nx)
+      const body = cove && y < rows && u >= 0.08 && u < 0.97
+      let light: number
+      if (y === rows) light = shaft
+      else if (y === rows + 1) light = 153 - 22 * nx
+      else if (y === rows + 2) light = 108 + 97 * x / width + 0.23 * (shaft - 135)
+      else if (body) light = coveBodyLight(nx, length / 2, length, 0)
+      else if (cove) {
+        const inset = Math.min(u / 0.08, (1 - u) / 0.03)
+        light = coveBladeLight(nx < 0, Math.abs(nx), smooth(0.3, 0, inset), smooth(0.65, 0.8, inset))
+      }
+      else light = groundLight(row, theta, u, cut, 0, shaft)
+      const offset = (y * width + x) * 4
+      for (let ch = 0; ch < 3; ch++) {
+        const value = body && paint
+          ? paintedLight(paint[ch], look.body!.finish, nx, light, 0, strip(nx))
+          : metal(cove && (body || y >= rows) ? 'carbide' : look.finish, light, ch, cove && y < rows)
+        data[offset + ch] = Math.round(Math.min(255, Math.max(0, value)))
+      }
+      // The opaque tool leaves the alpha channel free for grain and the size mark.
+      if (y >= 32) data[offset + 3] = Math.round(127.5 * (1 + noise(x, y)))
+    }
+  }
+  const mark = sizeMark(bit)
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = 32
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (ctx) {
+      ctx.font = '600 24px system-ui, sans-serif'
+      ctx.textBaseline = 'middle'
+      ctx.fillText(mark.label, 0, 16, width)
+      const pixels = ctx.getImageData(0, 0, width, 32).data
+      for (let i = 3; i < pixels.length; i += 4) data[i] = pixels[i]
+    }
+  }
+  return { data, width, height, rows, mark }
+}
+
 // Past both the shoulder and the flute runout only the polished cylinder
 // remains. The extra clearance covers the tip facet on wide, short cutters.
 function plainShank(bit: Bit, look: Look) {
@@ -432,38 +537,26 @@ export function shadeBit(bit: Bit, size: RenderSize = FULL, transparent = false)
 function renderPixels(bit: Bit, size: RenderSize, transparent: boolean, out: BitPixels, startRow: number, endRow: number) {
   const { width: W, height: H } = size
   const { top, scale, shank } = framing(bit, size)
-  const look = lookOf(bit)
+  const cutter = bitGrind(bit)
+  const { look, pitch, length, radius, profile, threeFlute } = cutter
   const paint = look.body && [1, 3, 5].map((i) => parseInt(look.body!.color.slice(i, i + 2), 16))
-  const pitch = TAU / look.flutes
-  const length = bit.fluteLength
-  const radius = Math.max(0.01, bit.diameter / 2)
   const engraving = bit.type === 'vbit'
   // A sharp 0° engraving profile collapses to a line. Keep it visible at
   // one pixel without changing the saved tip diameter or cutting geometry.
   const hairline = engraving && bit.angle === 0 && !bit.tipDiameter ? 0.5 / scale : 0
-  const tapered = bit.type === 'taperedball'
-  const helixSlope = Math.tan(look.helixAngle * Math.PI / 180)
-  const grainSlope = look.direction * helixSlope / Math.tan(Math.PI / 6)
-  const cone = coneHeight(bit)
-  const wide = smooth(60, 90, bit.angle ?? 90)
-  const profile = bitProfile(bit)
+  const grainSlope = look.direction * cutter.helixSlope / Math.tan(Math.PI / 6)
   const { specialty, shaftStart, head, usable } = profile
   const square = !specialty && profile.delta > 1e-6 && profile.shoulder === 'straight'
   const slot = specialty === 't-slot'
   const coving = specialty === 'coving'
   const slotRadius = radius * profile.headProjection
-  const threeFlute = threeFluteSpiral(bit, look)
-  const runout = cutterRunout(bit, profile, look)
   const direction = look.direction || 1
   const xs = new Float64Array(SINE.length)
   const pixel = 720 / H
   const halo = Math.max(1, 4 / pixel)
   const pad = Math.ceil(halo * 2)
   const cx = W / 2
-  // Present a cutting edge towards the camera, with the ball nose turned
-  // slightly further round so its end grind catches the light.
-  let phase = look.direction ? 0.4 + (bit.type === 'ball' ? 0.37 : -0.25) / pitch : 0.006
-  if (threeFlute) phase += 0.23
+  let phase = cutter.phase
 
   for (let py = Math.max(0, Math.floor(top) - pad); py < endRow; py++) {
     for (let sy = 0; sy < SAMPLES; sy++) {
@@ -472,8 +565,8 @@ function renderPixels(bit: Bit, size: RenderSize, transparent: boolean, out: Bit
       const base = Math.max(hairline, profile.at(h))
       if (base <= 0) continue
       // The tapered cutter has a gentler twist and shallower relief near the narrow tip.
-      if (h > 0 && h <= length + (threeFlute ? runout : 0) && look.direction) {
-        phase += helixSlope / (pitch * scale * SAMPLES * Math.max(base, radius * 0.35))
+      if (h > 0 && h <= cutter.twistEnd && look.direction) {
+        phase += cutter.twistRate(base) / (scale * SAMPLES)
       }
       // Advance the helix even across reused rows to retain the exact phase.
       if (py < startRow) continue
@@ -481,16 +574,8 @@ function renderPixels(bit: Bit, size: RenderSize, transparent: boolean, out: Bit
         const f = angle / pitch + phase
         return f - Math.floor(f)
       }
-      const coneOffset = engraving ? (h - cone) / radius : null
-      const fade = specialty || h > length + runout ? 1 : clamp((h - length) / Math.max(0.01, runout))
-      const nose = bit.type === 'ball' ? smooth(0, radius, h)
-        : tapered ? smooth(0, bit.tipRadius ?? radius / 4, h) : 1
-      const depth = engraving ? 0.14 : Math.min(tapered ? 0.2 : 0.51, 1 / look.flutes) * mix(0.05, 1, nose)
-      // Narrow flutes pick up less fill from the sides of the studio.
-      const row = { look, pitch, depth, fade, coneOffset, wide, fill: smooth(1.5, 3.175, base) }
-      // Only the runout blends back into the cylinder. Across the cutting
-      // length use the original grind directly for all 385 angular samples.
-      const groove = fade === 0 ? grind : (u: number) => Math.max(0, grind(u) - fade * (1 + smooth(0.25, 0.04, u)))
+      const row = cutter.section(h, base)
+      const { fade, nose, depth, groove } = row
       // Below the head and neck a brazed cutter is the same ground cylinder as any other.
       const shaft = h >= shaftStart
       // The wings are slightly turned away from the sensor in the catalogue.
@@ -656,16 +741,23 @@ export function renderBitDataUrl(bit: Bit, size: RenderSize = FULL): string | nu
   return url
 }
 
+function sizeMark(bit: Bit) {
+  const shank = bit.shankDiameter ?? bit.diameter
+  const { specialty, shaftStart } = bitProfile(bit)
+  const start = specialty ? shaftStart + shank * 0.85 : (bit.usableLength ?? bit.fluteLength) + shank * 2.1
+  const label = `${trim(bit.diameter)}×${trim(bit.overallLength ?? bit.fluteLength)}`
+  return { label, start, shank }
+}
+
 export function paintBit(ctx: CanvasRenderingContext2D, bit: Bit, pixels: BitPixels, size = FULL) {
   ctx.putImageData(new ImageData(pixels, size.width, size.height), 0, 0)
 
   // Laser-etched size mark on the shank, like "25.4×63" on Shaper's own bits.
   const { scale, top, shank } = framing(bit, size)
   const shankW = shank * scale
-  const { specialty, shaftStart } = bitProfile(bit)
-  const startY = top + (specialty ? shaftStart * scale + shankW * 0.85 : (bit.usableLength ?? bit.fluteLength) * scale + shankW * 2.1)
+  const { start, label } = sizeMark(bit)
+  const startY = top + start * scale
   if (shankW >= 14 && size.height - startY > 0.1 * size.height) {
-    const label = `${trim(bit.diameter)}×${trim(bit.overallLength ?? bit.fluteLength)}`
     ctx.save()
     ctx.translate(size.width / 2 - shankW * 0.09, startY)
     ctx.rotate(Math.PI / 2)

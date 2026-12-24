@@ -25,6 +25,11 @@ export interface Heightfield {
   /** Uncut stock top and bottom, world z (mm). */
   top: number
   bottom: number
+  /**
+   * Underside per sample, world z, when cuts from the opposite face have already opened it (a
+   * replay's stock, see replay.ts). A sample cut down to it is through. Default: `bottom` all over.
+   */
+  floor?: Float32Array
   /** Surface height per sample, row-major: h[j * nx + i] at (x0 + i·dx, y0 + j·dy). */
   h: Float32Array
 }
@@ -144,8 +149,8 @@ export function stampBit(hf: Heightfield, prof: BitProfile, cx: number, cy: numb
       const x = hf.x0 + i * hf.dx - cx
       const r = Math.sqrt(x * x + y * y)
       if (r > R) continue
-      const z = Math.max(hf.bottom, tipZ + prof.heightAt(r))
       const k = row + i
+      const z = Math.max(hf.floor ? hf.floor[k] : hf.bottom, tipZ + prof.heightAt(r))
       if (z < hf.h[k]) {
         removed += (hf.h[k] - z) * cellA
         hf.h[k] = z
@@ -203,9 +208,8 @@ function perimeter(hf: Heightfield): number[] {
 
 /**
  * Geometry for a height map. Vertex layout: [top grid][bottom grid][skirt top][skirt bottom].
- * Groups: 0 = top surface + skirt (cut faces), 1 = bottom face. UVs are in mm, like
- * ExtrudeGeometry's, so the same wood texture (repeat 1/120) fits. Call syncHeightfieldGeometry
- * after changing heights.
+ * Groups: 0 = top surface + skirt (cut faces), 1 = bottom face. The wood uses positions
+ * directly. Call syncHeightfieldGeometry after changing heights.
  */
 export function createHeightfieldGeometry(hf: Heightfield): THREE.BufferGeometry {
   const { nx, ny } = hf
@@ -215,7 +219,6 @@ export function createHeightfieldGeometry(hf: Heightfield): THREE.BufferGeometry
   const V = 2 * N + 2 * P
   const pos = new Float32Array(V * 3)
   const nor = new Float32Array(V * 3)
-  const uv = new Float32Array(V * 2)
 
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) {
@@ -226,11 +229,8 @@ export function createHeightfieldGeometry(hf: Heightfield): THREE.BufferGeometry
       pos.set([x, y, hf.bottom], (N + k) * 3)
       nor.set([0, 0, 1], k * 3)
       nor.set([0, 0, -1], (N + k) * 3)
-      uv.set([x, y], k * 2)
-      uv.set([x, y], (N + k) * 2)
     }
-  // Skirt: own vertices so its normals stay horizontal. u runs along the perimeter.
-  let along = 0
+  // Skirt: own vertices so its normals stay horizontal.
   for (let s = 0; s < P; s++) {
     const k = per[s]
     const next = per[(s + 1) % P]
@@ -247,9 +247,6 @@ export function createHeightfieldGeometry(hf: Heightfield): THREE.BufferGeometry
     pos.set([x, y, hf.bottom], b * 3)
     nor.set(n, t * 3)
     nor.set(n, b * 3)
-    uv.set([along, hf.h[k]], t * 2)
-    uv.set([along, hf.bottom], b * 2)
-    along += len
   }
 
   const idx: number[] = []
@@ -281,11 +278,26 @@ export function createHeightfieldGeometry(hf: Heightfield): THREE.BufferGeometry
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   geo.setIndex(V > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1))
   geo.addGroup(0, topCount, 0)
   geo.addGroup(topCount, idx.length - topCount, 1)
   geo.userData.perimeter = per
+  if (hf.floor) {
+    // The underside never changes during a cut: its heights and normals are set once.
+    const f = hf.floor
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const k = j * nx + i
+        const [im, ip, jm, jp] = [Math.max(0, i - 1), Math.min(nx - 1, i + 1), Math.max(0, j - 1), Math.min(ny - 1, j + 1)]
+        const gx = (f[j * nx + ip] - f[j * nx + im]) / ((ip - im) * hf.dx)
+        const gy = (f[jp * nx + i] - f[jm * nx + i]) / ((jp - jm) * hf.dy)
+        const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1)
+        pos[(N + k) * 3 + 2] = f[k]
+        nor.set([gx * inv, gy * inv, -inv], (N + k) * 3)
+      }
+    for (let s = 0; s < P; s++) pos[(2 * N + P + s) * 3 + 2] = f[per[s]]
+    geo.setAttribute('aCut', new THREE.BufferAttribute(new Float32Array(V), 1))
+  }
   syncHeightfieldGeometry(geo, hf)
   return geo
 }
@@ -320,13 +332,17 @@ export function syncHeightfieldGeometry(geo: THREE.BufferGeometry, hf: Heightfie
     }
   }
   // Bottom face: lifted just past bottomClip under samples cut through, so it opens there too.
+  // With an underside of its own, both faces are marked instead (see cutAway).
+  const cutAttr = hf.floor ? (geo.getAttribute('aCut') as THREE.BufferAttribute) : null
   for (let j = j0; j <= j1; j++)
     for (let i = 0; i < nx; i++) {
       const k = j * nx + i
-      pos[(N + k) * 3 + 2] = h[k] <= hf.bottom + THROUGH ? hf.bottom + BOTTOM_LIFT : hf.bottom
+      if (cutAttr) cutAttr.array[k] = cutAttr.array[N + k] = h[k] <= hf.floor![k] + THROUGH ? 1 : 0
+      else pos[(N + k) * 3 + 2] = h[k] <= hf.bottom + THROUGH ? hf.bottom + BOTTOM_LIFT : hf.bottom
     }
   const per = geo.userData.perimeter as number[]
   for (let s = 0; s < per.length; s++) pos[(2 * N + s) * 3 + 2] = h[per[s]]
+  if (cutAttr) cutAttr.needsUpdate = true
   posAttr.needsUpdate = true
   norAttr.needsUpdate = true
   geo.computeBoundingSphere()
@@ -338,6 +354,17 @@ export function syncHeightfieldGeometry(geo: THREE.BufferGeometry, hf: Heightfie
  */
 export function floorClip(hf: Heightfield): THREE.Plane {
   return new THREE.Plane(new THREE.Vector3(0, 0, 1), -(hf.bottom + THROUGH))
+}
+
+/**
+ * Makes a wood material leave out what is marked cut through (`aCut`, on height maps with an
+ * underside of their own). Geometry without the mark reads as 0 and is drawn whole.
+ */
+export function cutAway(mat: THREE.Material) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute float aCut;\nvarying float vCut;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCut = aCut;')
+    sh.fragmentShader = 'varying float vCut;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n\tif (vCut > 0.98) discard;')
+  }
 }
 
 /** Surface this close to `bottom` is cut through (mm). */

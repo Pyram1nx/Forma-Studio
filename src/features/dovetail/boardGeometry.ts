@@ -5,20 +5,27 @@ import type { Pt } from '../../model/types'
 import * as R from './region'
 import type { BoardSolid } from './joints'
 
-/** Point-in-region with per-ring bounds, for the many edge tests below. */
+/** Point-in-region (non-zero winding) for the many edge tests below: edges are filed by row, so each test only meets its own. */
 function fastContains(region: R.Region) {
-  const rings = region.map((ring) => ({ ring, b: R.bounds([ring]) }))
+  const { minY, maxY } = R.bounds(region)
+  const count = region.reduce((n, ring) => n + ring.length, 0)
+  const rows: [Pt, Pt][][] = Array.from({ length: Math.max(1, Math.min(2048, count >> 2)) }, () => [])
+  const scale = rows.length / Math.max(1e-9, maxY - minY)
+  const row = (y: number) => Math.max(0, Math.min(rows.length - 1, Math.floor((y - minY) * scale)))
+  for (const ring of region)
+    ring.forEach((a, i) => {
+      const c = ring[(i + 1) % ring.length]
+      if (a.y === c.y) return
+      const last = row(Math.max(a.y, c.y))
+      for (let r = row(Math.min(a.y, c.y)); r <= last; r++) rows[r].push([a, c])
+    })
   return (p: Pt) => {
+    if (p.y < minY || p.y > maxY) return false
     let w = 0
-    for (const { ring, b } of rings) {
-      if (p.y < b.minY || p.y > b.maxY || p.x > b.maxX) continue
-      for (let i = 0, n = ring.length; i < n; i++) {
-        const a = ring[i]
-        const c = ring[(i + 1) % n]
-        if (a.y <= p.y) {
-          if (c.y > p.y && (c.x - a.x) * (p.y - a.y) - (p.x - a.x) * (c.y - a.y) > 0) w++
-        } else if (c.y <= p.y && (c.x - a.x) * (p.y - a.y) - (p.x - a.x) * (c.y - a.y) < 0) w--
-      }
+    for (const [a, c] of rows[row(p.y)]) {
+      if (a.y <= p.y) {
+        if (c.y > p.y && (c.x - a.x) * (p.y - a.y) - (p.x - a.x) * (c.y - a.y) > 0) w++
+      } else if (c.y <= p.y && (c.x - a.x) * (p.y - a.y) - (p.x - a.x) * (c.y - a.y) < 0) w--
     }
     return w !== 0
   }

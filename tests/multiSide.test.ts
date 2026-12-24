@@ -262,7 +262,7 @@ describe('buildMultiSidePlan', () => {
     const xs = cut.outline.flatMap((c) => c.pts.map((p) => p.x))
     expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(39)
     // Outline-only job: the route must not ring-clear the block.
-    expect(top.plans[0].rings).toBe(false)
+    expect(top.plans[0].pockets).toEqual([])
     // No undercut warnings: the flip is the answer to them.
     expect(plan.warnings.some((w) => w.includes('undercuts'))).toBe(false)
     expect(plan.info.sides).toBe(1)

@@ -2,6 +2,8 @@
 // (SVG convention). Curves are flattened to polylines at creation time so that
 // offsetting, booleans, hit testing and export all work on the same representation.
 
+import type { PackedWood } from '../features/carve3d/wood'
+
 export interface Pt {
   x: number
   y: number
@@ -227,6 +229,10 @@ export interface DocSettings {
   customAnchorFor?: string[]
   /** Plan mode: show tool band + cut path for every shape, not only the selection. */
   cutPathDisplay: boolean
+  /** Review: the sheet's thickness in mm; a missing entry follows the units and the deepest cut. */
+  sheet?: number
+  /** Review: the sheet's wood; a missing entry is the default species. */
+  wood?: PackedWood
 }
 
 export interface StudioDoc {

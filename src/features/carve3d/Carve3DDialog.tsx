@@ -1,30 +1,36 @@
 // Full-screen "3D Carve" dialog: load a model, preview the process plan, add toolpaths to the
-// design. The plan is always multi-sided: the block is carved from the faces that need it, each
+// design. It is laid out as Studio and the Systainer Insert are: the view fills the screen, round
+// tools on the left rail each open one small card (CarvePanels.tsx), and a bar along the bottom
+// holds the next step and plays the cuts (CarveBar.tsx).
+// The plan is always multi-sided: the block is carved from the faces that need it, each
 // in process stages (rough → detail → engrave), with the outline cut through the stock and
 // bridges holding the part in the block between flips.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import type { Group, ImportPayload, Units } from '../../model/types'
-import { fmtLen, fromUnits, toUnits } from '../../model/factory'
-import { IconLink, IconUnlink, IconPause, IconPlay, IconRestart } from '../../ui/icons'
-import { NumField } from '../../editor/Panels'
+import { fmtLen } from '../../model/factory'
+import { HoverButton } from '../../ui/HoverButton'
+import { UnitsSeg } from '../../ui/UnitsSeg'
+import { IconBitLibrary, IconCarveBridge, IconCarveSides, IconCarveSize, IconClose, IconCustomize, IconLayers, IconSliders, IconWarning } from '../../ui/icons'
 import { useScrubRestore } from '../../state/scrubRestore'
-import { GoalPicker, ResumeModel, WizardSteps } from './SetupWizard'
-import { GOAL_LABEL, type CarveGoal } from './goal'
-import { fitOptions, orientationLabel, sameOrientation, type BlockOrientation } from './fitBlock'
-import { CarveCancelled, type TabSettings } from './carvePlan'
+import type { CarveGoal } from './goal'
+import { fitOptions, sameOrientation, type BlockOrientation } from './fitBlock'
+import { CarveCancelled, passDepths, type TabSettings } from './carvePlan'
 import { outerShell } from './solidify'
 import { MODEL_ACCEPT, MODEL_FORMATS_LABEL, UNIT_MM, defaultsFor, guessUnit, orientedSize, placeModel, readModelFiles, type ModelUnit, type UpAxis, type Vec3 } from './loadModel'
 import { carvedSurface, type CarvedSurface } from './finishedSurface'
-import { Field, NumInput } from './fields'
-import MultiSidePanel from './MultiSidePanel'
+import { BitsCard, BridgesCard, Card, ExportCard, FineCard, NarrowNote, NotesCard, OrderCard, SidesCard, SizeCard, type CarveCard, type CutStep } from './CarvePanels'
+import { CarveBar, type Overlays } from './CarveBar'
 import BridgeEditor from './BridgeEditor'
-import { autoMoments, defaultSides, MIN_STAGE, STAGE_LABEL, type Moment } from './multiSide'
+import WoodCustomize, { Choices } from './WoodCustomize'
+import { DEFAULT_WOOD, packWood, readWood, type Wood } from './wood'
+import { ResumeModel } from './ResumeModel'
+import { autoMoments, defaultSides, isChannelCut, MIN_STAGE, STAGE_LABEL, type Moment } from './multiSide'
 import { ownedBits, useBitLibrary } from '../bitlibrary/library'
 import { createMultiSideClient, type AnalysisMap, type MultiSideClient } from './multiSideClient'
 import type { PartMesh } from './finishedPart'
 import type { LayeredPlan } from './layers'
 import { BITS, HOLDER_ALLOWANCE } from './bits'
-import { sideFrame, SIDE_LABEL, type SideId } from './sideAnalysis'
+import { SIDE_LABEL, type SideId } from './sideAnalysis'
 import { disposeThumbnails, renderThumbnail } from './thumbnails'
 import { buildCutFiles } from './cutFiles'
 import {
@@ -49,7 +55,8 @@ import { subscribeDesigns } from '../../storage/designStore'
 import { isAccountSpace } from '../../storage/space'
 import { onceSettled, syncSettled } from '../../storage/sync'
 import { saveCutFiles } from './saveCutFiles'
-import Viewer3D, { type AnimState, type CarveView, type LayerOutline } from './Viewer3D'
+import { planCuts } from './toolRoute'
+import Viewer3D, { type AnimState, type CarveView, type LayerOutline, type ReplayStep } from './Viewer3D'
 import LoadingDomino from '../../ui/LoadingDomino'
 import './carve3d.css'
 
@@ -72,17 +79,31 @@ const writePref = (k: string, v: string) => {
   }
 }
 
-const VIEW_TITLE: Partial<Record<keyof CarveView, string>> = {
-  finished: 'The finished part: every side carved',
-  inBlock: 'The part still in its block after the last setup, held by the bridges — cut them off to free it',
-  carved: 'The selected stage alone, on uncut stock',
-}
+/** What the view shows: the finished part, the part still in its block, or one cut at a time. */
+type ViewMode = 'finished' | 'inBlock' | 'cuts'
+const VIEWS: [ViewMode, string, string][] = [
+  ['finished', 'Finished', 'The finished part, every side carved'],
+  ['inBlock', 'In block', 'The part after the last cut, still held in its block by the bridges'],
+  ['cuts', 'Cuts', 'One cut at a time, in order'],
+]
+
+const RAIL: { id: CarveCard; label: string; icon: ReactNode }[] = [
+  { id: 'size', label: 'Size', icon: <IconCarveSize /> },
+  { id: 'sides', label: 'Sides', icon: <IconCarveSides /> },
+  { id: 'bits', label: 'Bits', icon: <IconBitLibrary /> },
+  { id: 'bridges', label: 'Bridges', icon: <IconCarveBridge /> },
+  { id: 'order', label: 'Cut Order', icon: <IconLayers /> },
+  { id: 'fine', label: 'Fine Tuning', icon: <IconSliders /> },
+]
+const CARD_TITLE: Record<CarveCard, string> = { size: 'size', sides: 'sides', bits: 'bits', bridges: 'bridges', order: 'cut order', fine: 'fine tuning', export: 'export', notes: 'before you cut' }
+
+const rung = (i: number) => ({ '--i': i }) as CSSProperties
 
 export interface Carve3DDialogProps {
   units: Units
   onClose: () => void
   onImport: (p: ImportPayload) => void
-  /** The tool page's units picker; this tool has no settings dropdown for it yet. */
+  /** The tool page's units picker. */
   onUnitsChange?: (u: Units) => void
   /** The open carve as saved (carveSave.ts); null = a new one. Read once: another carve remounts the dialog. */
   saved?: string | null
@@ -97,6 +118,10 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   /** The carve this opened on, if it was saved before. */
   const [opened] = useState<SavedCarve | null>(() => readCarve(saved))
   const was: Partial<CarveSettings> = opened?.settings ?? {}
+  const [wood, setWood] = useState(() => was.wood ? readWood(was.wood) : undefined)
+  const [woodDraft, setWoodDraft] = useState<Wood | null>(null)
+  const [woodPreview, setWoodPreview] = useState<'part' | 'blank'>('part')
+  const customizing = woodDraft !== null
   // ---- model -------------------------------------------------------------
   /** The model's file name (inside a zip: the model's own name). */
   const [file, setFile] = useState<{ name: string } | null>(() => (opened?.model ? { name: opened.model.name } : null))
@@ -122,10 +147,9 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   /** Only the newest load may update state (a slow earlier load must not overwrite a newer one). */
   const loadSeq = useRef(0)
 
-  // ---- setup wizard (see SetupWizard) --------------------------------------
-  /** null: step 1, the goal is still to be chosen. */
-  const [goal, setGoal] = useState<CarveGoal | null>(was.goal ?? null)
-  /** Step 3 confirmed: only then is the carve planned. */
+  // ---- setup ---------------------------------------------------------------
+  const [goal, setGoal] = useState<CarveGoal>(was.goal ?? 'size')
+  /** Create cut paths pressed: only then is the carve planned. */
   const [setupDone, setSetupDone] = useState(was.setupDone ?? false)
   /** The user's block (mm, W = x, L = y, T = z) for the 'block' goal. */
   const [block, setBlock] = useState<Vec3>(() => was.block ?? (units === 'in' ? { x: 12 * 25.4, y: 8 * 25.4, z: 2 * 25.4 } : { x: 300, y: 200, z: 50 }))
@@ -135,12 +159,9 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   const [fitPick, setFitPick] = useState<BlockOrientation | null>(was.fitPick ?? null)
   /** 'size' goal: the model's quarter turn, kept when switching over from a turned block fit. */
   const [sizeTurn, setSizeTurn] = useState(was.sizeTurn ?? false)
-  useScrubRestore(() => () => {
-    setSizeMm(sizeMm)
-    setBlock(block)
-  })
-  /** Step 1 reopened ("Back" or "Change") with a model already loaded. */
-  const [goalOpen, setGoalOpen] = useState(false)
+  /** The one open card. A carve still being set up starts on its size. */
+  const [card, setCard] = useState<CarveCard | null>(was.setupDone ? null : 'size')
+  const toggleCard = (c: CarveCard) => setCard((cur) => (cur === c ? null : c))
 
   // ---- carve settings (stored in mm) --------------------------------------
   const [stepOverride, setStepOverride] = useState<number | null>(was.stepOverride ?? null)
@@ -166,10 +187,10 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   const [progress, setProgress] = useState(0)
   const [planError, setPlanError] = useState<string | null>(null)
   const [surface, setSurface] = useState<CarvedSurface | null>(null)
-  const [show, setShow] = useState<CarveView>({ finished: true, inBlock: false, carved: false, model: false, layers: false, dims: true })
+  const [viewMode, setViewMode] = useState<ViewMode>('finished')
+  const [overlays, setOverlays] = useState<Overlays>({ model: false, paths: true, dims: true })
   const [anim, setAnim] = useState<AnimState>({ on: false, playing: false, speed: 10, run: 0 })
   const [animProgress, setAnimProgress] = useState(0)
-  const scrubResume = useRef(false)
 
   // ---- multi-side process plan --------------------------------------------
   const [msSides, setMsSides] = useState<SideId[]>(was.sides ?? [])
@@ -202,13 +223,25 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   const [msPlan, setMsPlan] = useState<LayeredPlan | null>(null)
   /** Each layer's finished part (its own frame), for the plan key they were built for. */
   const [parts, setParts] = useState<{ key: string; byLayer: Record<number, PartMesh | null> } | null>(null)
-  /** Which layer (or the glued-up block, 'all'), side and stage the 3D preview shows. */
-  const [msSel, setMsSel] = useState<{ layer: number | 'all'; side: SideId | null; stage: number }>({ layer: 0, side: null, stage: 0 })
+  /** Which layer, side and stage the Cuts view shows. */
+  const [msSel, setMsSel] = useState<{ layer: number; side: SideId | null; stage: number }>({ layer: 0, side: null, stage: 0 })
 
-  const toU = (mm: number) => toUnits(mm, units)
-  const fromU = (v: number) => fromUnits(v, units)
   const L = (mm: number) => fmtLen(mm, units)
-  const dec = units === 'in' ? 3 : 2
+
+  // A right-click during a drag on a field's units puts these back.
+  useScrubRestore(() => () => {
+    setSizeMm(sizeMm)
+    setBlock(block)
+    setStepOverride(stepOverride)
+    setStockOverride(stockOverride)
+    setMarginMm(marginMm)
+    setPassMm(passMm)
+    setMoments(moments)
+    setMsAllowance(msAllowance)
+    setMsEngraveDepth(msEngraveDepth)
+    setMsBridges(msBridges)
+    setHolderMm(holderMm)
+  })
 
   /** The file's natural size stood on each up axis, worked out once per axis. */
   const sizeOf = useMemo(() => {
@@ -313,31 +346,33 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   const msCurrent = !!msPlan && msPlan.key === msKey
 
   // Build the multi-sided plan (all enabled sides × all stages) whenever its inputs change,
-  // off the main thread. Chip auto-selection runs once per placed model so user toggles stick.
+  // off the main thread. The faces are picked once per model and way up, so user toggles stick
+  // (resizing the model included).
   const clientRef = useRef<MultiSideClient | null>(null)
-  const placedRef = useRef(placed)
+  const facesKey = `${modelRev}|${placeUp}|${placeTurn ? 1 : 0}`
+  const facesKeyRef = useRef(facesKey)
   const hasExtra = extraStock > 0
   const hasExtraRef = useRef(hasExtra)
   useEffect(() => {
-    placedRef.current = placed
+    facesKeyRef.current = facesKey
     hasExtraRef.current = hasExtra
   })
-  /** Until the saved carve has been planned once, its sides are the user's: nothing picks them again. */
-  const keepSides = useRef(!!opened?.settings.setupDone && opened.settings.sides.length > 0)
+  /** Until the saved carve has been analysed once, its sides are the user's: nothing picks them again. */
+  const keepSides = useRef(!!opened?.settings.sides.length)
   // Stock made thicker than the model: the Bottom face goes on to clear the extra (once, so the
   // user can still switch it off).
   useEffect(() => {
     if (hasExtra && !keepSides.current) setMsSides((cur) => (cur.length && !cur.includes('bottom') ? [...cur, 'bottom'] : cur))
   }, [hasExtra])
-  const chipDefaultsFor = useRef<Float32Array | null>(null)
+  const facesPickedFor = useRef<string | null>(null)
   const getClient = () => {
     if (!clientRef.current) {
       clientRef.current = createMultiSideClient({
         onAnalysis: (a) => {
           setAnalysis(a)
-          const pos = placedRef.current?.positions ?? null
-          if (pos && chipDefaultsFor.current !== pos) {
-            chipDefaultsFor.current = pos
+          const key = facesKeyRef.current
+          if (facesPickedFor.current !== key) {
+            facesPickedFor.current = key
             if (keepSides.current) {
               keepSides.current = false
               return
@@ -374,21 +409,18 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   )
 
   useEffect(() => {
-    // Nothing is planned until the setup is done.
-    if (!placed || !setupDone) {
+    if (!placed || !setupDone || !msSides.length) {
+      // Nothing is planned until the cut paths are asked for (or with every face switched off).
+      // The faces are still analysed, so the Sides card can say what there is to carve.
       clientRef.current?.cancel()
       setComputing(false)
       setMsPlan(null)
       setParts(null)
+      setPlanError(null)
       setAnim((a) => (a.on ? { ...a, on: false, playing: false } : a))
-      return
-    }
-    if (!msSides.length) {
-      // Every face switched off: still analyse, so the chips light up for a new model.
-      setMsPlan(null)
-      setComputing(false)
-      getClient().run(placed, null)
-      return
+      if (!placed) return
+      const timer = window.setTimeout(() => getClient().run(placed, null), 250)
+      return () => window.clearTimeout(timer)
     }
     setComputing(true)
     setProgress(0)
@@ -421,7 +453,6 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   // Keep the preview selection inside the plan.
   useEffect(() => {
     if (!msPlan) return
-    if (msSel.layer === 'all' && msPlan.layers.length > 1) return
     const layer = msPlan.layers.find((l) => l.index === msSel.layer) ?? msPlan.layers[0]
     if (!layer) return
     const cur = layer.plan.sides.find((s) => s.side === msSel.side)
@@ -430,15 +461,18 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [msPlan])
 
-  /** What the viewer shows: the glued-up block, or the selected layer's side and stage. */
-  const assembled = msSel.layer === 'all' && !!msPlan && msPlan.layers.length > 1
+  /** What the viewer shows: the whole part (its boards glued up), or the selected layer's side and stage. */
+  const assembled = viewMode !== 'cuts' && !!msPlan
   const selLayer = msPlan && !assembled ? msPlan.layers.find((l) => l.index === msSel.layer) ?? msPlan.layers[0] ?? null : null
   const selSide = selLayer ? selLayer.plan.sides.find((s) => s.side === msSel.side) ?? selLayer.plan.sides[0] ?? null : null
   // The bridges as planned (auto count and places resolved), from the selected layer.
   const bridgeLayout = (selLayer ?? msPlan?.layers[0])?.plan.bridgeLayout ?? null
-  const bridgeCount = bridgeLayout ? bridgeLayout.spots.length : msBridges.auto ? 0 : msBridges.count
   const selStage = selSide ? Math.min(Math.max(0, msSel.stage), selSide.plans.length - 1) : 0
   const activePlan = selSide?.plans[selStage] ?? null
+  const replayStep = useMemo<ReplayStep | null>(
+    () => (selLayer && selSide ? { sides: selLayer.plan.sides, side: selLayer.plan.sides.indexOf(selSide), stage: selStage, placed: selLayer.placed } : null),
+    [selLayer, selSide, selStage],
+  )
   const activePlaced = selSide ? selSide.placed : placed
   const partsCurrent = !!parts && !!msPlan && parts.key === msPlan.key
   const partBusy = !!msPlan && msPlan.layers.some((l) => !partsCurrent || !(l.index in parts!.byLayer))
@@ -466,18 +500,18 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     modelRev,
     placeUp,
     placeTurn ? 1 : 0,
-    msSel.layer,
-    selSide?.side ?? '',
+    selLayer?.index ?? 0,
+    selSide?.side ?? 'top',
     activePlaced ? activePlaced.size.x.toFixed(3) + ':' + activePlaced.size.y.toFixed(3) + ':' + activePlaced.size.z.toFixed(3) : '',
   ].join('|')
 
   /** The mesh the view shows of a layer's part: in its block (bridges and frame) or freed. */
-  const partFor = (m: PartMesh | null | undefined) => (m && show.inBlock && m.inBlock ? m.inBlock : (m ?? null))
+  const partFor = (m: PartMesh | null | undefined) => (m && viewMode === 'inBlock' && m.inBlock ? m.inBlock : (m ?? null))
 
-  // Each layer's finished part is built in its piece's own frame. The glued-up block stacks
-  // every layer's part back at its height in the model frame.
+  // Each layer's finished part is built in its piece's own frame: stack them back at their
+  // heights in the model frame.
   const assembledPart = useMemo(() => {
-    if (!partsCurrent || !msPlan || msPlan.layers.length < 2) return null
+    if (!partsCurrent || !msPlan) return null
     const meshes = msPlan.layers.map((l) => ({ l, m: partFor(parts!.byLayer[l.index]) })).filter((x) => x.m)
     if (!meshes.length) return null
     const positions = new Float32Array(meshes.reduce((a, x) => a + x.m!.positions.length, 0))
@@ -493,51 +527,9 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     }
     return { positions, indices }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parts, partsCurrent, msPlan, show.inBlock])
+  }, [parts, partsCurrent, msPlan, viewMode === 'inBlock'])
 
-  // One layer: turn its part to the side being viewed, so it lines up with that setup's stock,
-  // paths and animation.
-  const viewPart = useMemo(() => {
-    if (assembled) return assembledPart
-    const mesh = partsCurrent && selLayer ? partFor(parts!.byLayer[selLayer.index]) : null
-    if (!mesh || !selLayer || !selSide) return null
-    const { toSide } = sideFrame(selSide.side, selLayer.placed)
-    const src = mesh.positions
-    const out = new Float32Array(src.length)
-    for (let i = 0; i < src.length; i += 3) out.set(toSide(src[i], src[i + 1], src[i + 2]), i)
-    return { positions: out, indices: mesh.indices }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assembled, assembledPart, parts, partsCurrent, selLayer, selSide, show.inBlock])
-
-  // Tile pictures: each layer (its finished part once built, else its piece of the model), and
-  // the selected layer's sides, each turned that side up.
-  const layerThumbs = useMemo(() => {
-    const out: Record<string, string> = {}
-    if (!msPlan) return out
-    for (const l of msPlan.layers) {
-      const m = partsCurrent ? parts!.byLayer[l.index] : null
-      out[l.index] = m ? renderThumbnail(m.positions, m.indices, true) : renderThumbnail(l.placed.positions, null, false)
-    }
-    if (msPlan.layers.length > 1) {
-      const allDone = partsCurrent && msPlan.layers.every((l) => parts!.byLayer[l.index])
-      out.all = allDone && assembledPart ? renderThumbnail(assembledPart.positions, assembledPart.indices, true) : placed ? renderThumbnail(placed.positions, null, false) : ''
-    }
-    return out
-  }, [msPlan, parts, partsCurrent, assembledPart, placed])
-  const sideThumbs = useMemo(() => {
-    const out: Record<string, string> = {}
-    if (!selLayer) return out
-    const m = partsCurrent ? parts!.byLayer[selLayer.index] : null
-    for (const s of selLayer.plan.sides) {
-      if (m) {
-        const { toSide } = sideFrame(s.side, selLayer.placed)
-        const pos = new Float32Array(m.positions.length)
-        for (let i = 0; i < pos.length; i += 3) pos.set(toSide(m.positions[i], m.positions[i + 1], m.positions[i + 2]), i)
-        out[s.side] = renderThumbnail(pos, m.indices, true)
-      } else out[s.side] = renderThumbnail(s.placed.positions, null, false)
-    }
-    return out
-  }, [selLayer, parts, partsCurrent])
+  const viewPart = assembled ? assembledPart : null
 
   // The finished surface follows the plan the viewer shows. It is the slow part of the preview
   // after the plan itself, so it runs async and a newer plan aborts it; the old surface stays up.
@@ -564,32 +556,97 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePlan])
 
-  // Escape closes the dialog, but not while a text field has focus.
+  // Every cut in the order it is run: board by board, side by side, fat bit first.
+  const cutSteps = useMemo<CutStep[]>(
+    () =>
+      (msPlan?.layers ?? []).flatMap((l) =>
+        l.plan.sides.flatMap((s) =>
+          s.plans.map((plan, k) => {
+            const { role, bit, depthFrom } = s.stages[k]
+            return {
+              layer: l.index,
+              side: s.side,
+              stage: k,
+              where: msPlan!.layers.length > 1 ? `Board ${l.index + 1} · ${s.label}` : s.label,
+              what: STAGE_LABEL[role],
+              bit: bit.name,
+              empty: !planCuts(plan).length,
+              // From the stock face, as set on the machine.
+              depth: isChannelCut(role) ? Math.max(plan.throughDepth, ...(plan.tabs?.bridgeDepths ?? [])) : (plan.layers[plan.layers.length - 1]?.depth ?? s.faceOffset + depthFrom),
+            }
+          }),
+        ),
+      ),
+    [msPlan],
+  )
+  /** Files the export writes, as buildCutFiles counts them: one per cut, and one per bridge release. */
+  const allSides = (msPlan?.layers ?? []).flatMap((l) => l.plan.sides)
+  const releaseCount = allSides.reduce((n, s) => n + s.plans.filter((p, k) => s.stages[k].role === 'cutout' && p.shapes.length && p.tabs?.release.length).length, 0)
+  const cutFileCount = allSides.reduce((n, s) => n + s.plans.filter((p) => p.shapes.length).length, 0) + releaseCount
+  const stepFound = selSide ? cutSteps.findIndex((s) => s.layer === selLayer!.index && s.side === selSide.side && s.stage === selStage) : -1
+  /** The cut on show; null while the whole part is. */
+  const stepIndex = stepFound >= 0 ? stepFound : null
+  function pickStep(i: number) {
+    const s = cutSteps[i]
+    if (!s) return
+    setViewMode('cuts')
+    setAnimProgress(0)
+    setMsSel({ layer: s.layer, side: s.side, stage: s.stage })
+  }
+  function playCut() {
+    if (stepIndex === null) pickStep(Math.max(0, cutSteps.findIndex((s) => !s.empty)))
+    setAnimProgress(0)
+    setAnim((a) => ({ ...a, on: true, playing: true, run: a.run + 1 }))
+  }
+  function pickView(v: ViewMode) {
+    setAnim((a) => (a.on ? { ...a, on: false, playing: false } : a))
+    if (v === 'cuts') pickStep(0)
+    else setViewMode(v)
+  }
+
+  // Escape closes what is open (the animation, then the card), then the dialog; the arrows step
+  // through the cuts. Neither while a text field has focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (customizing) return
       const t = e.target as HTMLElement | null
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-      onClose()
+      // The bridge editor has keys of its own.
+      if (bridgeEdit) return
+      if (e.key === 'Escape') {
+        if (anim.on) setAnim((a) => ({ ...a, on: false, playing: false }))
+        else if (card) setCard(null)
+        else onClose()
+      } else if (stepIndex !== null && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        const next = stepIndex + (e.key === 'ArrowRight' ? 1 : -1)
+        if (cutSteps[next]) {
+          e.preventDefault()
+          pickStep(next)
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  })
 
   const outlines: LayerOutline[] = useMemo(
-    // The guides layer by layer, the paths as they are cut: a path that runs unchanged through
-    // several layers shows once, at the depth it is cut to.
+    // The paths as they are cut: one that runs unchanged through several layers shows once, at the
+    // depth it is cut to (with separate depth passes, once per pass). The model's own contours, one
+    // per layer, only when they go into the files as guides: they are easily taken for cuts.
     () =>
       activePlan
         ? [
-            ...activePlan.layers.map((l) => ({ z: activePlan.modelH - l.depth, guide: l.guide, toolpath: [] })),
-            ...(activePlan.cuts ?? []).map((c) => ({ z: activePlan.modelH - c.depth, guide: [], toolpath: c.contours })),
+            ...(outputs.contour ? activePlan.layers.map((l) => ({ z: activePlan.modelH - l.depth, guide: l.guide, toolpath: [] })) : []),
+            ...(activePlan.cuts ?? []).flatMap((c) =>
+              c.contours.flatMap((k, i) => passDepths(c.from[i], c.depth, activePlan.passStep).map((depth) => ({ z: activePlan.modelH - depth, guide: [], toolpath: [k] }))),
+            ),
           ]
         : [],
-    [activePlan],
+    [activePlan, outputs.contour],
   )
 
   async function loadFile(files: File[]) {
+    setWoodDraft(null)
     const seq = ++loadSeq.current
     setError(null)
     setLoading(true)
@@ -638,6 +695,8 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
       setSizeTurn(false)
       setFitPick(null)
       setSetupDone(false)
+      setCard('size')
+      setViewMode('finished')
       setModelRev((r) => r + 1)
     } catch (e) {
       if (seq === loadSeq.current) setError(e instanceof Error ? e.message : String(e))
@@ -702,6 +761,7 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   // ---- saving --------------------------------------------------------------
   // Everything the cut paths come from, reported on each change (the page autosaves it).
   const settings: CarveSettings = {
+    wood: packWood(wood),
     goal,
     setupDone,
     modelUnit,
@@ -728,12 +788,12 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     holderMm,
   }
   const [thumb, setThumb] = useState<CarveThumb | null>(() => (opened?.thumb && opened.thumbKey ? { key: opened.thumbKey, url: opened.thumb } : null))
-  const partsDone = msCurrent && partsCurrent && !!msPlan && msPlan.layers.every((l) => parts!.byLayer[l.index]) && !show.inBlock
+  const partsDone = msCurrent && partsCurrent && !!msPlan && msPlan.layers.every((l) => parts!.byLayer[l.index]) && viewMode !== 'inBlock'
   const wantThumb = !modelInfo || !placed ? null : setupDone ? (partsDone ? thumbKey(modelInfo.sig, settings, true) : null) : thumbKey(modelInfo.sig, settings, false)
   useEffect(() => {
     if (!onSave || !wantThumb || thumb?.key === wantThumb || !placed) return
     const one = partsDone ? (assembledPart ?? parts!.byLayer[msPlan!.layers[0].index]) : null
-    const url = one ? renderThumbnail(one.positions, one.indices, true, 120, 'image/webp') : renderThumbnail(placed.positions, null, false, 120, 'image/webp')
+    const url = one ? renderThumbnail(one.positions, one.indices, true, 120, 'image/webp', wood) : renderThumbnail(placed.positions, null, !!wood, 120, 'image/webp', wood)
     if (url) setThumb({ key: wantThumb, url })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantThumb])
@@ -763,38 +823,28 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     setLoading(false)
   }
 
-  /**
-   * Step 1's choice. With a model already loaded it goes straight on to step 3, and a switch of
-   * goal keeps the model as it is now: its size becomes the target size, or its blank the block.
-   */
+  /** A switch of goal keeps the model as it is now: its size becomes the target size, or its blank the block. */
   function pickGoal(g: CarveGoal) {
-    if (raw && goal && g !== goal && placed) {
+    if (placed) {
       if (g === 'block' && blank) {
         setBlock({ x: blank.x, y: blank.y, z: blank.z })
         setFitPick({ up: placeUp, turn: placeTurn })
         // A model the size goal stood another way up than the file's stays that way.
         if (placeUp !== up) setAllowSide(true)
-      } else if (g === 'size') {
+      } else {
         setUp(placeUp)
         setSizeTurn(placeTurn)
         setSizeMm({ ...placed.size })
-        setStockOverride(goal === 'block' ? block.z : null)
+        setStockOverride(block.z)
       }
     }
     setGoal(g)
-    setGoalOpen(false)
-    setSetupDone(false)
-  }
-
-  /** Back to step 1, keeping the model. */
-  function openGoals() {
-    setGoalOpen(true)
-    setSetupDone(false)
   }
 
   function finishSetup() {
     if (!placed) return
-    setShow({ finished: true, inBlock: false, carved: false, model: false, layers: false, dims: true })
+    setViewMode('finished')
+    setCard(null)
     setSetupDone(true)
   }
 
@@ -840,9 +890,6 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     }
   }
 
-  /** Setup step: 1 goal, 2 model, 3 size or block; 4 = set up, planning. */
-  const step: 1 | 2 | 3 | 4 = goalOpen || !goal ? 1 : !raw ? 2 : !setupDone ? 3 : 4
-
   // Bridge positions: edits are a draft until Done, which commits them (one plan rebuild).
   const startBridgeEdit = () => setBridgeDraft({ spots: msBridges.spots })
   const finishBridgeEdit = () => {
@@ -850,13 +897,19 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
     setBridgeDraft(null)
     if (draft && draft.spots !== msBridges.spots) setMsBridges((b) => ({ ...b, spots: draft.spots }))
   }
-  // Leaving the positions step ends the edit too, so a draft is never left uncommitted.
+  // Losing the plan's bridges (another model) ends the edit too, so a draft is never left uncommitted.
   useEffect(() => {
-    if (step !== 4 && bridgeDraft) finishBridgeEdit()
+    if (!setupDone && bridgeDraft) finishBridgeEdit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step])
-  /** While setting up, the preview is the model in its stock and nothing else. */
-  const view: CarveView = step === 3 ? { finished: false, inBlock: false, carved: false, model: true, layers: false, dims: true } : show
+  }, [setupDone])
+  const view: CarveView = {
+    finished: viewMode !== 'cuts',
+    inBlock: viewMode === 'inBlock',
+    carved: viewMode === 'cuts',
+    model: !customizing && overlays.model,
+    layers: overlays.paths,
+    dims: overlays.dims,
+  }
 
   // The fit options' tiles: the model turned each way (scale doesn't change the picture).
   const fitKeys = fitOpts.map((o) => `${o.orient.up}|${o.orient.turn ? 1 : 0}`).join(',')
@@ -873,641 +926,386 @@ export default function Carve3DDialog({ units, onUnitsChange, onClose, onImport,
   const spareBlock = !!blockSpare && (blockSpare.x > 0.5 || blockSpare.y > 0.5)
   const sideFacesOn = msSides.filter((sd) => sd !== 'top' && sd !== 'bottom')
 
+  // ---- what to know before cutting ------------------------------------------
+  const notes: string[] = [
+    ...(otherModel ? ['This file is not the size of the model this carve was made with. Your settings were kept: check them before cutting.'] : []),
+    ...(spareBlock && blank
+      ? [
+          setupDone && sideFacesOn.length
+            ? `The ${sideFacesOn.map((sd) => SIDE_LABEL[sd]).join(', ')} setups measure from a ${L(blank.x)} × ${L(blank.y)} blank: trim the block to that size before carving them.`
+            : `The carve takes ${L(blank.x)} × ${L(blank.y)} of the block, centred on it.`,
+        ]
+      : []),
+    ...(msPlan?.warnings ?? []),
+    ...(shellVoxelMm !== null ? [`This mesh is not watertight, so its outer shell is carved. Details finer than about ${L(shellVoxelMm)} are smoothed.`] : []),
+    ...(onSave && raw && modelInfo && isAccountSpace() && !modelInfo.inAccount
+      ? [`This model is too large for your account. The carve’s settings are saved there${fitsDevice(raw) ? ' and the model stays on this device' : ''}: on another device, add the file again to carry on.`]
+      : []),
+  ]
+  const narrowest = msCurrent ? (msPlan?.narrowest ?? null) : null
+  const splitTo = msCurrent ? (msPlan?.splitTo ?? null) : null
+  const toFix = (planError ? 1 : 0) + (narrowest !== null ? 1 : 0) + (splitTo !== null ? 1 : 0)
+  const noteCount = toFix + notes.length
+
+  const setBoards = (n: number) => setMsLayers(Math.max(1, Math.min(20, Math.round(n) || 1)))
+  const bitProps = { L, moments, onMoments: setMoments, narrowestMm: narrowest, ownedBits: ownedPool, catalogue: BITS }
+  const started = !!raw
+  const openCard = started && !bridgeEdit && !(card === 'notes' && !noteCount) ? card : null
+
+  // The bar wraps on a narrow view: its height tells the card how far to stand above it.
+  const barRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const bar = barRef.current
+    const main = bar?.parentElement
+    if (!bar || !main) return
+    const ro = new ResizeObserver(() => main.style.setProperty('--c3d-bar-h', `${bar.offsetHeight}px`))
+    ro.observe(bar)
+    return () => ro.disconnect()
+  }, [started, bridgeEdit, customizing])
+
+  const cardBody = (c: CarveCard): ReactNode => {
+    switch (c) {
+      case 'size':
+        return (
+          <SizeCard
+            units={units}
+            L={L}
+            goal={goal}
+            onGoal={pickGoal}
+            size={placed?.size ?? null}
+            onDim={setDim}
+            lockRatio={lockRatio}
+            onLockRatio={setLockRatio}
+            onOriginalSize={sizeMm ? () => setSizeMm(null) : null}
+            blank={blank}
+            block={block}
+            onBlock={(axis, v) => v > 0 && setBlock((b) => ({ ...b, [axis]: v }))}
+            fitOpts={fitOpts}
+            fitPick={fit?.orient ?? null}
+            fitThumbs={fitThumbs}
+            onFit={setFitPick}
+            allowSide={allowSide}
+            onAllowSide={(on) => {
+              setAllowSide(on)
+              setFitPick(null)
+            }}
+            up={up}
+            onUp={(u) => {
+              setUp(u)
+              setSizeMm(null)
+              setFitPick(null)
+            }}
+            modelUnit={modelUnit}
+            onModelUnit={(u) => {
+              setModelUnit(u)
+              setSizeMm(null)
+            }}
+            stockMm={stockMm}
+            onStock={setStockOverride}
+            marginMm={marginMm}
+            onMargin={setMarginMm}
+            onOtherFile={() => fileInputRef.current?.click()}
+          />
+        )
+      case 'sides':
+        return (
+          <SidesCard
+            L={L}
+            analysis={selLayer?.plan.analysis ?? analysis}
+            enabled={msSides}
+            extraStock={extraStock}
+            onToggle={(s) => setMsSides((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]))}
+          />
+        )
+      case 'bits':
+        return <BitsCard {...bitProps} units={units} onAuto={() => setMoments(autoMoments(ownedPool))} />
+      case 'bridges':
+        return (
+          <BridgesCard
+            units={units}
+            bridges={msBridges}
+            onBridges={setMsBridges}
+            planned={bridgeLayout ? bridgeLayout.spots.length : null}
+            cutout={msCutout}
+            onCutout={setMsCutout}
+            onEdit={bridgeLayout ? startBridgeEdit : null}
+          />
+        )
+      case 'order':
+        return <OrderCard L={L} steps={cutSteps} current={stepIndex} onPick={pickStep} />
+      case 'fine':
+        return (
+          <FineCard
+            units={units}
+            L={L}
+            stepDown={stepMm}
+            onStepDown={setStepOverride}
+            allowance={msAllowance}
+            onAllowance={setMsAllowance}
+            engraveDepth={msEngraveDepth}
+            onEngraveDepth={setMsEngraveDepth}
+            boards={msLayers}
+            onBoards={setBoards}
+            boardMm={Math.max(stockMm, H) / msLayers}
+            holderMm={holderMm}
+            onHolder={setHolderMm}
+            reachMm={msPlan?.layerLimit ?? null}
+          />
+        )
+      case 'export':
+        return (
+          <ExportCard
+            units={units}
+            L={L}
+            ready={canUse}
+            busy={computing}
+            files={cutFileCount}
+            release={releaseCount > 0}
+            sides={new Set(cutSteps.map((s) => s.where)).size}
+            exporting={exporting}
+            message={exportMsg}
+            onExport={() => void exportFiles()}
+            onAdd={add}
+            passes={manualPasses}
+            onPasses={setManualPasses}
+            passMm={passMm}
+            onPassMm={setPassMm}
+            guides={outputs.contour}
+            onGuides={(on) => setOutputs({ ...outputs, contour: on })}
+            outlines={outputs.toolpath}
+            onOutlines={(on) => setOutputs({ ...outputs, toolpath: on })}
+          />
+        )
+      case 'notes':
+        return (
+          <NotesCard
+            error={planError}
+            notes={notes}
+            actions={
+              <>
+                {splitTo !== null && (
+                  <div className="c3d-warn c3d-split">
+                    <span>The block is too deep for your bits. Carve it as {splitTo} boards and glue them up after.</span>
+                    <button type="button" className="ss-btn ss-btn--sm ss-btn--primary" onClick={() => setBoards(splitTo)}>
+                      Split into {splitTo} boards
+                    </button>
+                  </div>
+                )}
+                <NarrowNote {...bitProps} />
+              </>
+            }
+          />
+        )
+    }
+  }
+
+  const status = !setupDone
+    ? null
+    : computing
+      ? `Working out the cuts… ${Math.round(progress * 100)}%`
+      : planError
+        ? planError
+        : !msSides.length
+        ? 'Pick a side to carve'
+        : assembled && partBusy
+          ? 'Building the finished part…'
+          : carving && !anim.on
+            ? 'Updating…'
+            : null
+
   return (
     <div className={'ss-dialog c3d-dialog' + (menuButton ? ' has-launcher' : '')} role="dialog" aria-label="3D Carve">
-      {(loading || computing || carving || partBusy) && <LoadingDomino withOverlay passThrough />}
-      <div className="ss-dialog__header">
-        {menuButton && <div className="app-launcher c3d-launcher">{menuButton}</div>}
-        <h1 className="ss-dialog__title">3D Carve</h1>
-        {onUnitsChange && (
-          <div className="ss-seg ss-seg--units c3d-units" role="group" aria-label="Units">
-            {(['in', 'mm'] as const).map((u) => (
-              <button key={u} type="button" aria-pressed={units === u} className={units === u ? 'is-active' : ''} onClick={() => onUnitsChange(u)}>
-                {u}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="ss-dialog__body">
-        <div className="ss-dialog__main">
-          {step === 1 ? (
-            <GoalPicker current={goal} onPick={pickGoal} hasModel={!!raw} />
-          ) : step >= 3 && !activePlaced ? (
-            <div className="c3d-wizard">
-              <WizardSteps step={3} goal={goal} />
-              <h2 className="c3d-wizard__title">The model doesn't fit this block</h2>
-              <p className="ss-muted c3d-wizard__lead">
-                Inside a {L(marginMm)} border all round, the block has no room left. Enter a larger block or a smaller border.
-              </p>
-            </div>
-          ) : step >= 3 && activePlaced && activeStockSize ? (
-            <>
-              <Viewer3D
-                positions={activePlaced.positions}
-                frameKey={viewFrameKey}
-                modelSize={activePlaced.size}
-                stockSize={activeStockSize}
-                stockTop={activeStockTop}
-                outlines={outlines}
-                surface={surface}
-                part={viewPart}
-                show={view}
-                plan={activePlan}
-                anim={anim}
-                onAnimProgress={setAnimProgress}
-                onAnimComplete={() => setAnim((a) => ({ ...a, playing: false }))}
-                dimLabels={{ x: `W ${L(activePlaced.size.x)}`, y: `L ${L(activePlaced.size.y)}`, z: `H ${L(activePlaced.size.z)}` }}
-              />
-              <div className="c3d-overlay">
-                <span className="ss-badge">{baseName}</span>
-                <span className="ss-muted">
-                  {L(activePlaced.size.x)} × {L(activePlaced.size.y)} × {L(activePlaced.size.z)}
-                </span>
-                {step === 3 && goal === 'block' && (
-                  <span className="ss-muted">
-                    in a {L(block.x)} × {L(block.y)} × {L(block.z)} block
-                  </span>
-                )}
-                {assembled && <span className="ss-badge">All layers · glued up</span>}
-                {selSide && (
-                  <span className="ss-badge">
-                    {msPlan && msPlan.layers.length > 1 && selLayer ? `Layer ${selLayer.index + 1} · ` : ''}
-                    {selSide.label} · {selSide.stages[selStage]?.moment ? `Moment ${selSide.stages[selStage].moment} · ` : ''}{STAGE_LABEL[selSide.stages[selStage]?.role ?? 'detail']} · {selSide.stages[selStage]?.bit.name ?? ''}
-                    {selSide.freeing ? ' · bridges' : ''}
-                  </span>
-                )}
-                {step === 4 && (
-                <div className="ss-seg c3d-viewtoggle" role="group" aria-label="3D view">
-                  {(
-                    [
-                      ['finished', 'Finished'],
-                      ['inBlock', 'In block'],
-                      ['carved', 'Stage'],
-                      ['model', 'Model'],
-                      ['layers', 'Paths'],
-                      ['dims', 'Dims'],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      aria-pressed={show[key]}
-                      title={VIEW_TITLE[key]}
-                      onClick={() =>
-                        // Finished and Stage are two views of the solid: one at a time. In block
-                        // is the finished part before it comes out, so it brings Finished along.
-                        setShow((s) => ({
-                          ...s,
-                          [key]: !s[key],
-                          ...(key === 'finished' && !s.finished ? { carved: false } : {}),
-                          ...(key === 'finished' && s.finished ? { inBlock: false } : {}),
-                          ...(key === 'inBlock' && !s.inBlock ? { finished: true, carved: false } : {}),
-                          ...(key === 'carved' && !s.carved ? { finished: false, inBlock: false } : {}),
-                        }))
-                      }
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                )}
-                {step === 4 && show.finished && show.inBlock && viewPart && (
-                  <span className="ss-muted">
-                    {!msCutout
-                      ? 'No cut-out: the part stays in its block, held by the frame and the bridges — cut it free yourself'
-                      : bridgeCount > 0
-                      ? `Still in the block: ${bridgeCount} bridge${bridgeCount === 1 ? '' : 's'} hold${bridgeCount === 1 ? 's' : ''} the part — cut ${bridgeCount === 1 ? 'it' : 'them'} off and sand flush`
-                      : 'No bridges: the part comes loose at the cut-out'}
-                  </span>
-                )}
-                {(computing || carving) && show.carved && surface && <span className="ss-muted c3d-updating">updating…</span>}
-                {(computing || partBusy) && show.finished && <span className="ss-muted c3d-updating">{viewPart ? 'updating…' : 'building finished part…'}</span>}
-              </div>
-              {step === 4 && bridgeDraft && bridgeLayout && (
-                <BridgeEditor
-                  layout={bridgeLayout}
-                  spots={bridgeDraft.spots ?? bridgeLayout.spots}
-                  custom={bridgeDraft.spots !== undefined}
-                  units={units}
-                  busy={computing}
-                  onChange={(spots) => setBridgeDraft({ spots })}
-                  onReset={() => setBridgeDraft({ spots: undefined })}
-                  onDone={finishBridgeEdit}
-                />
-              )}
-              {msPlan && msPlan.layers.length > 0 && (
-                // Layers stacked downwards; the selected layer's sides fold out to its right.
-                <div className="c3d-stack" role="group" aria-label="layers and sides">
-                  {msPlan.layers.length > 1 && (
-                    <div className="c3d-stack__row">
-                      <button
-                        type="button"
-                        className={'c3d-tile' + (assembled ? ' is-on' : '')}
-                        aria-pressed={assembled}
-                        title="Every layer, glued up"
-                        onClick={() => setMsSel((cur) => ({ ...cur, layer: 'all' }))}
-                      >
-                        {layerThumbs.all && <img src={layerThumbs.all} alt="" />}
-                        <span>All</span>
-                      </button>
-                    </div>
-                  )}
-                  {msPlan.layers.map((l) => {
-                    const on = !assembled && selLayer?.index === l.index
-                    return (
-                      <div className="c3d-stack__row" key={l.index}>
-                        <button
-                          type="button"
-                          className={'c3d-tile' + (on ? ' is-on' : '')}
-                          aria-pressed={on}
-                          title={`Layer ${l.index + 1}: ${L(l.z1 - l.z0)} board`}
-                          onClick={() => setMsSel((cur) => ({ layer: l.index, side: cur.side, stage: cur.stage }))}
-                        >
-                          {layerThumbs[l.index] && <img src={layerThumbs[l.index]} alt="" />}
-                          <span>{msPlan.layers.length > 1 ? `Layer ${l.index + 1}` : 'Block'}</span>
-                        </button>
-                        {on && (
-                          // Remounts per layer, so the sides fold out again on every switch.
-                          <div className="c3d-stack__sides" key={`${msPlan.key}-${l.index}`}>
-                            {l.plan.sides.map((sd, i) => (
-                              <button
-                                key={sd.side}
-                                type="button"
-                                className={'c3d-tile c3d-tile--side' + (selSide?.side === sd.side ? ' is-on' : '')}
-                                aria-pressed={selSide?.side === sd.side}
-                                style={{ animationDelay: `${i * 70}ms` }}
-                                title={`${sd.label}: ${sd.stages.map((x) => `${STAGE_LABEL[x.role]} (${x.bit.name})`).join(' → ')}`}
-                                onClick={() => setMsSel({ layer: l.index, side: sd.side, stage: selSide?.side === sd.side ? selStage : 0 })}
-                              >
-                                {sideThumbs[sd.side] && <img src={sideThumbs[sd.side]} alt="" />}
-                                <span>{sd.label}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-              {step === 4 && (
-              <div className="c3d-animbar">
-                {anim.on ? (
-                  <>
-                    <button
-                      type="button"
-                      className="ss-btn-round c3d-animbar__btn"
-                      aria-label={anim.playing ? 'Pause' : 'Play'}
-                      onClick={() => {
-                        // Play after the end starts a fresh run.
-                        if (!anim.playing && animProgress >= 1) setAnimProgress(0)
-                        setAnim((a) => ({ ...a, playing: !a.playing, run: !a.playing && animProgress >= 1 ? a.run + 1 : a.run }))
-                      }}
-                    >
-                      {anim.playing ? <IconPause size={16} /> : <IconPlay size={16} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="ss-btn-round c3d-animbar__btn"
-                      aria-label="Restart"
-                      onClick={() => {
-                        setAnimProgress(0)
-                        setAnim((a) => ({ ...a, playing: true, run: a.run + 1 }))
-                      }}
-                    >
-                      <IconRestart size={16} />
-                    </button>
-                    <input
-                      type="range"
-                      className="c3d-animbar__scrub"
-                      aria-label="Cut position"
-                      min={0}
-                      max={1000}
-                      step={1}
-                      value={Math.round(animProgress * 1000)}
-                      style={{ ['--p' as string]: `${animProgress * 100}%` }}
-                      onPointerDown={() => {
-                        scrubResume.current = anim.playing
-                        setAnim((a) => (a.playing ? { ...a, playing: false } : a))
-                      }}
-                      onChange={(e) => {
-                        const f = Number(e.target.value) / 1000
-                        setAnimProgress(f)
-                        setAnim((a) => ({ ...a, seek: { f, n: (a.seek?.n ?? 0) + 1 } }))
-                      }}
-                      onPointerUp={() => {
-                        if (scrubResume.current && animProgress < 1) setAnim((a) => ({ ...a, playing: true }))
-                        scrubResume.current = false
-                      }}
-                    />
-                    <span className="c3d-animbar__pct">{(animProgress * 100).toFixed(1)}%</span>
-                    <div className="ss-seg" role="group" aria-label="animation speed">
-                      {[1, 10, 50, 200].map((x) => (
-                        <button key={x} type="button" aria-pressed={anim.speed === x} onClick={() => setAnim((a) => ({ ...a, speed: x }))}>
-                          {x}×
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      type="range"
-                      className="c3d-animbar__speed"
-                      aria-label="Animation speed"
-                      title={`${+anim.speed.toPrecision(3)}×`}
-                      min={0}
-                      max={1000}
-                      value={Math.round((Math.log(anim.speed / 0.1) / Math.log(5000)) * 1000)}
-                      onChange={(e) => {
-                        const speed = 0.1 * Math.pow(5000, Number(e.target.value) / 1000)
-                        setAnim((a) => ({ ...a, speed: +speed.toPrecision(3) }))
-                      }}
-                    />
-                    <button type="button" className="ss-btn ss-btn--sm" onClick={() => setAnim((a) => ({ ...a, on: false, playing: false }))}>
-                      Done
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="ss-btn ss-btn--sm"
-                    disabled={!activePlan || activePlan.layers.length === 0}
-                    onClick={() => {
-                      setAnimProgress(0)
-                      setAnim((a) => ({ ...a, on: true, playing: true, run: a.run + 1 }))
-                    }}
-                  >
-                    <IconPlay size={14} /> Animate cut
-                  </button>
-                )}
-              </div>
-              )}
-            </>
-          ) : (
-            <div className="c3d-wizard c3d-wizard--drop">
-              {modelInfo ? (
-                <ResumeModel name={modelInfo.name} thumb={thumb?.url ?? null} opening={!modelMissing} />
-              ) : (
-                <>
-                  <WizardSteps step={2} goal={goal} />
-                  <h2 className="c3d-wizard__title">{goal === 'block' ? 'Which model goes in the block?' : 'Which model are you making?'}</h2>
-                </>
-              )}
+      {loading && <LoadingDomino withOverlay passThrough />}
+      {menuButton && <div className="app-launcher">{menuButton}</div>}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={MODEL_ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          const fs = [...(e.target.files ?? [])]
+          if (fs.length) void loadFile(fs)
+          e.target.value = ''
+        }}
+      />
+      <div
+        className={'ss-dialog__main c3d-main' + (customizing ? ' is-wood' : '')}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDragOver(true)
+        }}
+        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragOver(false)}
+        onDrop={onDrop}
+      >
+        {!started ? (
+          <div className="c3d-start">
+            {modelInfo ? (
+              <ResumeModel name={modelInfo.name} thumb={thumb?.url ?? null} opening={!modelMissing} />
+            ) : (
+              <h1 className="ss-dialog__title">3D Carve</h1>
+            )}
             {(!modelInfo || modelMissing) && (
               <>
-            <div
-              className={`ss-dropzone c3d-drop${dragOver ? ' is-over' : ''}`}
-              onClick={() => fileInputRef.current?.click()}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDragOver(true)
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={onDrop}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={MODEL_ACCEPT}
-                multiple
-                hidden
-                onChange={(e) => {
-                  const fs = [...(e.target.files ?? [])]
-                  if (fs.length) void loadFile(fs)
-                  e.target.value = ''
-                }}
-              />
-              <strong>{loading ? 'Loading model…' : modelInfo ? `Drop ${modelInfo.name} here` : 'Drop a 3D model here'}</strong>
-              <span className="ss-muted">{MODEL_FORMATS_LABEL}. A .gltf with its .bin: drop both, or the folder zipped. Click to choose.</span>
-              {error && <span className="c3d-error">{error}</span>}
-            </div>
-              <div className="c3d-wizard__foot">
-                <button type="button" className="ss-btn ss-btn--sm" onClick={modelInfo ? resetModel : () => setGoal(null)}>
-                  {modelInfo ? 'Use another model' : 'Back'}
+                <button type="button" className={'ss-dropzone c3d-drop' + (dragOver ? ' is-over' : '')} onClick={() => fileInputRef.current?.click()}>
+                  <IconCarveSize size={32} />
+                  <strong>{loading ? 'Loading model…' : `Drop ${modelInfo ? modelInfo.name : 'a 3D model'} here, or click to choose`}</strong>
+                  <span className="ss-muted">{MODEL_FORMATS_LABEL}</span>
                 </button>
-              </div>
+                {error && <p className="c3d-error">{error}</p>}
+                {modelInfo && (
+                  <button type="button" className="ss-btn ss-btn--sm" onClick={resetModel}>
+                    Use another model
+                  </button>
+                )}
               </>
             )}
-            </div>
-          )}
-        </div>
+          </div>
+        ) : activePlaced && activeStockSize ? (
+          <Viewer3D
+            positions={activePlaced.positions}
+            wood={woodDraft ?? wood}
+            boardOffset={selLayer?.offsetZ ?? 0}
+            customize={customizing ? woodPreview : null}
+            frameKey={viewFrameKey}
+            modelSize={activePlaced.size}
+            stockSize={activeStockSize}
+            stockTop={activeStockTop}
+            outlines={outlines}
+            surface={surface}
+            part={viewPart}
+            show={view}
+            step={replayStep}
+            anim={customizing ? { ...anim, playing: false } : anim}
+            onAnimProgress={setAnimProgress}
+            onAnimComplete={() => setAnim((a) => ({ ...a, playing: false }))}
+            dimLabels={{ x: `W ${L(activePlaced.size.x)}`, y: `L ${L(activePlaced.size.y)}`, z: `H ${L(activePlaced.size.z)}` }}
+          />
+        ) : (
+          <div className="c3d-start">
+            <h2 className="c3d-start__title">The model doesn't fit this block</h2>
+            <p className="ss-muted">Inside a {L(marginMm)} border all round, the block has no room left. Enter a larger block or a smaller border.</p>
+          </div>
+        )}
 
-        {step >= 3 && (
-        <aside className="ss-dialog__side c3d-side">
-          {step === 3 ? (
-            <WizardSteps step={3} goal={goal} />
-          ) : (
-            goal && (
-              <div className="c3d-row c3d-row--between c3d-goalrow">
-                <span className="ss-badge">{GOAL_LABEL[goal]}</span>
-                <button type="button" className="ss-btn ss-btn--sm" onClick={openGoals}>
-                  Change
-                </button>
-              </div>
-            )
-          )}
+        {started && dragOver && <div className="c3d-dropover">Drop to use this model instead</div>}
 
-          {raw && goal === 'size' && (
-            <div className="c3d-section">
-              <div className="ss-section-title">{step === 3 ? 'how big should it be?' : 'model'}</div>
-              <Field label="model units">
-                <select className="ss-select" value={modelUnit} onChange={(e) => {
-                    setModelUnit(e.target.value as ModelUnit)
-                    setSizeMm(null)
-                  }}>
-                  <option value="mm">millimetres (mm)</option>
-                  <option value="cm">centimetres (cm)</option>
-                  <option value="in">inches (in)</option>
-                  <option value="m">metres (m)</option>
-                </select>
-              </Field>
-              <Field label="up axis">
-                <select className="ss-select" value={up} onChange={(e) => {
-                    setUp(e.target.value as UpAxis)
-                    setSizeMm(null)
-                  }}>
-                  <option value="z">Z up</option>
-                  <option value="y">Y up</option>
-                  <option value="-y">-Y up</option>
-                  <option value="x">X up</option>
-                </select>
-              </Field>
-              {placed && (
-                <Field label="finished size">
-                  <div className="size-fields">
-                    <div className="size-fields__inputs">
-                      <NumField label="Width" adorn="W" value={placed.size.x} units={units} onCommit={(v) => setDim('x', v)} />
-                      <NumField label="Length" adorn="L" value={placed.size.y} units={units} onCommit={(v) => setDim('y', v)} />
-                      <NumField label="Height" adorn="H" value={placed.size.z} units={units} onCommit={(v) => setDim('z', v)} />
-                    </div>
-                    <button
-                      type="button"
-                      className={'lock-ratio' + (lockRatio ? ' is-active' : '')}
-                      aria-pressed={lockRatio}
-                      aria-label="Lock aspect ratio"
-                      title="Lock aspect ratio"
-                      onClick={() => setLockRatio(!lockRatio)}
-                    >
-                      {lockRatio ? <IconLink size={18} /> : <IconUnlink size={18} />}
-                    </button>
-                  </div>
-                </Field>
-              )}
-              {step === 3 && (
-                <Field label="border around the part">
-                  <NumInput value={toU(marginMm)} onChange={(v) => setMarginMm(fromU(v))} decimals={dec} suffix={units} ariaLabel="border around the part" />
-                </Field>
-              )}
-              {blank && (
-                <span className="c3d-need">
-                  Stock needed: at least{' '}
-                  <strong>
-                    {L(blank.x)} × {L(blank.y)} × {L(blank.z)}
-                  </strong>
-                </span>
-              )}
-              <div className="c3d-row c3d-row--between">
-                {sizeMm ? (
-                  <button type="button" className="ss-btn ss-btn--sm" onClick={() => setSizeMm(null)}>
-                    Original Size
+        {bridgeDraft && bridgeLayout && (
+          <BridgeEditor
+            layout={bridgeLayout}
+            spots={bridgeDraft.spots ?? bridgeLayout.spots}
+            custom={bridgeDraft.spots !== undefined}
+            units={units}
+            busy={computing}
+            onChange={(spots) => setBridgeDraft({ spots })}
+            onReset={() => setBridgeDraft({ spots: undefined })}
+            onDone={finishBridgeEdit}
+          />
+        )}
+
+        {woodDraft && (
+          <WoodCustomize
+            wood={woodDraft}
+            units={units}
+            view={<Choices label="Preview" value={woodPreview} options={[['part', 'Part'], ['blank', 'Blank']]} onChange={setWoodPreview} />}
+            onChange={setWoodDraft}
+            onCancel={() => setWoodDraft(null)}
+            onDone={() => {
+              setWood(woodDraft)
+              setWoodDraft(null)
+            }}
+          />
+        )}
+
+        {!bridgeEdit && !customizing && (
+          <div className="c3d-top">
+            {msPlan && (
+              <div className="ss-seg c3d-viewtoggle" role="group" aria-label="View">
+                {VIEWS.map(([v, label, title]) => (
+                  <button key={v} type="button" title={title} aria-pressed={viewMode === v} onClick={() => viewMode !== v && pickView(v)}>
+                    {label}
                   </button>
-                ) : (
-                  <span className="ss-muted">original size</span>
+                ))}
+              </div>
+            )}
+            {started && <span className="ss-muted c3d-top__info">{baseName}</span>}
+            <div className="c3d-top__end">
+              {started && noteCount > 0 && (
+                <button type="button" className={'ss-btn c3d-notesbtn' + (toFix ? ' is-warn' : '')} aria-pressed={card === 'notes'} onClick={() => toggleCard('notes')}>
+                  <IconWarning size={16} />
+                  {toFix ? `${toFix} to fix` : `${noteCount} note${noteCount === 1 ? '' : 's'}`}
+                </button>
+              )}
+              {onUnitsChange && <UnitsSeg units={units} onChange={onUnitsChange} />}
+              {started && setupDone && (
+                <button type="button" className="ss-btn ss-btn--primary" aria-pressed={card === 'export'} onClick={() => toggleCard('export')}>
+                  Export
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {started && !bridgeEdit && !customizing && (
+          <>
+            {/* As the Systainer Insert's rail: a click gives its focus back, so the tool's name doesn't stay up. */}
+            <nav
+              className="canvas-action-menu ladder c3d-rail"
+              aria-label="Tools"
+              onClick={(e) => {
+                if (e.detail > 0) (e.target as HTMLElement).closest('button')?.blur()
+              }}
+            >
+              {RAIL.map((t, i) => (
+                <HoverButton key={t.id} style={rung(i)} label={t.label} className="rail-btn" active={openCard === t.id} pressed={openCard === t.id} onClick={() => toggleCard(t.id)}>
+                  {t.icon}
+                </HoverButton>
+              ))}
+              {activePlaced && activeStockSize && (
+                <HoverButton style={rung(RAIL.length)} label="Customize" className="rail-btn" onClick={() => {
+                  setWoodPreview('part')
+                  setWoodDraft(wood ?? DEFAULT_WOOD)
+                }}>
+                  <IconCustomize />
+                </HoverButton>
+              )}
+            </nav>
+            {openCard && (
+              <div className="c3d-dock">
+                <Card key={openCard} title={CARD_TITLE[openCard]} onClose={() => setCard(null)}>
+                  {cardBody(openCard)}
+                </Card>
+              </div>
+            )}
+            {(status || error) && (
+              <div className={'c3d-status' + (error ? ' is-error' : '')} role="status">
+                {error ?? status}
+                {error && (
+                  <button type="button" className="c3d-iconbtn" aria-label="Dismiss" onClick={() => setError(null)}>
+                    <IconClose size={12} />
+                  </button>
                 )}
-                <button type="button" className="ss-btn ss-btn--sm" onClick={resetModel}>
-                  Other File
-                </button>
               </div>
+            )}
+            <div ref={barRef} className="action-bar c3d-bar" role="toolbar" aria-label="Cuts">
+              <CarveBar
+                created={setupDone}
+                canCreate={!!placed}
+                onCreate={finishSetup}
+                steps={cutSteps}
+                step={stepIndex}
+                onStep={pickStep}
+                onOrder={() => setCard('order')}
+                anim={anim}
+                onAnim={setAnim}
+                progress={animProgress}
+                onProgress={setAnimProgress}
+                onPlay={playCut}
+                overlays={overlays}
+                onOverlays={setOverlays}
+              />
             </div>
-          )}
-
-          {raw && goal === 'block' && (
-            <div className="c3d-section">
-              <div className="ss-section-title">{step === 3 ? 'your block of wood' : 'block'}</div>
-              <Field label="block size">
-                <div className="size-fields">
-                  <div className="size-fields__inputs">
-                    <NumField label="Block width" adorn="W" value={block.x} units={units} onCommit={(v) => v > 0 && setBlock((b) => ({ ...b, x: v }))} />
-                    <NumField label="Block length" adorn="L" value={block.y} units={units} onCommit={(v) => v > 0 && setBlock((b) => ({ ...b, y: v }))} />
-                    <NumField label="Block thickness" adorn="T" value={block.z} units={units} onCommit={(v) => v > 0 && setBlock((b) => ({ ...b, z: v }))} />
-                  </div>
-                </div>
-              </Field>
-              {step === 3 && (
-                <Field label="border around the part">
-                  <NumInput value={toU(marginMm)} onChange={(v) => setMarginMm(fromU(v))} decimals={dec} suffix={units} ariaLabel="border around the part" />
-                </Field>
-              )}
-              <Field label="model's up axis">
-                <select className="ss-select" value={up} onChange={(e) => {
-                    setUp(e.target.value as UpAxis)
-                    setFitPick(null)
-                  }}>
-                  <option value="z">Z up</option>
-                  <option value="y">Y up</option>
-                  <option value="-y">-Y up</option>
-                  <option value="x">X up</option>
-                </select>
-              </Field>
-              <label className="ss-check">
-                <input
-                  type="checkbox"
-                  checked={allowSide}
-                  onChange={(e) => {
-                    setAllowSide(e.target.checked)
-                    setFitPick(null)
-                  }}
-                />
-                may lie on its side to come out larger
-              </label>
-              {fitOpts.length > 0 && (
-                <Field label="how it sits in the block">
-                  <div className="c3d-fits" role="group" aria-label="how the model sits in the block">
-                    {fitOpts.map((o, i) => {
-                      const k = `${o.orient.up}|${o.orient.turn ? 1 : 0}`
-                      const on = !!fit && sameOrientation(fit.orient, o.orient)
-                      return (
-                        <button
-                          key={k}
-                          type="button"
-                          className={'c3d-fit' + (on ? ' is-on' : '')}
-                          aria-pressed={on}
-                          title={`${orientationLabel(o)}: ${L(o.size.x)} × ${L(o.size.y)} × ${L(o.size.z)}`}
-                          onClick={() => setFitPick(o.orient)}
-                        >
-                          <span className="c3d-fit__img">{fitThumbs[k] && <img src={fitThumbs[k]} alt="" />}</span>
-                          <span className="c3d-fit__name">{orientationLabel(o)}</span>
-                          <span className="c3d-fit__meta">{i === 0 ? 'largest' : `${Math.round((o.scale / fitOpts[0].scale) * 100)}% as big`}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </Field>
-              )}
-              {placed ? (
-                <span className="c3d-need">
-                  The model comes out{' '}
-                  <strong>
-                    {L(placed.size.x)} × {L(placed.size.y)} × {L(placed.size.z)}
-                  </strong>
-                </span>
-              ) : (
-                <span className="c3d-error">The block has no room for the model inside a {L(marginMm)} border.</span>
-              )}
-              {spareBlock && blank && (
-                <span className={step === 4 && sideFacesOn.length ? 'c3d-warn' : 'ss-muted c3d-note'}>
-                  {step === 4 && sideFacesOn.length
-                    ? `The ${sideFacesOn.map((sd) => SIDE_LABEL[sd]).join(', ')} setups measure from a ${L(blank.x)} × ${L(blank.y)} blank: trim the block to that size before carving them.`
-                    : `The carve takes ${L(blank.x)} × ${L(blank.y)} of the block, centred on it.`}
-                </span>
-              )}
-              <div className="c3d-row c3d-row--between">
-                <span />
-                <button type="button" className="ss-btn ss-btn--sm" onClick={resetModel}>
-                  Other File
-                </button>
-              </div>
-            </div>
-          )}
-
-          {shellVoxelMm !== null && (
-            <span className="ss-muted c3d-note">
-              This mesh is not watertight, so its outer shell is carved. Details finer than about {L(shellVoxelMm)} are
-              smoothed.
-            </span>
-          )}
-          {otherModel && (
-            <span className="c3d-warn">This file is not the size of the model this carve was made with. Your settings were kept: check them before cutting.</span>
-          )}
-          {onSave && raw && modelInfo && isAccountSpace() && !modelInfo.inAccount && (
-            <span className="ss-muted c3d-note">
-              This model is too large for your account. The carve’s settings are saved there{fitsDevice(raw) ? ' and the model stays on this device' : ''}: on another device, add the file again to carry on.
-            </span>
-          )}
-          {error && <span className="c3d-error">{error}</span>}
-
-          {step === 3 && (
-            <div className="c3d-row c3d-row--between c3d-setupfoot">
-              <button type="button" className="ss-btn ss-btn--sm" onClick={openGoals}>
-                Back
-              </button>
-              <button type="button" className="ss-btn ss-btn--primary" disabled={!placed} onClick={finishSetup}>
-                Create cut paths
-              </button>
-            </div>
-          )}
-
-          {step === 4 && placed && (
-            <MultiSidePanel
-              units={units}
-              analysis={selLayer?.plan.analysis ?? analysis}
-              enabled={msSides}
-              onToggleSide={(s) => setMsSides((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]))}
-              moments={moments}
-              onMoments={setMoments}
-              narrowestMm={msCurrent ? msPlan?.narrowest ?? null : null}
-              ownedBits={ownedPool}
-              catalogue={BITS}
-              allowance={msAllowance}
-              engraveDepth={msEngraveDepth}
-              stepDown={stepMm}
-              onStepDown={(v) => v > 0 && setStepOverride(fromU(v))}
-              stockMm={stockMm}
-              onStock={(v) => (goal === 'block' ? v > 0 && setBlock((b) => ({ ...b, z: fromU(v) })) : setStockOverride(fromU(v)))}
-              marginMm={marginMm}
-              extraStock={extraStock}
-              onMargin={setMarginMm}
-              onAllowance={setMsAllowance}
-              onEngraveDepth={setMsEngraveDepth}
-              bridges={msBridges}
-              onBridges={setMsBridges}
-              cutout={msCutout}
-              onCutout={setMsCutout}
-              bridgesPlanned={bridgeLayout ? bridgeLayout.spots.length : null}
-              editingBridges={bridgeEdit}
-              onEditBridges={bridgeLayout ? () => (bridgeEdit ? finishBridgeEdit() : startBridgeEdit()) : null}
-              layerPlan={selLayer?.plan ?? null}
-              layerLabel={msPlan && msPlan.layers.length > 1 && selLayer ? `Layer ${selLayer.index + 1} of ${msPlan.layers.length}` : null}
-              warnings={msPlan?.warnings ?? []}
-              shapesCount={msPlan?.shapes.length ?? 0}
-              layers={msLayers}
-              onLayers={(n) => setMsLayers(Math.max(1, Math.min(20, Math.round(n) || 1)))}
-              splitTo={msPlan?.splitTo ?? null}
-              layerLimitMm={msPlan?.layerLimit ?? null}
-              boardMm={Math.max(stockMm, H) / msLayers}
-              holderMm={holderMm}
-              onHolder={(v) => v >= 0 && setHolderMm(fromU(v))}
-              planCurrent={msCurrent}
-              computing={computing}
-              progress={progress}
-              selected={{ side: selSide?.side ?? null, stage: selStage }}
-              onSelect={(side, stage) => setMsSel((cur) => ({ ...cur, side, stage }))}
-              L={L}
-              toU={toU}
-              fromU={fromU}
-              dec={dec}
-            />
-          )}
-
-          {step === 4 && (
-            <div className="c3d-section">
-              <div className="ss-section-title">outputs</div>
-              <label className="ss-check">
-                <input type="checkbox" checked={outputs.contour} onChange={(e) => setOutputs({ ...outputs, contour: e.target.checked })} />
-                model contours (guide)
-              </label>
-              <label className="ss-check">
-                <input type="checkbox" checked={outputs.toolpath} onChange={(e) => setOutputs({ ...outputs, toolpath: e.target.checked })} />
-                outline toolpaths (on line)
-              </label>
-              <label className="ss-check" title="For an Origin without Auto Pass or Bench Pilot: every cut comes as a stack of shapes, one per depth pass.">
-                <input type="checkbox" checked={manualPasses} onChange={(e) => setManualPasses(e.target.checked)} />
-                stack depth passes (no Auto Pass)
-              </label>
-              {manualPasses && (
-                <>
-                  <Field label="depth per pass">
-                    <NumInput value={toU(passMm)} onChange={(v) => v > 0 && setPassMm(fromU(v))} decimals={dec} suffix={units} ariaLabel="depth per pass" />
-                  </Field>
-                  <div className="c3d-guide">
-                    <strong>Cutting stacked passes on the Origin</strong>
-                    <span>
-                      Every cut comes as a stack of identical shapes, each {L(passMm)} deeper than the one before, so you never
-                      retype a depth. Auto Pass and Bench Pilot step down by themselves — leave this off if you have them.
-                    </span>
-                    <ol>
-                      <li>Hover the stack and press the select button: each press picks the next shape in the stack.</li>
-                      <li>Watch the depth on screen and stop at the shallowest pass you haven't cut (pass 1 first).</li>
-                      <li>Cut it, then select again for the next pass, until the stack's last (deepest) pass is done.</li>
-                    </ol>
-                  </div>
-                </>
-              )}
-
-              {planError && <div className="c3d-error">{planError}</div>}
-            </div>
-          )}
-
-          {step === 4 && (
-            <div className="c3d-section c3d-actions">
-              <div className="c3d-two">
-                <button
-                  type="button"
-                  className="ss-btn ss-btn--primary"
-                  disabled={!canUse || exporting}
-                  title="One SVG per moment, numbered in cut order and named after the side and bit, plus a cut sheet. Every file of a side shares the block outline, so they line up when you change bits."
-                  onClick={() => void exportFiles()}
-                >
-                  {exporting ? 'Saving…' : 'Export cut files'}
-                </button>
-                <button type="button" className="ss-btn" disabled={!canUse} title="Put every moment's paths on the studio canvas, one sheet per side" onClick={add}>
-                  Add to Design
-                </button>
-              </div>
-              {exportMsg && <span className={exportMsg.startsWith('Export failed') ? 'c3d-error' : 'ss-muted c3d-note'}>{exportMsg}</span>}
-            </div>
-          )}
-        </aside>
+          </>
         )}
       </div>
     </div>

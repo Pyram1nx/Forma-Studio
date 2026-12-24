@@ -9,7 +9,7 @@ import { offsetContours } from '../../geometry/offset'
 import { pointInContours } from '../../geometry/transform'
 import { readScoped, SYNCED_SETTINGS, writeScoped } from '../../storage/space'
 import { importSVGFile } from '../../io/svgImport'
-import { IconCheck, IconChevronDown, IconClose, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconGlide, IconImportFile, IconMouse, IconPlanMode, IconRedo, IconReviewMode, IconShapes, IconSpeed, IconSwapDir, IconSystainer, IconTrackpad, IconUnits, IconUndo, IconZoomPointer } from '../../ui/icons'
+import { IconCheck, IconChevronDown, IconClose, IconCustomize, IconDelete, IconDesignMode, IconDownload, IconDuplicate, IconEye, IconGlide, IconImportFile, IconMouse, IconPlanMode, IconRedo, IconReviewMode, IconShapes, IconSpeed, IconSwapDir, IconSystainer, IconTrackpad, IconUnits, IconUndo, IconZoomPointer } from '../../ui/icons'
 import { usePrefs, type SysNav } from '../../state/prefs'
 import { NumField } from '../../editor/Panels'
 import { inScrubContinuation } from '../../ui/scrub'
@@ -24,6 +24,7 @@ import LineBitField from './LineBitField'
 import { CutPropertiesPanel, PlanChangeWarning, PlanSettingsPanel, type CutPatch } from './SystainerPlanPanel'
 import SystainerLibrary from './SystainerLibrary'
 import { HoverButton } from '../../ui/HoverButton'
+import { UnitsSeg } from '../../ui/UnitsSeg'
 import { registerTraced, TRACE_TILE, tracedFromResult, type TracedShape } from './traced'
 import { registerSvg, SVG_TILE, svgItemsFromImport, type SvgShape } from './svgItems'
 import type { TraceResult } from '../paper/TraceMode'
@@ -85,20 +86,6 @@ function SettingsRow(p: { icon: ReactNode; label: string; children: ReactNode })
       {p.icon}
       <span className="settings-pop__label">{p.label}</span>
       {p.children}
-    </div>
-  )
-}
-
-/** Studio's in / mm segmented control (editor/Chrome.tsx UnitsSeg), wired to this tool's units. */
-function UnitsSeg({ units, onChange }: { units: Units; onChange: (u: Units) => void }) {
-  return (
-    <div className="ss-seg ss-seg--units" role="group" aria-label="Units">
-      <button type="button" aria-pressed={units === 'in'} className={units === 'in' ? 'is-active' : ''} onClick={() => onChange('in')}>
-        in
-      </button>
-      <button type="button" aria-pressed={units === 'mm'} className={units === 'mm' ? 'is-active' : ''} onClick={() => onChange('mm')}>
-        mm
-      </button>
     </div>
   )
 }
@@ -277,16 +264,6 @@ function SvgPreview({ layout, units }: { layout: Layout; units: Units }) {
     </div>
   )
 }
-
-/** Customize's mark on the rail: a painter's palette. */
-const IconCustomize = () => (
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 3a9 9 0 0 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z" />
-    <circle cx="7.5" cy="11.5" r="1" fill="currentColor" />
-    <circle cx="9.5" cy="7.5" r="1" fill="currentColor" />
-    <circle cx="14.5" cy="7.5" r="1" fill="currentColor" />
-  </svg>
-)
 
 export default function SystainerDialog({ units, onUnitsChange, onClose, onImport, saved, onSave, menuButton }: SystainerDialogProps) {
   const [layout, setLayout] = useState<Layout>(() => loadSaved(saved === undefined ? readScoped(STORE_KEY) : saved) ?? defaultLayout())

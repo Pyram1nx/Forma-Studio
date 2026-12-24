@@ -9,10 +9,12 @@
 //    black, 1007 daffodil yellow, 2011 deep orange, 3002 carmine red, 5015 sky blue, 5003 sapphire
 //    blue, 6001 emerald green, HKS 43 K signal blue; "white" cases are RAL 9016), as colorPresets.ts
 //    lists them; a few partners have their own colour (Berner, bott, BTI, fischer, SPAX), kept as
-//    sampled. Lid and base are one colour on all of them.
+//    sampled. A top view alone does not establish a base colour. Use the actual product variant
+//    when known (notably the black Shaper Origin case under the white lid).
 //  - The Classic-style licensees' own cases from their product photos: Makita MAKPAC, Metabo
 //    MetaLoc, HiKOKI HIT-CASE, Würth ORSY system case, Starmix Starbox, Triton.
-// Logos are printed white on most dark cases; `ink` says how a logo's colours change.
+// The logo SVGs carry their own negative space, including letter counters. Colour overrides
+// apply only to raised ink. Dark-on-dark originals use lighter ink for legibility at tile size.
 import { cleanLook, LID_FIELDS, prepareSvg, type LidArtLayer, type LookPart, type SysLook } from './look'
 import { LID_LOGOS, logoUrl } from './lidLogos'
 import { svgArt } from './lidRelief'
@@ -29,12 +31,12 @@ const SKY = '#2271b3' // RAL 5015
 const SAPPHIRE = '#1f3855' // RAL 5003
 const EMERALD = '#287233' // RAL 6001
 const SIGNAL = '#005b9f' // HKS 43 K, TANOS's catch blue
+const FESTOOL = '#57a639' // Festool green, RAL 6018 (colorPresets.ts)
 const WHITE_INK = '#ffffff'
 
 /**
  * How a logo's colours change on the case, by the file's own colour (#rrggbb, lower case):
- * `map` first, then `all` for every other colour; 'lid' is the case's lid colour (a box behind
- * the lettering that the case leaves out).
+ * `map` first, then `all` for every other colour. 'lid' matches the plastic but still embosses.
  */
 export interface LogoInk {
   all?: string
@@ -61,36 +63,36 @@ export interface BrandPreset {
 
 const TANOS = 'TANOS system partner page'
 const white: LogoInk = { all: WHITE_INK }
-/** White lettering whose counters (white in the file) show the lid through. */
-const whiteOpen: LogoInk = { all: WHITE_INK, map: { '#ffffff': 'lid' } }
 
 export const BRAND_PRESETS: BrandPreset[] = [
   { id: 'tanos', brand: 'TANOS', words: 'systainer standard', base: GREY, latch: SIGNAL, logo: 'tanos', source: 'tanos.de: the standard Systainer³, light grey with a blue catch' },
-  { id: 'festool', brand: 'Festool', words: 'tts', base: WHITE, latch: BLACK, logo: 'festool', source: TANOS },
+  { id: 'festool', brand: 'Festool', words: 'tts', base: GREY, handle: FESTOOL, latch: FESTOOL, logo: 'festool', ink: { all: FESTOOL }, source: 'Festool T-Loc, green handle and lock variant' },
   // The Classic-style licensees' own cases
-  { id: 'makita', brand: 'Makita', words: 'makpac', base: '#008c95', handle: BLACK, latch: BLACK, logo: 'makita', ink: { map: { '#ec1b24': 'lid' } }, source: 'Makita MAKPAC product photos' },
-  { id: 'metabo', brand: 'Metabo', words: 'metaloc metabox', base: '#24493d', handle: BLACK, latch: '#d2232a', logo: 'metabo', ink: { all: WHITE_INK, map: { '#224b44': 'lid' } }, source: 'Metabo MetaLoc product photos' },
-  { id: 'hikoki', brand: 'HiKOKI', words: 'hitachi hit-case', base: BLACK, lid: '#03774a', handle: '#a7abae', latch: '#a7abae', logo: 'hikoki', ink: { map: { '#03774a': 'lid' } }, source: 'HiKOKI HIT-CASE product photos' },
+  { id: 'makita', brand: 'Makita', words: 'makpac', base: '#008c95', handle: BLACK, latch: BLACK, logo: 'makita', ink: white, source: 'Makita MAKPAC product photos' },
+  { id: 'metabo', brand: 'Metabo', words: 'metaloc metabox', base: '#24493d', handle: BLACK, latch: '#d2232a', logo: 'metabo', ink: white, source: 'Metabo MetaLoc product photos' },
+  { id: 'hikoki', brand: 'HiKOKI', words: 'hitachi hit-case', base: BLACK, lid: '#16845a', handle: '#a7abae', latch: '#a7abae', logo: 'hikoki', ink: white, source: 'HiKOKI HIT-CASE product photos' },
   { id: 'wuerth', brand: 'Würth', words: 'wuerth wurth orsy', base: BLACK, handle: '#cc0000', latch: '#cc0000', logo: 'wuerth', ink: { map: { '#000000': WHITE_INK } }, source: 'Würth ORSY system case product photos' },
-  { id: 'starmix', brand: 'Starmix', words: 'starbox', base: ANTH, latch: '#e2000f', logo: 'starmix', source: 'Starmix Starbox product photos' },
+  { id: 'starmix', brand: 'Starmix', words: 'starbox', base: ANTH, handle: '#e2000f', latch: '#e2000f', logo: 'starmix', ink: white, source: 'Starmix Starbox product photos' },
   { id: 'triton', brand: 'Triton', base: '#f18a00', handle: BLACK, latch: BLACK, logo: 'triton', ink: { all: '#1d1d1b' }, source: 'Triton product photos' },
   { id: 'berner', brand: 'Berner', words: 'bera clic', base: '#cd3e0d', handle: '#85d3e2', latch: '#85d3e2', logo: 'berner', ink: white, source: TANOS },
   // TANOS's partners
   { id: '3m', brand: '3M', base: ANTH, logo: '3m', source: TANOS },
   { id: 'artus', brand: 'ARTUS', base: WHITE, handle: RED, latch: RED, logo: 'artus', source: TANOS },
+  { id: 'benchdogs', brand: 'Benchdog Tools', words: 'benchdogs workbench', base: ANTH, logo: 'benchdogs', ink: { map: { '#505050': WHITE_INK } }, source: TANOS },
   { id: 'bessey', brand: 'Bessey', words: 'clamps', base: ANTH, logo: 'bessey', ink: white, source: TANOS },
-  { id: 'blizz-z', brand: 'blizz-z', base: ANTH, handle: YELLOW, latch: YELLOW, logo: 'blizz-z', ink: { map: { '#1d1d1b': WHITE_INK } }, source: TANOS },
-  { id: 'bott', brand: 'bott', words: 'van racking vario', base: ANTH, handle: '#4bac0c', latch: '#4bac0c', logo: 'bott', ink: { map: { '#5da342': 'lid' } }, source: TANOS },
-  { id: 'braun', brand: 'BRAUN', words: 'braun maschinen brushes', base: ANTH, handle: ORANGE, latch: ORANGE, logo: 'braun', ink: whiteOpen, source: TANOS },
+  { id: 'blizz-z', brand: 'blizz-z', base: ANTH, handle: ORANGE, latch: ORANGE, logo: 'blizz-z', ink: { map: { '#1d1d1b': WHITE_INK } }, source: TANOS },
+  { id: 'bott', brand: 'bott', words: 'van racking vario', base: ANTH, handle: '#4bac0c', latch: '#4bac0c', logo: 'bott', ink: white, source: TANOS },
+  { id: 'braun', brand: 'BRAUN', words: 'braun maschinen brushes', base: ANTH, handle: ORANGE, latch: ORANGE, logo: 'braun', ink: white, source: TANOS },
   { id: 'bti', brand: 'BTI', base: '#f34b0c', logo: 'bti', source: TANOS },
   { id: 'cleho', brand: 'CleHo', base: ANTH, logo: 'cleho', source: TANOS },
-  { id: 'cronitex', brand: 'Cronitex', base: ANTH, handle: ORANGE, latch: ORANGE, logo: 'cronitex', source: TANOS },
+  { id: 'cronitex', brand: 'Cronitex', base: ANTH, handle: ORANGE, latch: ORANGE, logo: 'cronitex', ink: white, source: TANOS },
   { id: 'dictum', brand: 'Dictum', base: WHITE, handle: RED, latch: RED, logo: 'dictum', source: TANOS },
+  { id: 'famag', brand: 'FAMAG', words: 'drill bits forstner bohrer', base: BLACK, logo: 'famag', ink: { all: '#ffed00' }, source: TANOS },
   { id: 'felo', brand: 'Felo', words: 'screwdrivers', base: ANTH, logo: 'felo', ink: white, source: TANOS },
   { id: 'fieldpiece', brand: 'Fieldpiece', words: 'hvac', base: BLACK, latch: YELLOW, logo: 'fieldpiece', ink: { all: '#fabc34' }, source: TANOS },
-  { id: 'fischer', brand: 'fischer', words: 'anchors', base: '#e5362d', handle: BLACK, latch: BLACK, logo: 'fischer', ink: { map: { '#e2001a': WHITE_INK, '#ffffff': '#e2001a' } }, source: TANOS },
-  { id: 'gok', brand: 'GOK', base: ANTH, logo: 'gok', source: TANOS },
-  { id: 'gotools', brand: 'Gotools', base: SAPPHIRE, handle: RED, latch: RED, logo: 'gotools', ink: whiteOpen, source: TANOS },
+  { id: 'fischer', brand: 'fischer', words: 'anchors', base: '#e5362d', handle: BLACK, latch: BLACK, logo: 'fischer', ink: { map: { '#e2001a': WHITE_INK } }, source: TANOS },
+  { id: 'gok', brand: 'GOK', base: ANTH, logo: 'gok', ink: { all: '#008cd1' }, source: TANOS },
+  { id: 'gotools', brand: 'Gotools', base: SAPPHIRE, handle: RED, latch: RED, logo: 'gotools', ink: white, source: TANOS },
   { id: 'harting', brand: 'HARTING', base: BLACK, latch: YELLOW, logo: 'harting', source: TANOS },
   { id: 'heco', brand: 'HECO', words: 'screws schrauben', base: ORANGE, handle: BLACK, latch: BLACK, logo: 'heco', source: TANOS },
   { id: 'janitza', brand: 'Janitza', base: ANTH, handle: SAPPHIRE, latch: SAPPHIRE, logo: 'janitza', ink: white, source: TANOS },
@@ -98,44 +100,44 @@ export const BRAND_PRESETS: BrandPreset[] = [
   { id: 'knipex', brand: 'Knipex', words: 'pliers', base: WHITE, latch: BLACK, logo: 'knipex', source: TANOS },
   { id: 'kraenzle', brand: 'Kränzle', words: 'kraenzle kranzle', base: WHITE, latch: BLACK, logo: 'kraenzle', source: TANOS },
   { id: 'kreg', brand: 'Kreg', base: WHITE, latch: BLACK, logo: 'kreg', source: TANOS },
-  { id: 'laegler', brand: 'Lägler', words: 'laegler lagler', base: EMERALD, handle: YELLOW, latch: YELLOW, logo: 'laegler', source: TANOS },
+  { id: 'laegler', brand: 'Lägler', words: 'laegler lagler', base: EMERALD, handle: ORANGE, latch: ORANGE, logo: 'laegler', ink: { map: { '#009040': '#64db7b' } }, source: TANOS },
   { id: 'lamello', brand: 'Lamello', base: WHITE, handle: RED, latch: BLACK, logo: 'lamello', source: TANOS },
-  { id: 'lignatool', brand: 'LignaTool', base: WHITE, handle: BLACK, latch: BLACK, source: `${TANOS} (no logo file)` },
+  { id: 'lignatool', brand: 'LignaTool', base: WHITE, handle: BLACK, latch: BLACK, logo: 'lignatool', source: TANOS },
   { id: 'mafell', brand: 'Mafell', base: WHITE, latch: BLACK, logo: 'mafell', source: TANOS },
   { id: 'menzer', brand: 'Menzer', base: WHITE, latch: BLACK, logo: 'menzer', source: TANOS },
   { id: 'mkt', brand: 'MKT', words: 'anchors', base: WHITE, latch: SIGNAL, logo: 'mkt', source: TANOS },
-  { id: 'mungo', brand: 'Mungo', words: 'anchors', base: ANTH, latch: ORANGE, logo: 'mungo', source: TANOS },
+  { id: 'mungo', brand: 'Mungo', words: 'anchors', base: ANTH, latch: ORANGE, logo: 'mungo', ink: white, source: TANOS },
   { id: 'novopress', brand: 'Novopress', base: BLACK, latch: RED, logo: 'novopress', ink: white, source: TANOS },
-  { id: 'novoryt', brand: 'Novoryt', base: RED, logo: 'novoryt', ink: whiteOpen, source: TANOS },
-  { id: 'ostermann', brand: 'Ostermann', base: ANTH, logo: 'ostermann', source: TANOS },
-  { id: 'otto-chemie', brand: 'OTTO-CHEMIE', words: 'otto', base: ANTH, handle: SAPPHIRE, latch: SAPPHIRE, logo: 'otto-chemie', source: TANOS },
+  { id: 'novoryt', brand: 'Novoryt', base: RED, logo: 'novoryt', ink: white, source: TANOS },
+  { id: 'ostermann', brand: 'Ostermann', base: ANTH, logo: 'ostermann', ink: { map: { '#1d1d1b': WHITE_INK, '#e60000': '#ff2035' } }, source: TANOS },
+  { id: 'otto-chemie', brand: 'OTTO-CHEMIE', words: 'otto', base: ANTH, handle: SAPPHIRE, latch: SAPPHIRE, logo: 'otto-chemie', ink: white, source: TANOS },
   { id: 'panasonic', brand: 'Panasonic', base: ANTH, handle: WHITE, latch: WHITE, logo: 'panasonic', ink: white, source: TANOS },
   { id: 'pps', brand: 'PPS', words: 'pps vertrieb', base: BLACK, logo: 'pps', source: TANOS },
-  { id: 'remmers', brand: 'Remmers', base: RED, logo: 'remmers', ink: { all: WHITE_INK, map: { '#e70018': 'lid' } }, source: TANOS },
-  { id: 'repaircare', brand: 'Repair Care', base: EMERALD, handle: WHITE, logo: 'repaircare', source: TANOS },
-  { id: 'richard-schulze', brand: 'Richard Schulze', base: BLACK, logo: 'richard-schulze', ink: { map: { '#000000': WHITE_INK, '#ffffff': 'lid' } }, source: TANOS },
+  { id: 'remmers', brand: 'Remmers', base: RED, logo: 'remmers', ink: white, source: TANOS },
+  { id: 'repaircare', brand: 'Repair Care', base: EMERALD, handle: WHITE, logo: 'repaircare', ink: { map: { '#007f3e': WHITE_INK, '#00a651': '#71c977' } }, source: TANOS },
+  { id: 'richard-schulze', brand: 'Richard Schulze', base: BLACK, logo: 'richard-schulze', ink: { map: { '#000000': WHITE_INK } }, source: TANOS },
   { id: 'ruwi', brand: 'RUWI', base: WHITE, handle: RED, latch: RED, logo: 'ruwi', source: TANOS },
   { id: 'sanosil', brand: 'Sanosil', base: SKY, logo: 'sanosil', ink: white, source: TANOS },
-  { id: 'schellenberg', brand: 'Schellenberg', base: ANTH, latch: YELLOW, logo: 'schellenberg', ink: { map: { '#ffffff': 'lid' } }, source: TANOS },
+  { id: 'schellenberg', brand: 'Schellenberg', base: ANTH, latch: YELLOW, logo: 'schellenberg', ink: { map: { '#000000': WHITE_INK } }, source: TANOS },
   { id: 'senco', brand: 'SENCO', base: RED, handle: BLACK, logo: 'senco', ink: { map: { '#1d1d1b': WHITE_INK } }, source: TANOS },
-  { id: 'shaper', brand: 'Shaper Tools', words: 'origin', base: WHITE, latch: BLACK, logo: 'shaper', source: TANOS },
+  { id: 'shaper', brand: 'Shaper Tools', words: 'origin', base: BLACK, lid: WHITE, logo: 'shaper', source: 'Shaper Tools Origin carrying case' },
   { id: 'siemens', brand: 'Siemens', base: ANTH, logo: 'siemens', source: TANOS },
   { id: 'simonswerk', brand: 'Simonswerk', base: ANTH, logo: 'simonswerk', ink: white, source: TANOS },
   { id: 'soleon', brand: 'Soleon', base: BLACK, handle: ORANGE, latch: ORANGE, logo: 'soleon', source: TANOS },
   { id: 'spax', brand: 'SPAX', words: 'screws', base: '#0d8656', logo: 'spax', ink: white, source: TANOS },
-  { id: 'stier', brand: 'STIER', base: BLACK, handle: RED, logo: 'stier', ink: { map: { '#c51315': 'lid' } }, source: TANOS },
+  { id: 'stier', brand: 'STIER', base: BLACK, handle: RED, logo: 'stier', ink: white, source: TANOS },
   { id: 'stihl', brand: 'Stihl', base: ORANGE, handle: BLACK, logo: 'stihl', ink: white, source: TANOS },
-  { id: 'storch', brand: 'Storch', base: WHITE, latch: SIGNAL, logo: 'storch', source: TANOS },
-  { id: 'stulz', brand: 'STULZ', base: ANTH, logo: 'stulz', source: TANOS },
+  { id: 'storch', brand: 'Storch', base: WHITE, latch: SIGNAL, logo: 'storch', ink: { all: '#0075bc' }, source: TANOS },
+  { id: 'stulz', brand: 'STULZ', base: ANTH, logo: 'stulz', ink: white, source: TANOS },
   { id: 'edstrom', brand: 'System Edström', words: 'edstrom van racking', base: ANTH, logo: 'edstrom', ink: { map: { '#1d1d1b': WHITE_INK } }, source: TANOS },
-  { id: 'tapofix', brand: 'Tapofix', base: RED, logo: 'tapofix', source: TANOS },
+  { id: 'tapofix', brand: 'Tapofix', base: RED, logo: 'tapofix', ink: { map: { '#1d1d1b': WHITE_INK, '#dd0b2f': '#ff6178' } }, source: TANOS },
   { id: 'tebo', brand: 'TEBO', words: 'tebotools', base: BLACK, latch: ORANGE, logo: 'tebo', source: TANOS },
-  { id: 'tesa', brand: 'tesa', base: SAPPHIRE, handle: RED, latch: RED, logo: 'tesa', source: TANOS },
-  { id: 'topspin', brand: 'Topspin', words: 'powertools', base: BLACK, handle: RED, latch: RED, logo: 'topspin', source: TANOS },
-  { id: 'u-scribe', brand: 'U-Scribe Jig', base: ANTH, source: `${TANOS} (no logo file)` },
-  { id: 'vollmer', brand: 'Vollmer', base: SKY, logo: 'vollmer', source: TANOS },
+  { id: 'tesa', brand: 'tesa', base: SAPPHIRE, handle: RED, latch: RED, logo: 'tesa', ink: { map: { '#1d1d1b': WHITE_INK } }, source: TANOS },
+  { id: 'topspin', brand: 'Topspin', words: 'powertools', base: BLACK, handle: RED, latch: RED, logo: 'topspin', ink: { map: { '#565350': '#a5a4a4' } }, source: TANOS },
+  { id: 'u-scribe', brand: 'U-Scribe Jig', base: ANTH, logo: 'u-scribe', ink: { map: { '#00596f': WHITE_INK } }, source: TANOS },
+  { id: 'vollmer', brand: 'Vollmer', base: SKY, logo: 'vollmer', ink: white, source: TANOS },
   { id: 'wolff', brand: 'Wolff', base: ANTH, logo: 'wolff', ink: { map: { '#1d1d1b': WHITE_INK } }, source: TANOS },
-  { id: 'woodpeckers', brand: 'Woodpeckers', base: ANTH, handle: RED, latch: RED, logo: 'woodpeckers', source: TANOS },
+  { id: 'woodpeckers', brand: 'Woodpeckers', base: ANTH, handle: RED, latch: RED, logo: 'woodpeckers', ink: { all: '#ef3a35' }, source: TANOS },
 ]
 
 /** Every part's colour on the case. */

@@ -4,6 +4,21 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Review in 3D**: Review now shows your design cut into a sheet of real-looking wood, every cut at its own depth.
+  Orbit it, set the sheet's thickness, and pick the wood; both are saved with the design.
+- **Your woods everywhere**: wood presets you save now sync to your account, for 3D Carve, Joinery and Review alike.
+- **Wood in Joinery**: the 3D joint is drawn in the 3D Carve's woods, end grain included, with the same Customize panel.
+- **3D Carve, redone**: the model fills the screen and the long settings panel is gone. Six tools on the left (Size,
+  Sides, Bits, Bridges, Cut Order, Fine Tuning) each open one small card, and the bar at the bottom creates the cut
+  paths, steps through the cuts and plays them. Drop in a model and it opens straight away, with no setup steps first.
+  On phones the tools sit in a named row along the bottom.
+- **3D Carve replay**: each cut now plays on the block as the cuts before it left it, both faces included, and the bit
+  only follows the paths in that cut's files. A cut with nothing left to do says so in Cut Order. A straight wall is
+  one cut at its full depth, as in the files, and the bit winds down to it as Auto Pass does; with separate depth
+  passes on, it plays pass by pass. The view draws only the paths that are cut.
+  The bit turns slowly enough to see, also while you drag the timeline.
+- **Sign in on a local copy**: running Forma Studio yourself with `npm run dev` now signs in with your normal account.
+- **Units in the bit form**: switch between inches and mm while you add or edit a bit.
 - **Forgot password?** Get a code by email and choose a new password. Your other devices are signed out.
 - **Everything saves to your account**: Systainers, joints, 3D carves, traces, tape presets and custom bits now
   sync next to your studio designs. Bits added on two devices are merged, so neither device loses any.

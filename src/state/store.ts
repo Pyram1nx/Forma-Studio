@@ -1,3 +1,4 @@
+import { reviewCamera } from '../editor/review/camera'
 import { create } from 'zustand'
 import type { Contour, CutSettings, FreeOrigin, Group, ImportPayload, Mode, OriginRef, OriginPoint, Pt, Shape, SnapKind, StudioDoc, Units } from '../model/types'
 import { uid } from '../model/ids'
@@ -252,6 +253,8 @@ interface State {
   setSnapKind: (k: SnapKind, v: boolean) => void
   /** Grid spacing in mm (Position > Show grid). */
   setGridSize: (mm: number) => void
+  /** The Review sheet's thickness or wood. */
+  setSheet: (patch: Pick<StudioDoc['settings'], 'sheet' | 'wood'>) => void
   setOriginPoint: (p: OriginRef) => void
   setGroupAnchor: (groupId: string, anchor: FreeOrigin) => void
   setCustomAnchor: (p: Pt) => void
@@ -446,6 +449,7 @@ export const useStore = create<State>((set, get) => {
       if (!(mm > 0) || !Number.isFinite(mm)) return
       commitDoc({ ...get().doc, settings: { ...get().doc.settings, gridSize: mm } })
     },
+    setSheet: (patch) => commitDoc({ ...get().doc, settings: { ...get().doc.settings, ...patch } }),
     setSnapKind: (k, v) => {
       const { doc } = get()
       commitDoc({ ...doc, settings: { ...doc.settings, snap: { ...doc.settings.snap, [k]: v } } })
@@ -762,6 +766,8 @@ export const useStore = create<State>((set, get) => {
     setView: (v) => set({ view: { ...get().view, ...v } }),
     setViewport: (w, h) => set({ viewport: { w, h } }),
     zoomToFit: (bbox) => {
+      // Review has a camera of its own; framing given shapes is always about the flat canvas.
+      if (!bbox && get().mode === 'review' && reviewCamera.current) return reviewCamera.current.fit()
       const { doc, viewport } = get()
       const b = bbox ?? shapesBBox(doc.shapes.filter((s) => !s.hidden))
       if (!bboxValid(b)) {
@@ -779,6 +785,7 @@ export const useStore = create<State>((set, get) => {
     },
     zoomBy: (factor, cx, cy) => {
       if (!Number.isFinite(factor) || factor <= 0) return
+      if (get().mode === 'review' && reviewCamera.current) return reviewCamera.current.zoomBy(factor)
       const { view, viewport } = get()
       const x = cx ?? viewport.w / 2
       const y = cy ?? viewport.h / 2

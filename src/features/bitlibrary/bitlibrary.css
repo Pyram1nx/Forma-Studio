@@ -1019,6 +1019,18 @@ svg.is-drawn .c3d-flute {
   transform: rotate(180deg);
 }
 
+/* The lead line, with the units switch at its end. */
+.bl-form__intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.bl-form__intro .ss-seg {
+  flex: none;
+}
+
 /* Narrow sheets stack; the wrappers vanish so the preview can stick to the whole form. */
 .bl-form__cols,
 .bl-form__side,

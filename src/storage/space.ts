@@ -42,6 +42,8 @@ export const SYNCED_SETTINGS = {
   /** The one Systainer layout kept before saved designs existed; still read, no longer written. */
   systainer: 'formastudio:systainer-layout',
   tape: 'formastudio:tape',
+  /** Wood presets the user saved, shared by 3D Carve, Joinery and Review. */
+  woods: 'forma.carve3d.woods.v1',
 } as const
 export type SettingKind = keyof typeof SYNCED_SETTINGS
 

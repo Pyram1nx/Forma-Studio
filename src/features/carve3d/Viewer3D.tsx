@@ -2,15 +2,18 @@
 // with dark cut lines at every layer floor), the uncut model (ghosted over the wood), a translucent stock box, and the real slice
 // outlines of every layer. Effects are split so that each piece is rebuilt only when its own
 // inputs change, and the camera is framed only when a new model arrives.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { Contour } from '../../model/types'
-import type { Vec3 } from './loadModel'
 import type { CarvedSurface } from './finishedSurface'
-import { bottomClip, createHeightfield, createHeightfieldGeometry, floorClip, worldRect } from './heightfield'
-import { stockDepth, type CarvePlan } from './carvePlan'
+import { bottomClip, cloneHeightfield, createHeightfieldGeometry, floorClip } from './heightfield'
+import { DEFAULT_WOOD, type Wood } from './wood'
+import { boardFrame, createWood } from './woodMaterial'
 import { CarveAnimation } from './carveAnimation'
+import type { PlacedModel, Vec3 } from './loadModel'
+import type { SideResult } from './multiSide'
+import { buildReplay, type Replay } from './replay'
 import { dimLayout, type DimAxis } from './dimGuides'
 import { COLORS, hexNum, paintBackdrop } from '../../ui/colors'
 import { useDarkFade } from '../../state/theme'
@@ -22,7 +25,7 @@ export interface LayerOutline {
   toolpath: Contour[]
 }
 
-/** Cutting animation controls. A new `run` (or a new plan) restarts it from uncut stock. */
+/** Cutting animation controls. A new `run` (or a new step) restarts it from its starting stock. */
 export interface AnimState {
   on: boolean
   playing: boolean
@@ -31,6 +34,16 @@ export interface AnimState {
   run: number
   /** Scrub request: jump to this fraction (0..1). A new `n` is a new request. */
   seek?: { f: number; n: number }
+}
+
+/** The step the animation plays, and what is cut before it (see buildReplay). */
+export interface ReplayStep {
+  /** The board's sides in the order they are cut. */
+  sides: SideResult[]
+  side: number
+  stage: number
+  /** The board's model. */
+  placed: PlacedModel
 }
 
 /** Which parts of the preview are visible. */
@@ -49,6 +62,9 @@ export interface CarveView {
 
 export interface Viewer3DProps {
   positions: Float32Array
+  wood?: Wood
+  boardOffset: number
+  customize: 'part' | 'blank' | null
   /**
    * Identifies the model and setup being shown. The camera is framed when this changes, and
    * not when only the cut paths are regenerated, so the user's view is kept.
@@ -66,8 +82,8 @@ export interface Viewer3DProps {
   /** The whole job's finished part, in this view's frame. null until it has been built. */
   part?: { positions: Float32Array; indices: Uint32Array } | null
   show: CarveView
-  /** Plan the animation cuts (with plan.bit). */
-  plan: CarvePlan | null
+  /** What the animation cuts. A new object is a new step. */
+  step: ReplayStep | null
   anim: AnimState
   onAnimProgress?: (fraction: number) => void
   onAnimComplete?: () => void
@@ -77,12 +93,14 @@ export interface Viewer3DProps {
 
 /** Materials shared by every band or line of a kind; owned by the viewer and disposed on unmount. */
 interface CarveMaterials {
-  woodTex: THREE.CanvasTexture
+  wood: ReturnType<typeof createWood>
   /** Top surface and stock edge; clips away material cut down to the floor. */
   woodCut: THREE.MeshStandardMaterial
   woodBottom: THREE.MeshStandardMaterial
   /** The finished part: no floor clip, the mesh is the whole solid. */
   woodPart: THREE.MeshStandardMaterial
+  stockFill: THREE.MeshBasicMaterial
+  stockEdges: THREE.LineBasicMaterial
   cutMat: THREE.LineBasicMaterial
   modelMat: THREE.MeshStandardMaterial
   dimLine: THREE.LineBasicMaterial
@@ -129,67 +147,9 @@ function disposeGeometry(group: THREE.Group) {
 /** Design-space point (x, y down) to world (x, Y up). */
 const toWorld = (p: { x: number; y: number }, z: number) => new THREE.Vector3(p.x, -p.y, z)
 
-/**
- * Procedural light-wood texture, one tile per 120 mm (height-map UVs are in mm). Grain
- * streaks wrap across the tile edges; the growth rings are faint enough that their edges don't show.
- */
-function makeWoodTexture(): THREE.CanvasTexture {
-  const S = 512
-  const canvas = document.createElement('canvas')
-  canvas.width = S
-  canvas.height = S
-  const g = canvas.getContext('2d')
-  if (g) {
-    g.fillStyle = COLORS.wood
-    g.fillRect(0, 0, S, S)
-    // Fixed seed so the grain is the same on every load.
-    let seed = 1234567
-    const rnd = () => {
-      seed = (seed * 16807) % 2147483647
-      return seed / 2147483647
-    }
-    const wraps = [-S, 0, S]
-    for (let i = 0; i < 220; i++) {
-      const y0 = rnd() * S
-      const k = 1 + Math.floor(rnd() * 3) // whole periods across the tile keep it seamless
-      const amp = 1.5 + rnd() * 5
-      const phase = rnd() * Math.PI * 2
-      g.strokeStyle = `rgba(120, 75, 35, ${(0.04 + rnd() * 0.12).toFixed(3)})`
-      g.lineWidth = 0.5 + rnd() * 1.5
-      for (const dy of wraps) {
-        g.beginPath()
-        for (let x = 0; x <= S; x += 4) {
-          const y = y0 + dy + Math.sin((x / S) * k * Math.PI * 2 + phase) * amp
-          if (x === 0) g.moveTo(x, y)
-          else g.lineTo(x, y)
-        }
-        g.stroke()
-      }
-    }
-    // Growth rings: concentric arcs centred above the tile.
-    g.lineWidth = 1
-    g.strokeStyle = 'rgba(120, 75, 35, 0.08)'
-    const cx = S * 0.45
-    const cy = -S * 0.8
-    for (let r = S * 0.7; r < S * 3; r += 28 + rnd() * 22) {
-      for (const dx of wraps) {
-        for (const dy of wraps) {
-          g.beginPath()
-          g.arc(cx + dx, cy + dy, r, 0, Math.PI * 2)
-          g.stroke()
-        }
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas)
-  tex.wrapS = THREE.RepeatWrapping
-  tex.wrapT = THREE.RepeatWrapping
-  tex.colorSpace = THREE.SRGBColorSpace
-  tex.repeat.set(1 / 120, 1 / 120)
-  return tex
-}
+const solidOffset = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
 
-export default function Viewer3D({ positions, frameKey, modelSize, stockSize, stockTop, outlines, surface, part, show, plan, anim, onAnimProgress, onAnimComplete, dimLabels }: Viewer3DProps) {
+export default function Viewer3D({ positions, wood, boardOffset, customize, frameKey, modelSize, stockSize, stockTop, outlines, surface, part, show, step, anim, onAnimProgress, onAnimComplete, dimLabels }: Viewer3DProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<ViewState | null>(null)
   const darkT = useDarkFade()
@@ -243,13 +203,14 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
     scene.add(model, carved, partGroup, animGroup, stock, layers, dims)
 
     // Polygon offset pushes the solid back so the cut lines on its edges win the depth test.
-    const solidOffset = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }
-    const woodTex = makeWoodTexture()
+    const timber = createWood()
     const mats: CarveMaterials = {
-      woodTex,
-      woodCut: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.75, ...solidOffset }),
-      woodBottom: new THREE.MeshStandardMaterial({ map: woodTex, color: 0xe0c8a8, roughness: 0.85, ...solidOffset }),
-      woodPart: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.75 }),
+      wood: timber,
+      woodCut: timber.material(solidOffset),
+      woodBottom: timber.material(solidOffset),
+      woodPart: timber.material({ side: THREE.DoubleSide }),
+      stockFill: new THREE.MeshBasicMaterial({ color: COLORS.blue050, transparent: true, opacity: 0.06, depthWrite: false }),
+      stockEdges: new THREE.LineBasicMaterial({ color: COLORS.gray400 }),
       cutMat: new THREE.LineBasicMaterial({ color: hexNum(COLORS.cutLine) }),
       modelMat: new THREE.MeshStandardMaterial({ color: COLORS.meshGrey, roughness: 0.6, metalness: 0, side: THREE.DoubleSide }),
       // Guides draw over everything: they annotate the piece and must never hide behind it.
@@ -313,7 +274,7 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
       disposeGeometry(dims)
       disposeGeometry(carved) // the animation disposes itself in its own effect
       disposeGeometry(partGroup)
-      disposeChildren(stock)
+      disposeGeometry(stock)
       disposeChildren(layers)
       for (const m of Object.values(mats)) m.dispose()
       grid.geometry.dispose()
@@ -336,6 +297,12 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
     sizeRef.current = modelSize
     stockRef.current = stockSize
   })
+
+  useEffect(() => {
+    const side = step && step.sides[step.side].side
+    const frame = step && side ? boardFrame(side, step.placed, boardOffset) : undefined
+    viewRef.current?.mats.wood.update(wood ?? DEFAULT_WOOD, frame)
+  }, [wood, step, boardOffset])
 
   // Model geometry: only when the placed positions change (new cut paths also bring new arrays,
   // which must not move the camera).
@@ -361,7 +328,11 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
       const target = new THREE.Vector3(0, 0, size.z / 2)
       v.controls.target.copy(target)
       // A little wider than the model alone, so the measurement guides outside the stock fit too.
-      const k = 1.3
+      // A tall, narrow view (a phone) stands further back, so the width fits.
+      // Measured here: the first framing runs before the resize observer has set the aspect.
+      const host = hostRef.current
+      const aspect = host && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : v.camera.aspect
+      const k = 1.3 * Math.max(1, 1.1 / Math.max(aspect, 0.3))
       v.camera.position.set(target.x + r * 1.1 * k, target.y - r * 1.6 * k, target.z + r * 1.2 * k)
       v.camera.near = r / 100
       v.camera.far = r * 100
@@ -369,6 +340,33 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
       v.controls.update()
     }
   }, [frameKey])
+
+  // A narrower work area or a blank wider than the model should still fit. Change
+  // only the lens while editing, keeping the orbit and zoom the user chose.
+  useEffect(() => {
+    const v = viewRef.current
+    const host = hostRef.current
+    if (!v || !host || !customize) return
+    const fit = () => {
+      const aspect = host.clientWidth / Math.max(1, host.clientHeight)
+      const full = host.parentElement!
+      const original = full.clientWidth / Math.max(1, full.clientHeight)
+      const span = (s: Vec3) => Math.max(s.x, s.y, s.z, 10)
+      const ratio = customize === 'blank' ? span(sizeRef.current) / span(stockRef.current) : 1
+      v.camera.zoom = ratio * Math.min(1.1, aspect) / Math.max(.3, Math.min(1.1, original))
+      v.camera.updateProjectionMatrix()
+    }
+    v.grid.visible = false
+    const ro = new ResizeObserver(fit)
+    ro.observe(host)
+    fit()
+    return () => {
+      ro.disconnect()
+      v.grid.visible = true
+      v.camera.zoom = 1
+      v.camera.updateProjectionMatrix()
+    }
+  }, [customize, frameKey])
 
   // Carved solid: the height map as one mesh, plus the cut lines above every layer floor.
   useEffect(() => {
@@ -386,8 +384,7 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
     }
   }, [surface])
 
-  // Finished part: indexed mesh, smooth normals, wood grain projected along each vertex's
-  // dominant normal axis (the part has no height-map UVs).
+  // The finished part samples the solid grain directly at each surface point.
   useEffect(() => {
     const v = viewRef.current
     if (!v) return
@@ -397,40 +394,50 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
     geo.setAttribute('position', new THREE.BufferAttribute(part.positions, 3))
     geo.setIndex(new THREE.BufferAttribute(part.indices, 1))
     geo.computeVertexNormals()
-    const p = part.positions
-    const nrm = geo.getAttribute('normal').array as Float32Array
-    const uv = new Float32Array((p.length / 3) * 2)
-    for (let i = 0, t = 0; i < p.length; i += 3, t += 2) {
-      const ax = Math.abs(nrm[i])
-      const ay = Math.abs(nrm[i + 1])
-      const az = Math.abs(nrm[i + 2])
-      if (az >= ax && az >= ay) uv.set([p[i], p[i + 1]], t)
-      else if (ay >= ax) uv.set([p[i], p[i + 2]], t)
-      else uv.set([p[i + 1], p[i + 2]], t)
-    }
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
     v.part.add(new THREE.Mesh(geo, v.mats.woodPart))
   }, [part])
 
-  // Animation: a fresh run on uncut stock whenever it is switched on, restarted, or the plan
-  // changes. It shares the wood materials with the finished surface (same stock, same floor).
+  // The step's starting stock and bit path, worked out once per step, the first time it is played.
   const animOn = anim.on
+  const [prepared, setPrepared] = useState<{ step: ReplayStep; replay: Replay } | null>(null)
+  const replay = prepared && prepared.step === step ? prepared.replay : null
+  const needReplay = animOn && !!step && !replay
+  useEffect(() => {
+    if (!needReplay || !step) return
+    const ctrl = new AbortController()
+    buildReplay(step.sides, step.side, step.stage, step.placed, ctrl.signal)
+      .then((r) => !ctrl.signal.aborted && setPrepared({ step, replay: r }))
+      .catch((e: unknown) => {
+        if (!ctrl.signal.aborted) console.error('The replay could not be prepared', e)
+      })
+    return () => ctrl.abort()
+  }, [needReplay, step])
+
+  // Animation: a fresh run on the stock the earlier steps left, whenever it is switched on,
+  // restarted, or the step changes.
   const animRun = anim.run
   useEffect(() => {
     const v = viewRef.current
-    if (!v || !animOn || !plan) return
-    const hf = createHeightfield(worldRect(plan.stock), plan.modelH, plan.modelH - stockDepth(plan), 160_000)
-    v.mats.woodCut.clippingPlanes = [floorClip(hf)]
-    v.mats.woodBottom.clippingPlanes = [bottomClip(hf)]
-    const a = new CarveAnimation({ parent: v.anim, plan, bit: plan.bit, hf, solidMaterials: [v.mats.woodCut, v.mats.woodBottom] })
+    if (!v || !animOn || !replay || !step) return
+    const hf = cloneHeightfield(replay.hf)
+    // Materials of its own: the finished surface may change its clipping while this plays.
+    const top = v.mats.wood.material(solidOffset, !!hf.floor)
+    const under = v.mats.wood.material(solidOffset, !!hf.floor)
+    if (!hf.floor) {
+      top.clippingPlanes = [floorClip(hf)]
+      under.clippingPlanes = [bottomClip(hf)]
+    }
+    const a = new CarveAnimation({ parent: v.anim, route: replay.route, bit: step.sides[step.side].plans[step.stage].bit, hf, solidMaterials: [top, under], dustColor: v.mats.wood.dust })
     a.onProgress = (f) => progressRef.current?.(f)
     a.onComplete = () => completeRef.current?.()
     animRef.current = a
     return () => {
       a.dispose()
       if (animRef.current === a) animRef.current = null
+      top.dispose()
+      under.dispose()
     }
-  }, [animOn, animRun, plan])
+  }, [animOn, animRun, replay, step])
 
   const animSeek = anim.seek
   useEffect(() => {
@@ -445,10 +452,12 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
     a.setSpeed(animSpeed)
     if (animPlaying) a.play()
     else a.pause()
-  }, [animPlaying, animSpeed, animOn, animRun, plan])
+  }, [animPlaying, animSpeed, animOn, animRun, replay, step])
 
   // Visibility only: no geometry is rebuilt here. The carved solid replaces the stock box, and the
   // model ghosts over it when both are shown.
+  // Until the replay is ready the view stays as it was.
+  const cutting = animOn && !!replay
   const showFinished = show.finished
   const showCarved = show.carved
   const showModel = show.model
@@ -459,23 +468,26 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
   useEffect(() => {
     const v = viewRef.current
     if (!v) return
-    const partOn = showFinished && hasPart && !animOn
-    const carvedOn = showCarved && hasSurface && !animOn && !partOn
+    const blank = customize === 'blank'
+    const partOn = showFinished && hasPart && !cutting
+    const carvedOn = showCarved && hasSurface && !cutting && !partOn
     const solidOn = partOn || carvedOn
-    const modelOn = animOn ? showModel : showModel || !solidOn
-    const ghost = (solidOn || animOn) && modelOn
-    v.part.visible = partOn
-    v.carved.visible = carvedOn
-    v.model.visible = modelOn
-    v.layers.visible = showLayers
-    v.dims.visible = showDims
-    v.anim.visible = animOn
-    v.stock.visible = !solidOn && !animOn
+    const modelOn = cutting ? showModel : showModel || !solidOn
+    const ghost = (solidOn || cutting) && modelOn
+    v.part.visible = partOn && !blank
+    v.carved.visible = carvedOn && !blank
+    v.model.visible = modelOn && !blank
+    v.layers.visible = showLayers && !customize
+    v.dims.visible = showDims && !customize
+    v.anim.visible = cutting && !blank
+    v.stock.visible = blank || (!customize && !solidOn && !cutting)
+    const model = v.model.children[0] as THREE.Mesh
+    if (model) model.material = wood && !solidOn && !cutting ? v.mats.woodPart : v.mats.modelMat
     const m = v.mats.modelMat
     m.transparent = ghost
     m.opacity = ghost ? 0.35 : 1
     m.depthWrite = !ghost
-  }, [showFinished, showCarved, showModel, showLayers, showDims, hasSurface, hasPart, animOn])
+  }, [showFinished, showCarved, showModel, showLayers, showDims, hasSurface, hasPart, cutting, customize, positions, wood])
 
   // Stock box: translucent, from (top − T) to top.
   const { x: sx, y: sy, z: sz } = stockSize
@@ -483,18 +495,15 @@ export default function Viewer3D({ positions, frameKey, modelSize, stockSize, st
   useEffect(() => {
     const v = viewRef.current
     if (!v) return
-    disposeChildren(v.stock)
+    disposeGeometry(v.stock)
     const geo = new THREE.BoxGeometry(sx, sy, Math.max(sz, 0.01))
-    const pos = new THREE.Vector3(0, 0, modelZ - sz / 2)
-    const fill = new THREE.Mesh(
-      geo,
-      new THREE.MeshBasicMaterial({ color: COLORS.blue050, transparent: true, opacity: 0.06, depthWrite: false }),
-    )
-    fill.position.copy(pos)
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: COLORS.gray400 }))
-    edges.position.copy(pos)
-    v.stock.add(fill, edges)
-  }, [sx, sy, sz, modelZ])
+    geo.translate(0, 0, modelZ - sz / 2)
+    if (customize === 'blank') {
+      v.stock.add(new THREE.Mesh(geo, v.mats.woodPart))
+    } else {
+      v.stock.add(new THREE.Mesh(geo, v.mats.stockFill), new THREE.LineSegments(new THREE.EdgesGeometry(geo), v.mats.stockEdges))
+    }
+  }, [sx, sy, sz, modelZ, customize])
 
   // Layer outlines: the real slice contours (blue) and centre paths (green) at their heights.
   useEffect(() => {

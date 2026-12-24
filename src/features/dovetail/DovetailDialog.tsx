@@ -9,6 +9,9 @@ import { useScrubRestore } from '../../state/scrubRestore'
 import { BITS, DEFAULT_BIT_ID } from '../carve3d/bits'
 import BitPhoto from '../bitlibrary/BitPhoto'
 import { saveCutFiles } from '../carve3d/saveCutFiles'
+import WoodCustomize, { Choices } from '../carve3d/WoodCustomize'
+import { DEFAULT_WOOD, packWood, readWood, type PackedWood, type Wood } from '../carve3d/wood'
+import { IconCustomize } from '../../ui/icons'
 import JointViewer from './JointViewer'
 import { buildJointCutFiles } from './cutFiles'
 import { autoTails, DEFAULT_PRESET, DOVETAIL_PRESETS, dovetailLayout, DEFAULT_GLUE_GAP, maxTails, type DovetailBit, type DovetailParams } from './dovetail'
@@ -145,6 +148,7 @@ interface Saved {
   knapp?: KnappDraft
   finger?: FingerDraft
   units?: Units
+  wood?: PackedWood
 }
 
 /** The single autosaved joint from before saved designs (toolDesigns.legacyToolState reads it too). */
@@ -160,7 +164,7 @@ function loadSaved(raw: string | null, units: Units): Saved {
   try {
     const s = JSON.parse(raw ?? '{}') as Saved
     // A design in other units starts from that unit's round numbers.
-    return s.units === units ? s : { kind: s.kind }
+    return s.units === units ? s : { kind: s.kind, wood: s.wood }
   } catch {
     return {}
   }
@@ -607,6 +611,9 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
   const [kn, setKn] = useState<KnappDraft>(() => (start === 'knapp' ? defaultKnapp(units) : (saved.knapp ?? defaultKnapp(units))))
   const [fg, setFg] = useState<FingerDraft>(() => (start && START_KIND[start] === 'finger' ? defaultFinger(units, start) : (saved.finger ?? defaultFinger(units))))
   const [apart, setApart] = useState(false)
+  const [wood, setWood] = useState(() => (saved.wood ? readWood(saved.wood) : undefined))
+  /** The wood being tried out in Customize; null while it is closed. */
+  const [woodDraft, setWoodDraft] = useState<Wood | null>(null)
   const [big, setBig] = useState<'tail' | 'pin' | null>(null)
   useScrubRestore(() => () => {
     setFp(fp)
@@ -626,14 +633,14 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
   })
 
   useEffect(() => {
-    const raw = JSON.stringify({ kind, dovetail: dove.draft, finepin: fp, knapp: kn, finger: fg, units } satisfies Saved)
+    const raw = JSON.stringify({ kind, dovetail: dove.draft, finepin: fp, knapp: kn, finger: fg, units, wood: packWood(wood) } satisfies Saved)
     if (onSaveRef.current) return onSaveRef.current(raw)
     try {
       localStorage.setItem(STORE, raw)
     } catch {
       /* storage full or blocked: nothing to remember */
     }
-  }, [kind, dove.draft, fp, kn, fg, units])
+  }, [kind, dove.draft, fp, kn, fg, units, wood])
 
   const fpModel = useMemo(() => finePinJoint(fp, L), [fp, L])
   const knModel = useMemo(() => knappJoint(kn, L), [kn, L])
@@ -1112,9 +1119,22 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
       {menuButton && <div className="app-launcher dt-launcher">{menuButton}</div>}
 
       <div className="ss-dialog__body">
-        <div className="ss-dialog__main">
-          <JointViewer model={model} apart={apart} />
-          <div className="c3d-overlay dt-overlay">
+        <div className={'ss-dialog__main c3d-main' + (woodDraft ? ' is-wood' : '')}>
+          <JointViewer model={model} apart={apart} wood={woodDraft ?? wood} />
+          {woodDraft && (
+            <WoodCustomize
+              wood={woodDraft}
+              units={units}
+              view={<Choices label="3D view" value={apart ? 'apart' : 'joined'} options={[['joined', 'Joined'], ['apart', 'Apart']]} onChange={(v) => setApart(v === 'apart')} />}
+              onChange={setWoodDraft}
+              onCancel={() => setWoodDraft(null)}
+              onDone={() => {
+                setWood(woodDraft)
+                setWoodDraft(null)
+              }}
+            />
+          )}
+          {!woodDraft && <div className="c3d-overlay dt-overlay">
             <div className="ss-seg c3d-viewtoggle" role="group" aria-label="3D view">
               <button type="button" aria-pressed={!apart} onClick={() => setApart(false)}>
                 Joined
@@ -1123,16 +1143,20 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
                 Apart
               </button>
             </div>
+            <button type="button" className="ss-btn dt-wood" title="Customize wood" onClick={() => setWoodDraft(wood ?? DEFAULT_WOOD)}>
+              <IconCustomize size={16} />
+              Wood
+            </button>
             <span className="ss-muted jt-summary">{model.summary}</span>
-          </div>
-          <div className={`dt-cards${big ? ' dt-cards--big' : ''}`}>
+          </div>}
+          {!woodDraft && <div className={`dt-cards${big ? ' dt-cards--big' : ''}`}>
             {(['tail', 'pin'] as const).map((w) =>
               big && big !== w ? null : <LayoutCard key={w} layout={model.layouts[w]} big={big === w} onToggle={() => setBig((b) => (b === w ? null : w))} />,
             )}
-          </div>
+          </div>}
         </div>
 
-        <aside className="ss-dialog__side c3d-side jt-side" aria-label="Joint setup">
+        {!woodDraft && <aside className="ss-dialog__side c3d-side jt-side" aria-label="Joint setup">
           <div className="jt-guide__head">
             <ol className="jt-progress" aria-label="Setup steps">
               {steps.map((s, i) => (
@@ -1175,7 +1199,7 @@ export default function DovetailDialog({ units, saved: savedRaw, onSave, menuBut
               </button>
             )}
           </div>
-        </aside>
+        </aside>}
       </div>
     </div>
   )

@@ -174,6 +174,15 @@ const XLINK_NS = 'http://www.w3.org/1999/xlink'
 const NUMERIC_ATTRS = new Set(['d', 'points', 'transform', 'x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2', 'stroke-width', 'fx', 'fy', 'offset'])
 const NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi
 
+/** Compact SVG paths can separate coordinates with only a sign or decimal point.
+ * Rounding "-.001" to "0" must not append a digit to the preceding number. */
+export function roundSvgNumbers(input: string, decimals: number) {
+  return input.replace(NUMBER, (n, offset) => {
+    const value = String(+(+n).toFixed(decimals))
+    return offset && /[.\d]/.test(input[offset - 1]) && !value.startsWith('-') ? ' ' + value : value
+  })
+}
+
 /**
  * An SVG with what doesn't draw taken out, to keep stored art small: comments, metadata, titles,
  * editor data (Inkscape, Illustrator, Sketch… elements and attributes outside SVG's own namespace,
@@ -184,7 +193,6 @@ export function tidySvg(root: Element) {
   const vb = (root.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number)
   const size = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? Math.max(vb[2], vb[3]) : 1000
   const decimals = Math.max(0, Math.min(6, Math.ceil(Math.log10(20000 / size))))
-  const round = (v: string, d = decimals) => v.replace(NUMBER, (n) => String(+(+n).toFixed(d)))
   // Every #id something refers to (href, url(#…) in attributes and style sheets).
   const text = new XMLSerializer().serializeToString(root)
   // A style sheet may select by id: then every id stays.
@@ -210,7 +218,7 @@ export function tidySvg(root: Element) {
         // Arc flags may be written run together ("0 01.5.5"), which a number pattern would misread:
         // a path with arcs keeps its numbers. Transforms keep more places (their scales multiply).
         if (a.name === 'd' && /[aA]/.test(a.value)) continue
-        el.setAttribute(a.name, round(a.value, a.name === 'transform' ? Math.max(decimals, 4) : decimals).replace(/\s+/g, ' ').trim())
+        el.setAttribute(a.name, roundSvgNumbers(a.value, a.name === 'transform' ? Math.max(decimals, 4) : decimals).replace(/\s+/g, ' ').trim())
       }
     }
   }
