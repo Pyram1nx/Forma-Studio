@@ -137,6 +137,8 @@ export const IconPointFree = I(<><path d="M4 5l8 8 8-5M4 20c2-4 5-6 8-7 3 1 6 3 
 export const IconDuplicate = I(<><rect x="7" y="7" width="14" height="14" rx="2" /><path d="M11 14h6M14 11v6" /><path d="M3 15V5a2 2 0 0 1 2-2h10" /></>)
 export const IconDuplicateInPlace = I(<><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9 12h6M12 9v6" /></>)
 export const IconDelete = I(<path d="M4 6.5h16M9 6.5V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1.5M6 6.5V19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6.5M10 10.5v6.5M14 10.5v6.5" />)
+// A dashed box with a pointer at its corner: drag to marquee select.
+export const IconMarquee = I(<><path d="M10 18H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4" strokeDasharray="2.5 3" /><path d="M12.5 12.5L21 15.5L17.25 17.25L15.5 21Z" fill="currentColor" /></>)
 // A dashed square with a padlock (Set As Reference & Lock / Make Editable).
 export const IconPathTypeLock = I(<><path strokeDasharray="2.5 3" d="M9 18H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" /><rect x="12.5" y="15" width="8.5" height="6" rx="1" /><path d="M14.5 15v-1.5a2.25 2.25 0 0 1 4.5 0V15" /></>)
 // The info button on toasts.

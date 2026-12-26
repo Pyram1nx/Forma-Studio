@@ -19,6 +19,7 @@ import { boxJointForSelection, boxJointPartsOf, scaleBoxJoint, setBoxJointAnchor
 import { STOCK_ANCHORS, type StockAnchor } from '../geometry/boxJoints'
 import { DesignShape, PlanShape, ReviewShape } from './canvas/ShapeViews'
 import { isPenShape, openPenEdit, usePen } from './canvas/usePen'
+import { MarqueeSign, type MarqueeSignAt } from './canvas/MarqueeSign'
 import {
   cornerFactor,
   edgeFactor,
@@ -58,7 +59,8 @@ type Drag =
   | { kind: 'pan'; sx: number; sy: number; px: number; py: number; moved: boolean; tap: boolean }
   | { kind: 'move'; start: Pt; orig: Map<string, Pt>; bbox: BBox; moved: boolean }
   /** `away` is set in the pen's point editor: the box picks points, and a press that never drags is a click away. */
-  | { kind: 'marquee'; start: Pt; cur: Pt; additive: boolean; away?: Press }
+  /** `toggles` (touch): a box over nothing but selected shapes takes them out of the selection. */
+  | { kind: 'marquee'; start: Pt; cur: Pt; additive: boolean; toggles?: boolean; away?: Press }
   /** `anchor`, `ref`, `start`, `bbox` and the shapes in `orig` are in the frame of the box, turned by `angle` (editor/boxFrame). */
   | { kind: 'scale'; handle: Handle; anchor: Pt; ref: Pt; start: Pt; orig: Map<string, Shape>; bbox: BBox; angle: number; moved: boolean }
   /**
@@ -77,6 +79,11 @@ type Press = Pick<React.PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'meta
 
 /** Screen px a box must span to count as a drag rather than a click. */
 const MARQUEE_PX = 3
+
+/** Touch: a finger held still this long arms the marquee, so its next drag selects instead of panning or moving. */
+const HOLD_MS = 1000
+/** How far (screen px) a finger may drift and still count as held; an armed one starts the marquee past this. */
+const HOLD_SLOP = 8
 
 interface Guide {
   axis: 'x' | 'y'
@@ -289,6 +296,9 @@ export default function Canvas() {
   /** Plain click on a member of a multi-selection: released without a drag, it takes just that object out. */
   const toggleOnUp = useRef<string[] | null>(null)
   const lastPtrType = useRef(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'touch' : 'mouse')
+  /** The finger that may be holding for a marquee: where it went down, where it is, and whether the hold is complete. */
+  const hold = useRef<{ x0: number; y0: number; x: number; y: number; armed: boolean; timer: number } | null>(null)
+  const [sign, setSign] = useState<(MarqueeSignAt & { leaving: boolean }) | null>(null)
   const lastClick = useRef<{ t: number; x: number; y: number } | null>(null)
   const hoverRaf = useRef(0)
   const hoverPt = useRef<Pt | null>(null)
@@ -511,9 +521,57 @@ export default function Canvas() {
     if (useStore.getState().enteredGroup) useStore.setState({ enteredGroup: null })
   }
 
+  // ---------- touch hold: marquee ----------
+  const cancelHold = () => {
+    if (!hold.current) return
+    window.clearTimeout(hold.current.timer)
+    hold.current = null
+    setSign((s) => (s && !s.leaving ? { ...s, leaving: true } : s))
+  }
+  useEffect(() => () => window.clearTimeout(hold.current?.timer), [])
+
+  const startHold = (x: number, y: number) => {
+    cancelHold()
+    const h = { x0: x, y0: y, x, y, armed: false, timer: 0 }
+    h.timer = window.setTimeout(() => {
+      const st = useStore.getState()
+      if (hold.current !== h) return
+      if (st.mode === 'review' || st.tool !== 'select') return cancelHold()
+      h.armed = true
+      // The marquee starts from where the finger rests now.
+      h.x0 = h.x
+      h.y0 = h.y
+      setSign({ x: h.x, y: h.y, leaving: false })
+    }, HOLD_MS)
+    hold.current = h
+  }
+
+  /** A held finger moved. True when the hold has taken the move, so it neither pans nor moves shapes. */
+  const holdMove = (x: number, y: number): boolean => {
+    const h = hold.current
+    if (!h) return false
+    h.x = x
+    h.y = y
+    const still = Math.hypot(x - h.x0, y - h.y0) <= HOLD_SLOP
+    if (!h.armed) {
+      const d = dragRef.current
+      if (!still || (d?.kind === 'move' && d.moved)) cancelHold()
+      return false
+    }
+    if (still) return true
+    cancelHold()
+    // What the press itself picked is undone; like taps, the marquee adds to the selection or takes out of it.
+    if (selectionAtTouch.current) useStore.setState(selectionAtTouch.current)
+    toggleOnUp.current = null
+    lastClick.current = null
+    setDragBoth({ kind: 'marquee', start: toWorld(h.x0, h.y0), cur: toWorld(x, y), additive: true, toggles: true })
+    return true
+  }
+
   // ---------- drag lifecycle ----------
   /** Commit whatever the current drag has done and clear it. Idempotent. */
   const endDrag = () => {
+    cancelHold()
     const d = dragRef.current
     if (!d) return
     const st = useStore.getState()
@@ -549,7 +607,9 @@ export default function Canvas() {
             .filter((s) => (ins.has(s.id) && !s.groupId) || (s.groupId && whole.has(s.groupId) && !s.locked))
             .map((s) => s.id)
         }
-        st.select(d.additive ? [...new Set([...st.selection, ...inside])] : inside)
+        const picked = new Set(inside)
+        if (d.toggles && inside.length && inside.every((id) => st.selection.includes(id))) st.select(st.selection.filter((id) => !picked.has(id)))
+        else st.select(d.additive ? [...new Set([...st.selection, ...inside])] : inside)
       } else if (!d.additive && !st.selection.length) leaveGroup() // a click on empty canvas
     }
     // A one-finger tap on empty canvas clears the selection; a pan does not.
@@ -570,6 +630,7 @@ export default function Canvas() {
   latest.current.endDrag = endDrag
 
   const startPinch = () => {
+    cancelHold()
     const pts = [...touches.current.values()]
     const svg = svgRef.current
     if (pts.length < 2 || !svg) return
@@ -701,6 +762,11 @@ export default function Canvas() {
     }
 
     pressSelect(e)
+    if (e.pointerType === 'touch') {
+      // Not after a double tap that opened a group or a path.
+      const now = useStore.getState()
+      if (!now.penEditId && (!now.enteredGroup || now.enteredGroup === st.enteredGroup)) startHold(e.clientX, e.clientY)
+    }
   }
 
   /** A press that selects: picks what is under it and starts the move, pan or marquee drag. */
@@ -913,6 +979,7 @@ export default function Canvas() {
       updatePinch(d)
       return
     }
+    if (e.pointerType === 'touch' && holdMove(e.clientX, e.clientY)) return
     const p = toWorld(e.clientX, e.clientY)
     const st = useStore.getState()
     if (st.anchorPicking) {
@@ -1505,6 +1572,7 @@ export default function Canvas() {
       )}
       {marquee}
       {pen.render(sx, sy)}
+      {sign && <MarqueeSign x={sign.x} y={sign.y} leaving={sign.leaving} onGone={() => setSign(null)} />}
     </svg>
   )
 }

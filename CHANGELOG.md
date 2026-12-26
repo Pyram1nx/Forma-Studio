@@ -4,6 +4,8 @@ Each `## <version>` section becomes the release notes shown in the app's update 
 
 ## Unreleased
 
+- **Marquee select on phones**: hold a finger still on the canvas for one second. A sign pops up above it; drag from
+  there to box-select. What the box fully covers is added to the selection; if all of it was selected already, it is deselected.
 - **Review in 3D**: Review now shows your design cut into a sheet of real-looking wood, every cut at its own depth.
   Orbit it, set the sheet's thickness, and pick the wood; both are saved with the design.
 - **Your woods everywhere**: wood presets you save now sync to your account, for 3D Carve, Joinery and Review alike.
